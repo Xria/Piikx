@@ -76,11 +76,11 @@ function mount(activated = false, state: "idle" | "ready" = "idle", android = fa
   const help = { current: { hidePopover: vi.fn(), matches: vi.fn(() => false) } };
   const showHelp = vi.fn();
   const setState = vi.fn();
-  const setBuild = vi.fn();
+  const setVersion = vi.fn();
   const activateClient = vi.fn();
   const onConnected = vi.fn();
   const operation = runInNewContext(executable, {
-    window, document, pending, healthCheck, help, showHelp, setState, setBuild, activateClient, onConnected, AbortController, URL,
+    window, document, pending, healthCheck, help, showHelp, setState, setVersion, activateClient, onConnected, AbortController, URL,
     wakeURL: android ? "intent://app#Intent;scheme=piik;package=tv.piik.android;end" : null,
     state, isClientActivated: () => activated,
     watchClientActivation: (changed: () => void) => {
@@ -99,18 +99,18 @@ function mount(activated = false, state: "idle" | "ready" = "idle", android = fa
   }
   const activateElsewhere = () => { activated = true; window.dispatchEvent(new Event("activation")); };
   const openApproval = async () => { await operation.connect(); await operation.connect(); };
-  return { ...operation, openApproval, popup, window, document, native, pending, help, showHelp, setState, setBuild, activateClient, activateElsewhere, onConnected, message };
+  return { ...operation, openApproval, popup, window, document, native, pending, help, showHelp, setState, setVersion, activateClient, activateElsewhere, onConnected, message };
 }
 
 describe("App connection approval", () => {
-  it("uses the approved App's build and drops credentials from the update input", async () => {
+  it("displays only the approved App version", async () => {
     const page = mount(true);
     const build = { version: "v2.5.1", revision: "a".repeat(40), packageTarget: "android-universal" };
     page.native.discoverNativeHealth.mockResolvedValue({ ...build, token: "local-secret" });
     page.window.dispatchEvent(new Event("focus"));
     await settle();
-    expect(page.setBuild).toHaveBeenLastCalledWith(build);
-    expect(page.setBuild.mock.calls.flat()).not.toContainEqual(expect.objectContaining({ token: expect.anything() }));
+    expect(page.setVersion).toHaveBeenLastCalledWith(build.version);
+    expect(page.setVersion.mock.calls.flat()).not.toContainEqual(expect.objectContaining({ token: expect.anything() }));
     page.cleanup();
   });
   it("uses fresh authorized health instead of offering approval again", async () => {
@@ -228,13 +228,13 @@ describe("App connection approval", () => {
     page.window.dispatchEvent(new Event("focus"));
     await settle();
     expect(page.native.discoverNativeHealth).toHaveBeenLastCalledWith({ signal: expect.any(AbortSignal), waitForPermission: false });
-    expect(page.setBuild).toHaveBeenLastCalledWith(build);
+    expect(page.setVersion).toHaveBeenLastCalledWith(build.version);
     expect(page.pending.current).not.toBeNull();
     expect(page.onConnected).not.toHaveBeenCalled();
     page.native.discoverNativeHealth.mockResolvedValue(null);
     page.window.dispatchEvent(new Event("focus"));
     await settle();
-    expect(page.setBuild).toHaveBeenLastCalledWith(undefined);
+    expect(page.setVersion).toHaveBeenLastCalledWith(undefined);
     expect(page.setState).toHaveBeenLastCalledWith("idle");
     expect(page.pending.current).toBeNull();
     expect(page.window.open).not.toHaveBeenCalled();

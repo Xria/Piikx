@@ -84,7 +84,7 @@ Keep this check outside room startup, authorization and media lifecycles.
 | App/capture sidecar | `internal/app/nativecapture` and each platform capture adapter; probe/commands and encoded-frame envelope are distinct formats |
 | In-process capture producer | `internal/app/nativehost/capture.go`; the platform supplies frames and retires its own resources, without another control or routing protocol |
 | Configuration and persistence | `internal/server/config`, `internal/app/config`, `internal/server/room/database.go`; operator semantics in [configuration](./configuration.md) |
-| Release and update metadata | Existing packaging scripts, `src/client/lib/release-update.ts`, `cmd/piik-server/release.go`; identity/compatibility in [versioning](./versioning.md), operations in [deployment](../deployment.md) |
+| Build identity and package metadata | Existing packaging scripts; identity/compatibility in [versioning](./versioning.md), operations in [deployment](../deployment.md) |
 
 The shared `tests/fixtures/wire-samples.json` is consumed by TypeScript and Go
 fixture tests. It covers room requests and signaling; it is not a universal

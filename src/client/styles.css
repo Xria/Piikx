@@ -924,7 +924,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 /* ---------- buttons & chips ---------- */
 
 .lr-app-connect.is-ready > svg { color: var(--live); }
-.lr-app-connect.is-ready[data-update] > svg { color: var(--primary); }
 .lr-anchored-card {
   position: fixed; inset: auto; margin: 0; padding: 16px;
   width: min(300px, calc(100vw - 16px)); box-sizing: border-box;
@@ -935,7 +934,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-app-connect-help p { margin: 12px 0; font-size: 13px; line-height: 1.6; text-align: center; }
 .lr-app-connect-help .lr-app-connect-version { color: var(--muted); font-size: 12px; }
-.lr-app-connect-help .lr-client-release { margin-block: 12px; }
 .lr-anchored-card:is(:popover-open, .\:popover-open) { animation: lr-language-open 180ms var(--spring); }
 .lr-anchored-card.is-above { --language-offset: 5px; }
 .lr-app-connect-head { display: grid; grid-template-columns: var(--control-dense-size) minmax(0, 1fr) var(--control-dense-size); align-items: start; }
@@ -1552,23 +1550,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-client-launch-technical > summary { width: fit-content; cursor: pointer; }
 .lr-client-launch-technical > summary:focus-visible { outline: 2px solid var(--action); outline-offset: 4px; border-radius: 3px; }
 .lr-client-launch-detail { max-width: 100%; overflow-wrap: anywhere; white-space: pre-wrap; font: 13px/1.6 var(--mono); }
-.lr-client-release { display: grid; justify-items: center; gap: 6px; max-width: 100%; }
-.lr-client-release-mirror { display: inline-block; min-height: 28px; color: var(--muted); font-size: 12px; line-height: 28px; text-underline-offset: 3px; }
-.lr-client-release-mirror > .lr-glyph { vertical-align: middle; }
-.lr-client-release-mirror:is(:hover, :focus-visible) { color: var(--ink); }
-.lr-client-release-warning { max-width: 42ch; color: var(--muted); font-size: 12px; line-height: 1.6; text-align: center; text-underline-offset: 3px; }
-.lr-client-update {
-  gap: 7px;
-  min-width: 0;
-  max-width: 100%;
-  height: auto;
-  min-height: 34px;
-  padding: 6px 11px;
-  font-size: 12.5px;
-  font-weight: 700;
-  white-space: normal;
-  text-decoration: none;
-}
 .lr-client-modes {
   display: grid;
   width: 100%;

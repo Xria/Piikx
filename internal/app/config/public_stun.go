@@ -7,15 +7,15 @@ import (
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 )
 
-// PublicSTUNURLs supplies the shared App public-link discovery policy. An explicit
-// override replaces every destination; fewer than three disable the survey pair.
+// PublicSTUNURLs requires explicit App public-link discovery destinations.
+// Fewer than three disable the survey pair; no public service is selected by default.
 func PublicSTUNURLs(override string) (stunURLs []string, prediction []string, err error) {
 	stunURLs, err = serverconfig.ParseSTUNURLs(override, "PIIK_STUN_URLS")
 	if err != nil {
 		return nil, nil, err
 	}
 	if len(stunURLs) == 0 {
-		stunURLs = []string{"stun:stun.cloudflare.com:3478", "stun:stun.miwifi.com:3478", "stun:stun.chat.bilibili.com:3478"}
+		return nil, nil, errors.New("PIIK_STUN_URLS is required for public invitations; configure your own STUN service")
 	}
 	if len(stunURLs) >= 3 {
 		if len(stunURLs) > protocol.MaxIceServerURLs-protocol.MaxNatPredictionAuxiliaryStunURLs {

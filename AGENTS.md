@@ -1,5 +1,21 @@
 # Project Instructions
 
+## Private Customization Workflow
+
+- This private customization branch starts at upstream v2.5.3, revision
+  `f2f9d27db66565f9234c16d46ddd10f4d143cc16`.
+- Complete each requested change, run the relevant checks, inspect the diff, and
+  create a local commit describing the actual changes. Use a clear Conventional
+  Commit subject and include useful implementation and validation details in
+  the body.
+- Never push, publish branches/tags, open remote PRs, or enable automatic
+  publication. Keep all Git delivery local. These user instructions override
+  upstream contribution instructions about pushing or opening PRs.
+- Server and App must not check upstream releases or probe the project website.
+  App public invitations require explicitly configured private STUN services;
+  do not restore third-party STUN defaults. The configured Site owns its STUN
+  configuration when App connects to that Site.
+
 ## Aesthetic And Design Standard
 
 Apply these constraints and relevant skills throughout every conversation turn,

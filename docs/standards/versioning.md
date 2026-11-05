@@ -142,46 +142,13 @@ SHA-256 listing generated from the verified packages. GitHub's automatic source
 archives are separate from Piik's uploaded packages. Retain original build
 metadata with operator deployment records as described in [deployment](../deployment.md).
 
-Update checks compare actual release precedence. The App reports its compiled
-OS/architecture and links to that platform's package in the selected release metadata;
-the release page remains the fallback when no matching attachment is available.
-Fixed archive names and published names with that release's SHA suffix are
-accepted only with the provider's exact release download URL. Downloads start on
-click; checking for an update does not fetch the archive.
-Newer version wins even when the source SHA is unchanged. Same version with a
-different known SHA reports a different official build, not a newer one. A
-development build with a known differing SHA offers the official release as a
-manual choice; it makes no ordering claim. Older releases never cause an update
-notice. Unknown SHA is not inferred from a branch name in GitHub metadata.
-The publisher records a full SHA in `target_commitish` and verifies actual tag
-identity separately. Stable update notices ignore prereleases.
-
-Mode entry and the Site's App control share the check against the App's compiled
-identity. A newer stable release marks that App control; its panel groups the
-installed version, manual download and App management. This also covers starred
-Site startup, which bypasses mode entry. Approved health supplies build identity;
-older Apps without that metadata retain their ordinary connection and management.
+This private branch retains compiled version/revision identity for diagnostics
+and package matching. Server, App and the website do not fetch upstream release
+metadata or display upstream update notices. Upgrades use reviewed local commits
+and complete matching packages; [deployment](../deployment.md) owns the workflow.
 
 ### Major-Upgrade Guidance
 
-The App update notice keeps direct download as its primary action, with a small
-mirror link below it. Published binaries retain Gitee until their next release;
-the current manual mirror is AtomGit. A newer major adds a short, visible breaking-change
-notice linking to the selected provider's release page; ordinary updates
-do not add a separate release-notes control. The Server logs the same distinction
-while preserving its checker JSON and exit codes. This is release guidance,
-not a replacement for actual wire checks.
-Updates remain a manual action. Release prose stays on GitHub/AtomGit; the App
-does not fetch or render remote Markdown or add a second changelog store.
-Keep the major warning inline, without a confirmation dialog or mandatory
-website detour. The mirror link opens provider releases without depending on the
-website. API response time does not measure package-download throughput;
-do not add speed probes or automatic
-provider switching to an otherwise valid update check.
-
-Older installed Apps cannot acquire new warning UI from release metadata.
-Their historical download behavior is accepted; do not split release feeds or
-force a stepping-stone release solely to make advisory presentation identical.
 Before a major release, put bilingual upgrade guidance near the top of its
 release notes and on the website download entry. Name the actual incompatible
 App/Site combinations, required upgrade order, interruptions and any persistent
@@ -372,15 +339,9 @@ retry a timed-out mutation or replace a published package. An incomplete release
 remains a prerelease. GitHub and website publication remain independent of mirror
 success. No automatic deletion or Gitee-specific quota policy applies to AtomGit.
 
-GitHub remains the first update source. Already published App and Server binaries
-retain their embedded Gitee fallback until a subsequent software release changes
-that consumer. The website and current download guides use AtomGit. Update
-consumers must normalize provider fields into the existing release model, retain
-source provenance and semantic version comparison, and reject incomplete listings.
-They must not treat provider update ordering as stable version precedence. A valid
-primary result, including an up-to-date result, does not consult a fallback.
-Use anonymous API metadata in the Browser; a normal attachment download does not
-establish cross-origin fetch support.
+This private branch has no runtime release-metadata consumers. Upstream GitHub
+and AtomGit publication procedures above are reference material; local custom
+builds and commits are never published or pushed.
 
 ## Public Release Baseline
 

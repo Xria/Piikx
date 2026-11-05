@@ -30,9 +30,8 @@ macOS 原生采集需要 macOS 13 或更新版本。目前主要测试 Windows A
 App 会记住上次确认的房间模式。首次使用默认选中 **公网邀请**，确认后才启动；
 有收藏站点时，启动后直接打开该站点。
 
-启动页通过 GitHub 检查更新；已发布客户端仍内置 Gitee 备用来源，当前手动备用下载请使用 AtomGit。
-没有匹配包时打开发布页。**版本说明** 可查看改动，大版本升级会另行提示。
-替换 App 的操作见[升级步骤](#升级)。
+此定制版不检查上游更新，也不探测项目官网。帮助和下载链接只在主动点击时打开。
+安装经过确认的定制程序包，操作见[升级步骤](#升级)。
 
 ### 本地房间
 
@@ -54,10 +53,10 @@ App 自动选择唯一的活动地址或私有 IPv4；有多个地址时，在�
 没有服务器媒体转发（SFU）或 TURN 中继。隧道或媒体连接失败时，查看
 [网络排查](../../docs/guide/network.zh-CN.md)与[公网邀请排查](../../docs/guide/troubleshooting.zh-CN.md#公网邀请创建失败或出现-1033)。
 
-公网邀请使用 Cloudflare、小米和 Bilibili 的 STUN 服务发现可连接地址。
-被联系的服务商能看到你的公网 IP、端口和请求时间；这些请求不包含分享画面、声音、
-聊天或房间密码。公网邀请可在启动 App 前通过
-`PIIK_STUN_URLS` 替换 STUN 服务，示例见 [App 配置](../../docs/standards/configuration.md#piik-app-configuration)。
+公网邀请要求在启动 App 前用 `PIIK_STUN_URLS` 配置自己的 STUN 服务，
+不再内置第三方 STUN 默认地址；未配置时会拒绝启动公网邀请。
+示例见 [App 配置](../../docs/standards/configuration.md#piik-app-configuration)。
+STUN 服务能看到公网 IP、端口和请求时间；请求不包含分享画面、声音、聊天或房间密码。
 搭配已授权站点时使用站点的 `STUN_URLS`；App 本地房间不配置公共 STUN。
 
 ### 已授权站点

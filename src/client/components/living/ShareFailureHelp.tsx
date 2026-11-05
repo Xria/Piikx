@@ -1,5 +1,4 @@
 import { useId, useRef, useState } from "react";
-import { useProjectLink } from "../../lib/use-project-link";
 import type { StatusDescriptor } from "../../ui/media-status";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
@@ -20,8 +19,7 @@ export function ShareFailureHelp({ status, label, code, checks }: {
   const [copied, setCopied] = useState<"idle" | "done" | "failed">("idle");
   const copyRequest = useRef<object | null>(null);
   const hint = (status.tooltip ?? status.comic)!;
-  const guide = useProjectLink(`/docs/${lang === "zh" ? "zh/" : ""}troubleshooting.html`,
-    `https://github.com/TNTcraftHIM/Piik/blob/main/docs/guide/troubleshooting${lang === "zh" ? ".zh-CN" : ""}.md`, open);
+  const guide = `https://github.com/TNTcraftHIM/Piik/blob/main/docs/guide/troubleshooting${lang === "zh" ? ".zh-CN" : ""}.md`;
   return <>
     <StatusIndicator status={status} label={label} onActivate={() => {
       copyRequest.current = null;

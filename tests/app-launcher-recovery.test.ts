@@ -45,7 +45,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, manualSite = false) {
   const state: Record<string, unknown> = {};
   const setters = Object.fromEntries([
     "Mode", "Modes", "LocalAccessPassword", "Lan", "Version", "ControlPort", "Target", "Starting", "Sites", "StartupSite",
-    "AppDebug", "Debug", "Error", "Loading", "Build", "RemoteControlPrototype",
+    "AppDebug", "Debug", "Error", "Loading", "RemoteControlPrototype",
     "SiteBusy", "SiteError", "DebugBusy", "DebugError", "Reload",
   ].map(name => [`set${name}`, vi.fn((value: unknown) => {
     state[name] = typeof value === "function" ? value(state[name]) : value;
@@ -80,12 +80,11 @@ describe("App launcher state recovery", () => {
   it.each([
     ["v2.4.1", "v2.4.1"],
     ["development", "development (aaaaaaa)"],
-  ])("shows the App build identity for %s without changing update inputs", async (version, label) => {
+  ])("shows the App build identity for %s", async (version, label) => {
     const revision = "a".repeat(40);
     const page = mount(vi.fn(async () => response({ ...saved, version, revision })));
     await settle();
     expect(page.state.Version).toBe(label);
-    expect(page.state.Build).toEqual({ version, revision, packageTarget: undefined });
     page.cleanup();
   });
 
@@ -228,7 +227,7 @@ describe("App launcher state recovery", () => {
     await settle();
     expect(page.state).toMatchObject({ Mode: "link", LocalAccessPassword: "edited", Lan: { selected: "192.0.2.2" } });
     expect(fetch).toHaveBeenCalledTimes(3);
-    expect(page.state.Build).toMatchObject({ version: saved.version, revision: saved.revision });
+    expect(page.state.Version).toBe(saved.version);
     page.cleanup();
   });
 

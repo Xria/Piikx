@@ -117,13 +117,18 @@ Before rolling back to an App that supports only one approved Site, revoke all
 but one Site in the current launcher. This removes the additional `sites` field
 that older Apps cannot read, while preserving the remaining approval and password.
 
-For public invitations, the optional `PIIK_STUN_URLS` environment variable
-replaces all built-in STUN destinations. It accepts a comma-separated list of
-up to six `stun:` URLs, using the Server's URL validation. With three or more
-destinations, the second and third also supply NAT prediction observations;
-one or two use ordinary ICE only. Empty or unset retains the defaults. Local
-LAN mode ignores this setting, and an approved Site supplies its own ICE
-configuration. No settings panel or additional media transport is involved.
+For public invitations, this private build requires `PIIK_STUN_URLS` to name
+your own STUN services. There are no built-in third-party destinations; an empty
+or unset value rejects public-invitation startup. It accepts a comma-separated
+list of up to six `stun:` URLs, using the Server's URL validation. With three or
+more destinations, the second and third also supply NAT prediction observations;
+one or two use ordinary ICE only. Local LAN mode ignores this setting, and an
+approved Site supplies its own ICE configuration.
+
+Server and App do not check upstream releases or probe the project website.
+Help/download links remain explicit navigation. Public invitations still use the
+packaged Cloudflare Tunnel helper; use your configured private Site when that
+external tunnel is unwanted.
 
 LAN mode retains the Host's HTTP loopback entry and serves HTTPS on the selected
 LAN IPv4 address at the same TCP port. Both listeners share one HTTP server,
@@ -192,8 +197,7 @@ preferences apply; older Apps ignore the file and keep reading `client.json`.
 ## Diagnostics
 
 Normal Server logs record startup identity, listener and enabled services,
-unexpected failures, orderly shutdown and any available release found by the
-single background startup check. Detailed room/ICE/media traces require Debug.
+unexpected failures and orderly shutdown. Detailed room/ICE/media traces require Debug.
 
 Diagnostics are local and opt-in. Enable them **before** reproducing the problem:
 

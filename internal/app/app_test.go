@@ -58,6 +58,7 @@ func TestMain(tests *testing.M) {
 }
 
 func TestPublicLinkStartupDistinguishesCancellationFromFailure(t *testing.T) {
+	t.Setenv("PIIK_STUN_URLS", "stun:private.example.test:3478")
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -174,6 +175,7 @@ func (writer launcherRuntimeLog) Write(data []byte) (int, error) {
 }
 
 func TestLauncherRetainsItsRuntimeFailureDuringCancellation(t *testing.T) {
+	t.Setenv("PIIK_STUN_URLS", "stun:private.example.test:3478")
 	for _, cancelBeforeFailure := range []bool{true, false} {
 		t.Run(fmt.Sprintf("cancel=%v", cancelBeforeFailure), func(t *testing.T) {
 			listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4zero})
@@ -312,6 +314,7 @@ func TestLauncherRetainsItsRuntimeFailureDuringCancellation(t *testing.T) {
 }
 
 func TestLauncherRetriesARetiredFailureWithoutReplacingAReadyRoom(t *testing.T) {
+	t.Setenv("PIIK_STUN_URLS", "stun:private.example.test:3478")
 	t.Setenv("PIIK_APP_TUNNEL_FIXTURE", "ready")
 	t.Setenv("PIIK_APP_TUNNEL_STARTED", filepath.Join(t.TempDir(), "started"))
 	executable, err := os.Executable()
@@ -634,7 +637,19 @@ func TestSavedSiteAllowsBrowserOriginAtNativeControl(t *testing.T) {
 	}
 }
 
+func TestPublicLinkRequiresSTUNBeforeStartingATunnel(t *testing.T) {
+	t.Setenv("PIIK_STUN_URLS", "")
+	err := runLocal(t.Context(), Options{
+		Link: true, Port: 0,
+		TunnelProcess: "missing-tunnel-process", console: &console{machine: true},
+	}, appconfig.Config{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "PIIK_STUN_URLS is required") {
+		t.Fatalf("missing private STUN must fail before tunnel work: %v", err)
+	}
+}
+
 func TestOccupiedPortRejectsLinkBeforeStartingATunnel(t *testing.T) {
+	t.Setenv("PIIK_STUN_URLS", "stun:private.example.test:3478")
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4zero})
 	if err != nil {
 		t.Fatal(err)
@@ -879,13 +894,6 @@ func TestLocalServerOwnsItsSTUNConfiguration(t *testing.T) {
 		{name: "local"},
 		{name: "local ignores public override", override: "invalid"},
 		{
-			name: "link", link: true,
-			stunURLs: []string{"stun:stun.cloudflare.com:3478", "stun:stun.miwifi.com:3478", "stun:stun.chat.bilibili.com:3478"},
-			natPredictionSTUNURLs: []string{
-				"stun:stun.miwifi.com:3478", "stun:stun.chat.bilibili.com:3478",
-			},
-		},
-		{
 			name: "custom discovery", link: true, override: "stun:chosen.test:3478",
 			stunURLs: []string{"stun:chosen.test:3478"},
 		},
@@ -931,7 +939,7 @@ func TestLocalServerOwnsItsSTUNConfiguration(t *testing.T) {
 			}
 		})
 	}
-	for _, value := range []string{"turn:chosen.test:3478", "stun:a.test:3478,,stun:b.test:3478",
+	for _, value := range []string{"", " ", "turn:chosen.test:3478", "stun:a.test:3478,,stun:b.test:3478",
 		"stun:a:1,stun:b:2,stun:c:3,stun:d:4,stun:e:5,stun:f:6,stun:g:7"} {
 		t.Setenv("PIIK_STUN_URLS", value)
 		if _, _, err := localSTUNURLs(true); err == nil {

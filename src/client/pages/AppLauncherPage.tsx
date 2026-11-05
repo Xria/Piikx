@@ -4,7 +4,6 @@ import { z } from "zod";
 import { BrandMark } from "../components/living/BrandMark";
 import { HintComic } from "../components/living/hints";
 import { LoadingStatus } from "../components/living/WaitingStatus";
-import { AppReleaseNotice } from "../components/living/AppReleaseNotice";
 import { AppHeader } from "../components/living/Header";
 import { LauncherForm, type AppMode } from "../components/living/LauncherForm";
 import { Btn, Pill } from "../components/living/primitives";
@@ -13,8 +12,6 @@ import { consoleLanguage } from "../locales";
 import { Glyph } from "../ui/icons";
 import { currentThemePreference, subscribeTheme } from "../ui/theme";
 import { clientLaunchURL, type ClientLaunchPresentation } from "../lib/session";
-import type { AppReleaseIdentity } from "../lib/release-update";
-import { useReleaseUpdate } from "../lib/use-release-update";
 
 const launcherStateSchema = z.object({
   sites: z.array(z.string()),
@@ -58,8 +55,6 @@ export function AppLauncherPage() {
   const [debugError, setDebugError] = useState(false);
   const [reload, setReload] = useState(0);
   const [lan, setLan] = useState<z.infer<typeof launcherStateSchema>["lan"]>();
-  const [build, setBuild] = useState<AppReleaseIdentity>();
-  const { update } = useReleaseUpdate(build);
   const [version, setVersion] = useState<string>();
   const [target, setTarget] = useState<string>();
   const [controlPort, setControlPort] = useState<number>();
@@ -130,7 +125,6 @@ export function AppLauncherPage() {
           : previous?.kind === "load" ? null : previous);
         setLoading(false);
         if (state.starting) timer = setTimeout(() => void readState(), 750);
-        setBuild({ version: state.version, revision: state.revision, packageTarget: state.packageTarget });
       })
       .catch(() => {
         if (!fresh()) return;
@@ -364,9 +358,7 @@ export function AppLauncherPage() {
             onLocalAccessPasswordChange={setLocalAccessPassword}
             lan={lan && { ...lan, onChange: (selected) => setLan({ ...lan, selected }) }}
             onSubmit={launch}
-          >
-            {update && <AppReleaseNotice update={update} />}
-          </LauncherForm>
+          />
         )}
       </main>
       <footer className="lr-client-footer">

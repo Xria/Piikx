@@ -34,11 +34,9 @@ service. To supply capture to an existing site, leave the launcher open and
 App remembers the last confirmed room mode. On first use, **Public invite** is
 selected and waits for confirmation. A starred site opens on startup instead.
 
-The launcher checks releases through GitHub. Published binaries retain their
-Gitee fallback; use AtomGit for current manual mirror downloads.
-Its update button downloads your platform's ZIP, or opens Releases if no package
-matches. **Release notes** opens the changes; major upgrades show a warning.
-Follow the [upgrade steps](#upgrading) to replace App.
+This private build does not check upstream releases or probe the project website.
+Follow the [upgrade steps](#upgrading) to install a reviewed custom build.
+Help and download links open only when selected.
 
 ### Local Room
 
@@ -64,11 +62,10 @@ They need a usable UDP media path and provide no server media forwarding (SFU)
 or TURN relay. If the tunnel or media fails, use the [network checks](../../docs/guide/network.md)
 and [public-invitation checks](../../docs/guide/troubleshooting.md#public-invitation-fails-or-shows-1033).
 
-Public invite uses Cloudflare, MiWiFi (Xiaomi) and Bilibili STUN services to
-discover reachable addresses. Each contacted operator can see your public IP,
-port and request timing; these requests contain no media, chat or room password.
-To choose your own STUN services for public invitations, set `PIIK_STUN_URLS`
-before starting App; see [App configuration](../../docs/standards/configuration.md#piik-app-configuration).
+Public invite requires your own STUN services: set `PIIK_STUN_URLS` before
+starting App; see [App configuration](../../docs/standards/configuration.md#piik-app-configuration).
+There are no third-party STUN defaults. The selected STUN operator sees public
+IP, port and request timing; STUN requests contain no media, chat or room password.
 An approved Site supplies its own `STUN_URLS`; App Local rooms configure no public STUN.
 
 ### Approved Site
