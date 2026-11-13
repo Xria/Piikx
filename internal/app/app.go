@@ -718,6 +718,7 @@ func discoverNativeMedia(ctx context.Context, configuredPath string) nativeRunti
 			SystemAudio:                  summary.SystemAudio,
 			HardwareH264:                 summary.HardwareH264,
 			SoftwareVP8:                  summary.SoftwareVP8,
+			EncoderQualityPreference:     summary.Video && capabilities.EncoderQualityPreference,
 		},
 	}
 }

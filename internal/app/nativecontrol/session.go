@@ -700,6 +700,9 @@ func (session *Session) startShare(
 	cancel context.CancelFunc,
 ) (any, error) {
 	profile := nativeQualityProfile(request.Profile)
+	if request.PreferEncodingQuality && !session.capabilities.EncoderQualityPreference {
+		return nil, errors.New("native encoding quality preference is unavailable")
+	}
 	if request.Codec == "vp8" && !session.capabilities.SoftwareVP8 {
 		return nil, errors.New("native VP8 encoding is unavailable")
 	}
@@ -721,12 +724,13 @@ func (session *Session) startShare(
 		CaptureProcess: session.captureProcess,
 		Capture:        session.capture,
 		Video: nativecapture.VideoOptions{
-			Target:            request.Source,
-			ShowCaptureBorder: request.ShowCaptureBorder && session.capabilities.CaptureBorderControl,
-			Codec:             request.Codec,
-			AdapterIndex:      request.AdapterIndex,
-			EncoderIndex:      request.EncoderIndex,
-			Profile:           profile.Video,
+			Target:                request.Source,
+			ShowCaptureBorder:     request.ShowCaptureBorder && session.capabilities.CaptureBorderControl,
+			PreferEncodingQuality: request.PreferEncodingQuality,
+			Codec:                 request.Codec,
+			AdapterIndex:          request.AdapterIndex,
+			EncoderIndex:          request.EncoderIndex,
+			Profile:               profile.Video,
 		},
 		MicrophoneMixing: request.MicrophoneMixing,
 		ExcludeAudio:     request.ExcludeAudio,

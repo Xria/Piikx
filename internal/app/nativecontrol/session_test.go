@@ -449,7 +449,7 @@ func TestRemoteInputRequiresPageOptIn(t *testing.T) {
 	}
 }
 
-func TestCaptureBorderPreferenceFollowsSourceAndProfile(t *testing.T) {
+func TestCapturePreferencesFollowSourceAndProfile(t *testing.T) {
 	for _, supported := range []bool{false, true} {
 		t.Run(strconv.FormatBool(supported), func(t *testing.T) {
 			directory := t.TempDir()
@@ -458,7 +458,7 @@ func TestCaptureBorderPreferenceFollowsSourceAndProfile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			session := New(executable, nativecapture.Capabilities{VideoCapture: true, SoftwareVP8: true, CaptureBorderControl: supported}, false, nil)
+			session := New(executable, nativecapture.Capabilities{VideoCapture: true, SoftwareVP8: true, CaptureBorderControl: supported, EncoderQualityPreference: supported}, false, nil)
 			t.Cleanup(func() { _ = session.Close() })
 			handle := func(request any) {
 				t.Helper()
@@ -471,25 +471,31 @@ func TestCaptureBorderPreferenceFollowsSourceAndProfile(t *testing.T) {
 					t.Fatalf("capture request failed: %v, %#v", err, value)
 				}
 			}
-			assertBorder := func(expected bool) {
+			assertPreferences := func(border bool, degradation string) {
 				t.Helper()
 				data, err := os.ReadFile(filepath.Join(directory, "arguments.json"))
 				var arguments []string
 				if err != nil || json.Unmarshal(data, &arguments) != nil {
 					t.Fatalf("capture arguments missing: %v", err)
 				}
-				if slices.Contains(arguments, "--show-capture-border") != expected {
-					t.Fatalf("capture border intent lost: %v", arguments)
+				if slices.Contains(arguments, "--show-capture-border") != border ||
+					slices.Contains(arguments, "--prefer-encoding-quality") != supported {
+					t.Fatalf("capture startup preferences changed: %v", arguments)
+				}
+				index := slices.Index(arguments, "--preference")
+				if index < 0 || index+1 >= len(arguments) || arguments[index+1] != degradation {
+					t.Fatalf("unexpected degradation preference: %v", arguments)
 				}
 			}
 			start := startShareRequest{Version: 10, ID: "request_start", Type: "start-share", ShareID: "share_123456",
 				Source:            nativecapture.CaptureTarget{Kind: "display", SourceID: "1", Title: "Fixture"},
-				ShowCaptureBorder: true, EdgeCapacity: 1, Codec: "vp8",
+				ShowCaptureBorder: true, PreferEncodingQuality: supported, EdgeCapacity: 1, Codec: "vp8",
 				Profile: qualitySettings{Resolution: protocol.QualityResolution{Width: 1920, Height: 1080}, MaxFramerate: 30, MaxBitrate: 5_000_000, DegradationPreference: "balanced"}}
 			handle(start)
-			assertBorder(supported)
+			assertPreferences(supported, start.Profile.DegradationPreference)
 			profile := start.Profile
 			profile.Resolution = protocol.QualityResolution{Width: 854, Height: 480}
+			profile.DegradationPreference = "maintain-framerate"
 			handle(updateShareRequest{Version: 10, ID: "request_update", Type: "update-share", ShareID: start.ShareID, Profile: profile})
 			session.mu.Lock()
 			done := session.updateDone
@@ -501,11 +507,11 @@ func TestCaptureBorderPreferenceFollowsSourceAndProfile(t *testing.T) {
 					t.Fatal("profile update did not settle")
 				}
 			}
-			assertBorder(supported)
+			assertPreferences(supported, profile.DegradationPreference)
 			for _, show := range []bool{false, true} {
 				handle(replaceShareSourceRequest{Version: 10, ID: "request_replace", Type: "replace-share-source", ShareID: start.ShareID,
 					Source: nativecapture.CaptureTarget{Kind: "display", SourceID: "2", Title: "Other fixture"}, ShowCaptureBorder: show})
-				assertBorder(show && supported)
+				assertPreferences(show && supported, profile.DegradationPreference)
 			}
 			handle(stopShareRequest{Version: 10, ID: "request_stop", Type: "stop-share", ShareID: start.ShareID})
 		})

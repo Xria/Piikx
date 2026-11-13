@@ -56,6 +56,7 @@ type startShareRequest struct {
 	EdgeCapacity             int                          `json:"edgeCapacity"`
 	Profile                  qualitySettings              `json:"profile"`
 	Codec                    string                       `json:"codec"`
+	PreferEncodingQuality    bool                         `json:"preferEncodingQuality,omitempty"`
 }
 
 type microphoneRequest struct {

@@ -287,6 +287,17 @@ uses Media Foundation events rather than timer-based polling.
 Actual encoding and failure reporting remain owned by the capture worker. This
 is a cadence check, not a perceptual-quality score or a promise under future
 GPU load.
+Windows native source selection offers an independent encoder preference
+when the App capture helper supports it. The choice applies at native capture
+startup and stays with the share through source and profile changes. Real-time
+uses the ordinary VP8 complexity and requests a Media Foundation quality/speed
+value of 50. Quality requests 100 for hardware H.264 and high complexity for
+WebRTC's VP8 encoder. Hardware drivers may ignore the optional hint. Auto tests
+H.264 using the selected preference and carries it into VP8 if H.264 fails.
+The degradation preference separately controls WebRTC resolution/FPS adaptation.
+Browser capture exposes that adaptation preference and uses the Browser's own
+encoder tuning.
+
 The returned actual codec owns the shared source, preview, and relay; live
 quality/source changes retain it. Other native platform encoders remain H264.
 

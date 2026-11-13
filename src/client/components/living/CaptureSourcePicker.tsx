@@ -7,7 +7,7 @@ import { Glyph, type GlyphName } from "../../ui/icons";
 import { navigateTabs } from "../../ui/tab-navigation";
 import { Tooltip } from "./Tooltip";
 import { HintComic } from "./hints";
-import { Pill } from "./primitives";
+import { Cap, Chip, Pill } from "./primitives";
 import { CameraSources, useCameraSources } from "./CameraSources";
 import { CaptureSourceCard } from "./CaptureSourceCard";
 import { AudioExclusionSelect } from "./AudioExclusionSelect";
@@ -37,6 +37,7 @@ export type NativeSourceList =
       systemAudio: boolean;
       processAudioExclusion?: boolean;
       captureBorderControl?: boolean;
+      encoderQualityPreference?: boolean;
     };
 
 export function nativeAppDetected(sources: NativeSourceList | null): boolean {
@@ -62,6 +63,7 @@ export function CaptureSourcePicker({
   initialShowCaptureBorder = false,
   initialExcludeAudio,
   audioLocked = false,
+  startingNativeCapture = false,
   selectionDisabled = false,
 }: {
   nativeSources: NativeSourceList;
@@ -70,7 +72,13 @@ export function CaptureSourcePicker({
   initialCamera?: string;
   activeCameraVideo?: HTMLVideoElement | null;
   loadCameras?: typeof loadCameraPreviews;
-  onNative: (target: NativeCaptureTarget, audio: boolean, showCaptureBorder: boolean, excludeAudio?: NativeCaptureTarget) => void;
+  onNative: (
+    target: NativeCaptureTarget,
+    audio: boolean,
+    showCaptureBorder: boolean,
+    excludeAudio?: NativeCaptureTarget,
+    preferEncodingQuality?: boolean,
+  ) => void;
   onPreview: (
     target: NativeCaptureTarget,
     signal?: AbortSignal,
@@ -84,6 +92,7 @@ export function CaptureSourcePicker({
   initialShowCaptureBorder?: boolean;
   initialExcludeAudio?: NativeCaptureTarget;
   audioLocked?: boolean;
+  startingNativeCapture?: boolean;
   selectionDisabled?: boolean;
 }) {
   const { vis, t } = useCopy();
@@ -92,6 +101,7 @@ export function CaptureSourcePicker({
   const bodyRef = useRef<HTMLDivElement>(null);
   const [tab, setTab] = useState<SourceTab | null>(null);
   const [shareAudio, setShareAudio] = useState(initialAudio);
+  const [preferEncodingQuality, setPreferEncodingQuality] = useState(false);
   const [showCaptureBorder, setShowCaptureBorder] = useState(initialShowCaptureBorder);
   const [excludeAudio, setExcludeAudio] = useState(initialExcludeAudio);
   const appDetected = nativeAppDetected(nativeSources);
@@ -111,6 +121,8 @@ export function CaptureSourcePicker({
   useEffect(() => { bodyRef.current?.scrollTo({ top: 0 }); }, [activeTab]);
   const browserCapture = activeTab === "browser";
   const cameraSources = useCameraSources(activeTab === "camera" && !!onCamera, activeCameraVideo, loadCameras);
+  const supportsEncoderPreference = startingNativeCapture && nativeTab && nativeSources.kind === "ready" &&
+    nativeSources.encoderQualityPreference === true;
   const supportsCaptureBorder = nativeTab && nativeSources.kind === "ready" && nativeSources.captureBorderControl === true;
   const issueKey = !nativeTab ? null : nativeSources.kind === "incompatible" ? "native.incompatible"
     : (nativeSources.kind === "unsupported" || nativeSources.kind === "failed")
@@ -304,6 +316,21 @@ export function CaptureSourcePicker({
                   </Tooltip>
                 </div>
               ) : null}
+              {supportsEncoderPreference && sources.length > 0 ? (
+                <div className="lr-source-picker-option lr-source-encoder-preference">
+                  {vis ? null : <span>{t("host.sourcePicker.encoderPreference")}</span>}
+                  <div className="lr-row-group" role="group" aria-label={t("host.sourcePicker.encoderPreference")}>
+                    <Chip selected={!preferEncodingQuality} disabled={selectionDisabled}
+                      title={t("host.sourcePicker.encoderRealtime")} onClick={() => setPreferEncodingQuality(false)}>
+                      <Glyph name="frames" size={17} /><Cap k="host.sourcePicker.encoderRealtime" />
+                    </Chip>
+                    <Chip selected={preferEncodingQuality} disabled={selectionDisabled}
+                      title={t("host.sourcePicker.encoderQuality")} onClick={() => setPreferEncodingQuality(true)}>
+                      <Glyph name="mountain" size={17} /><Cap k="host.sourcePicker.encoderQuality" />
+                    </Chip>
+                  </div>
+                </div>
+              ) : null}
               {sources.length > 0 ? (
                 <div className="lr-source-picker-option">
                   <span aria-hidden="true">
@@ -378,7 +405,8 @@ export function CaptureSourcePicker({
                     onPreview={onPreview}
                     onSelect={() =>
                       onNative(target, shareAudio && supportsAudio(target),
-                        supportsCaptureBorder && showCaptureBorder, target.kind === "display" ? excludeAudio : undefined)
+                        supportsCaptureBorder && showCaptureBorder, target.kind === "display" ? excludeAudio : undefined,
+                        supportsEncoderPreference && preferEncodingQuality)
                     }
                   />
                 ))

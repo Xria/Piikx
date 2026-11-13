@@ -46,16 +46,13 @@ struct VideoProfile final {
   UINT32 frame_rate = 30;
   UINT32 bit_rate = 3'000'000;
   DegradationPreference preference = DegradationPreference::balanced;
+  bool prefer_encoding_quality = false;
 
   UINT32 gop_frames() const { return frame_rate * 2; }
   LONGLONG frame_duration_100ns() const {
     return 10'000'000 / static_cast<LONGLONG>(frame_rate);
   }
-  UINT32 quality_vs_speed() const {
-    if (preference == DegradationPreference::resolution) return 100;
-    if (preference == DegradationPreference::framerate) return 0;
-    return 50;
-  }
+  UINT32 quality_vs_speed() const { return prefer_encoding_quality ? 100 : 50; }
 };
 
 constexpr VideoProfile kDefaultVideoProfile{};

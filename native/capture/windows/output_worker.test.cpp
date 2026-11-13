@@ -742,7 +742,31 @@ void CheckAudioCapabilityIsolation() {
   assert(!snapshot.process && !snapshot.system && !snapshot.exclusion);
 }
 
+void CheckCaptureEncoderPreference() {
+  std::wstring command[] = {
+      L"piik-capture", L"--capture-video", L"display", L"1", L"0", L"0",
+      L"--adapter-index", L"0", L"--mft-index", L"0", L"--width", L"1920",
+      L"--height", L"1080", L"--fps", L"30", L"--bitrate", L"12000000",
+      L"--preference", L"maintain-framerate", L"--codec", L"auto", L"--protocol-v7",
+      L"--output", L"1920", L"1080", L"30", L"12000000",
+      L"--prefer-encoding-quality", L"--show-capture-border",
+  };
+  wchar_t* values[std::size(command)];
+  for (size_t index = 0; index < std::size(command); ++index) values[index] = command[index].data();
+  const auto quality = ParseProductArguments(static_cast<int>(std::size(values)), values);
+  assert(quality.show_capture_border);
+  assert(quality.profile.preference == DegradationPreference::framerate);
+  assert(quality.profile.quality_vs_speed() == 100);
+  assert(quality.outputs.front().prefer_encoding_quality);
+  command[19] = L"maintain-resolution";
+  values[19] = command[19].data();
+  const auto realtime = ParseProductArguments(static_cast<int>(std::size(values)) - 2, values);
+  assert(realtime.profile.preference == DegradationPreference::resolution);
+  assert(realtime.profile.quality_vs_speed() == 50);
+}
+
 int main() {
+  CheckCaptureEncoderPreference();
   VideoProfile profile{2560, 1440, 60, 12'000'000};
   ValidateVideoProfile(profile);
   for (const auto& requested : {VideoProfile{1280, 720, 1, 100'000},

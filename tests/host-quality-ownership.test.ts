@@ -1066,15 +1066,15 @@ describe("Host quality ownership", () => {
     await current.change(lower);
     expect(captureDetails).toHaveBeenCalledWith(source);
   });
-  it.each([false, true])("remembers the border preference and passes it to native capture: replacing %s", async (replacing) => {
+  it.each([false, true])("passes capture preferences to their owning native operation: replacing %s", async (replacing) => {
     const current = fixture();
     current.context.phase = replacing ? "live" : "idle";
     current.nativeModeRef.current = replacing;
-    Object.assign(current.client.health.nativeMedia, { captureBorderControl: true });
+    Object.assign(current.client.health.nativeMedia, { captureBorderControl: true, encoderQualityPreference: true });
     await current.openPicker();
     current.context.nativeSources = current.setNativeSources.mock.calls.at(-1)![0];
     const target = { kind: "display", sourceId: "2", title: "Display 1" };
-    current.context.startNativeShareFromPicker(target, false, true);
+    current.context.startNativeShareFromPicker(target, false, true, undefined, true);
     expect(current.setShowCaptureBorder).toHaveBeenCalledWith(true);
     if (replacing) {
       await vi.waitFor(() => expect(current.client.replaceShareSource).toHaveBeenCalledWith(
@@ -1085,7 +1085,9 @@ describe("Host quality ownership", () => {
       expect(selection).toMatchObject({ kind: "native", target, audio: false, showCaptureBorder: true });
       current.client.startShare.mockRejectedValue(new Error("capture unavailable"));
       await expect(current.context.startNativeShare(1, "share", selection)).rejects.toThrow("capture unavailable");
-      expect(current.client.startShare).toHaveBeenCalledWith(expect.objectContaining({ showCaptureBorder: true }), undefined);
+      expect(current.client.startShare).toHaveBeenCalledWith(expect.objectContaining({
+        showCaptureBorder: true, preferEncodingQuality: true, profile: original,
+      }), undefined);
     }
   });
 

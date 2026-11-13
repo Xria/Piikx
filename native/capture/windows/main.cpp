@@ -1041,10 +1041,15 @@ void ParseOutputProfiles(ProductArguments& arguments, int first, int count, wcha
 
 ProductArguments ParseProductArguments(int count, wchar_t** values) {
   ProductArguments arguments;
-  if (count > 2 && std::wstring(values[1]) == L"--capture-video" &&
-      std::wstring(values[count - 1]) == L"--show-capture-border") {
-    arguments.show_capture_border = true;
-    --count;
+  if (count > 2 && std::wstring(values[1]) == L"--capture-video") {
+    if (std::wstring(values[count - 1]) == L"--show-capture-border") {
+      arguments.show_capture_border = true;
+      --count;
+    }
+    if (std::wstring(values[count - 1]) == L"--prefer-encoding-quality") {
+      arguments.profile.prefer_encoding_quality = true;
+      --count;
+    }
   }
   if (count == 2 && std::wstring(values[1]) == L"--list") return arguments;
   if (count == 2 && std::wstring(values[1]) == L"--probe") {
@@ -1291,7 +1296,7 @@ void WriteCapabilityProbe(AudioCapabilityProbe audio = AudioCapabilityProbe()) {
          << ",\"videoCapture\":" << (window_capture ? "true" : "false")
          << ",\"captureBorderControl\":"
          << (window_capture && piik::capture::CaptureBorder::Supported() ? "true" : "false")
-         << ",\"microphone\":true,\"softwareVP8\":true"
+         << ",\"microphone\":true,\"softwareVP8\":true,\"encoderQualityPreference\":true"
          << ",\"adapters\":[";
   for (size_t adapter_index = 0; adapter_index < adapters.size();
        ++adapter_index) {

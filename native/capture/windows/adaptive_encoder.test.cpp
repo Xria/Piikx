@@ -9,6 +9,8 @@
 
 #include <cassert>
 
+#include "rtc_base/experiments/encoder_speed_experiment.h"
+
 using namespace piik::capture::windows;
 
 class DelayedKeyframeEncoder final : public piik::capture::windows::VideoEncoder {
@@ -38,6 +40,12 @@ class Frames final : public webrtc::EncodedImageCallback {
 };
 
 int main() {
+  const CaptureFieldTrials realtime(false), quality(true);
+  assert(webrtc::EncoderSpeedExperiment(realtime).GetComplexity(webrtc::kVideoCodecVP8, false) ==
+         webrtc::VideoCodecComplexity::kComplexityNormal);
+  assert(webrtc::EncoderSpeedExperiment(quality).GetComplexity(webrtc::kVideoCodecVP8, false) ==
+         webrtc::VideoCodecComplexity::kComplexityHigh);
+
   const VideoProfile profile{64, 64, 30, 300'000};
   const auto env = webrtc::CreateEnvironment();
   Failure failure;

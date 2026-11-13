@@ -81,15 +81,16 @@ type CaptureTarget struct {
 }
 
 type VideoOptions struct {
-	RemoteInput       bool
-	Target            CaptureTarget
-	Codec             string
-	AdapterIndex      uint32
-	EncoderIndex      uint32
-	Profile           VideoProfile
-	RestoreToken      string
-	OutputGroups      int
-	ShowCaptureBorder bool
+	RemoteInput           bool
+	Target                CaptureTarget
+	Codec                 string
+	AdapterIndex          uint32
+	EncoderIndex          uint32
+	Profile               VideoProfile
+	RestoreToken          string
+	OutputGroups          int
+	ShowCaptureBorder     bool
+	PreferEncodingQuality bool
 }
 
 type EncodedVideoOptions struct {
@@ -316,6 +317,9 @@ func StartVideo(parent context.Context, executable string, options VideoOptions)
 	arguments, err := appendOutputArguments(arguments, outputs)
 	if err != nil {
 		return nil, err
+	}
+	if options.PreferEncodingQuality {
+		arguments = append(arguments, "--prefer-encoding-quality")
 	}
 	if options.ShowCaptureBorder {
 		arguments = append(arguments, "--show-capture-border")

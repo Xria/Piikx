@@ -40,13 +40,21 @@ namespace {
 // Codec thresholds, congestion control and CPU adaptation stay with WebRTC.
 class CaptureFieldTrials final : public webrtc::FieldTrialsView {
  public:
+  explicit CaptureFieldTrials(bool prefer_vp8_quality) : prefer_vp8_quality_(prefer_vp8_quality) {}
+
   std::string Lookup(absl::string_view key) const override {
+    // The capture pipeline uses kRealtimeVideo, so WebRTC reads the camera setting.
+    if (key == "WebRTC-EncoderSpeed" && prefer_vp8_quality_)
+      return "vp8_camera:high";
     if (key == "WebRTC-Video-QualityScaling")
       return "Enabled-29,95,149,205,24,37,26,36,0.9998,0.9998,1";
     if (key == "WebRTC-Video-QualityScalerSettings")
       return "initial_scale_factor:1.0,min_frames:30";
     return {};
   }
+
+ private:
+  bool prefer_vp8_quality_;
 };
 
 template <typename F>
@@ -375,7 +383,8 @@ class AdaptiveEncoder::Impl final : public webrtc::VideoSourceInterface<webrtc::
        Factory create, std::unique_ptr<VideoEncoder> initial, int output_index)
       : kind_(kind), ceiling_(ceiling), output_index_(output_index), device_(device), create_(std::move(create)),
         initial_(std::move(initial)),
-        env_(webrtc::CreateEnvironment(std::make_unique<CaptureFieldTrials>())),
+        env_(webrtc::CreateEnvironment(std::make_unique<CaptureFieldTrials>(
+            kind == OutputKind::vp8 && ceiling.prefer_encoding_quality))),
         readback_(device, failure_), builtin_(webrtc::CreateBuiltinVideoEncoderFactory()),
         allocator_(webrtc::CreateBuiltinVideoBitrateAllocatorFactory()),
         worker_(env_.task_queue_factory().CreateTaskQueue(

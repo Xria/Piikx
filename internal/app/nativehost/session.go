@@ -533,6 +533,7 @@ func (session *Session) ReplaceSource(
 	options.Codec = session.videoOptions.Codec
 	options.AdapterIndex = session.videoOptions.AdapterIndex
 	options.EncoderIndex = session.videoOptions.EncoderIndex
+	options.PreferEncodingQuality = session.videoOptions.PreferEncodingQuality
 	options.OutputGroups = min(session.edgeCapacity, nativecapture.MaxOutputGroups)
 	hasAudio := session.audioSource != nil && session.audioStream != nil
 	currentTarget := session.videoOptions.Target

@@ -42,18 +42,19 @@ type Adapter struct {
 }
 
 type Capabilities struct {
-	Protocol              int       `json:"protocol"`
-	Platform              string    `json:"platform"`
-	PlatformBuild         string    `json:"platformBuild"`
-	VideoCapture          bool      `json:"videoCapture"`
-	RemoteInput           bool      `json:"remoteInput,omitempty"`
-	CaptureBorderControl  bool      `json:"captureBorderControl,omitempty"`
-	Microphone            bool      `json:"microphone,omitempty"`
-	ProcessAudio          bool      `json:"processAudio"`
-	ProcessAudioExclusion bool      `json:"processAudioExclusion,omitempty"`
-	SystemAudio           bool      `json:"systemAudio"`
-	SoftwareVP8           bool      `json:"softwareVP8"`
-	Adapters              []Adapter `json:"adapters"`
+	Protocol                 int       `json:"protocol"`
+	Platform                 string    `json:"platform"`
+	PlatformBuild            string    `json:"platformBuild"`
+	VideoCapture             bool      `json:"videoCapture"`
+	RemoteInput              bool      `json:"remoteInput,omitempty"`
+	CaptureBorderControl     bool      `json:"captureBorderControl,omitempty"`
+	Microphone               bool      `json:"microphone,omitempty"`
+	ProcessAudio             bool      `json:"processAudio"`
+	ProcessAudioExclusion    bool      `json:"processAudioExclusion,omitempty"`
+	SystemAudio              bool      `json:"systemAudio"`
+	SoftwareVP8              bool      `json:"softwareVP8"`
+	EncoderQualityPreference bool      `json:"encoderQualityPreference,omitempty"`
+	Adapters                 []Adapter `json:"adapters"`
 }
 
 type Summary struct {

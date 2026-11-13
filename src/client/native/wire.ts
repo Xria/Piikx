@@ -61,6 +61,7 @@ export const nativeHealthSchema = nativeDiscoveryIdentitySchema.extend({
       captureBorderControl: z.boolean().default(false),
       hardwareH264: z.boolean().default(false),
       softwareVP8: z.boolean().default(false),
+      encoderQualityPreference: z.boolean().optional(),
     })
     .prefault({}),
 });
