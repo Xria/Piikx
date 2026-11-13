@@ -2,6 +2,9 @@
 
 ## Private Customization Workflow
 
+- Do all private Piik development and local commits on `my-piik-v2.5.3` in
+  `D:\Code\Piik-custom`. Check the active branch before editing or committing.
+  This branch rule takes precedence over the upstream integration workflow.
 - This private customization branch starts at upstream v2.5.3, revision
   `f2f9d27db66565f9234c16d46ddd10f4d143cc16`.
 - Complete each requested change, run the relevant checks, inspect the diff, and
