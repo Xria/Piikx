@@ -143,9 +143,11 @@ archives are separate from Piik's uploaded packages. Retain original build
 metadata with operator deployment records as described in [deployment](../deployment.md).
 
 This private branch retains compiled version/revision identity for diagnostics
-and package matching. Server, App and the website do not fetch upstream release
-metadata or display upstream update notices. Upgrades use reviewed local commits
-and complete matching packages; [deployment](../deployment.md) owns the workflow.
+and package matching but has no runtime release-metadata consumers; the release
+and source procedures in this file are upstream reference material.
+[Configuration](./configuration.md#piik-app-configuration) owns the resulting
+network behavior and [deployment](../deployment.md#private-windows-packaging) the
+local packaging workflow.
 
 ### Major-Upgrade Guidance
 
@@ -338,10 +340,6 @@ A rerun inventories the existing release and attachments first; never blindly
 retry a timed-out mutation or replace a published package. An incomplete release
 remains a prerelease. GitHub and website publication remain independent of mirror
 success. No automatic deletion or Gitee-specific quota policy applies to AtomGit.
-
-This private branch has no runtime release-metadata consumers. Upstream GitHub
-and AtomGit publication procedures above are reference material; local custom
-builds and commits are never published or pushed.
 
 ## Public Release Baseline
 

@@ -1,5 +1,7 @@
 # One-To-One Picture Quality
 
+[中文](./one-to-one-quality.zh-CN.md). Change both versions together.
+
 Private-branch review: 2026-11-27, `my-piik-v2.5.3`. Scenario: one Host, one
 Viewer, direct P2P, 1080p60, ample local bandwidth. Reported symptoms were
 unused bandwidth, a soft picture during motion, 20–40 decoded fps on both

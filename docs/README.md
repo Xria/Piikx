@@ -19,6 +19,7 @@ This page indexes developer and maintainer references.
 | Send a useful bug report | [Diagnostics and export](./standards/configuration.md#diagnostics) |
 | Translate Piik or improve wording | [Translation guide](./guide/translating.md) · [中文翻译教程](./guide/translating.zh-CN.md) |
 | Check release and platform readiness | [Current status](./status.md) |
+| Private branch changes and packaging | [私有分支说明](./private-branch.zh-CN.md) · [已解决问题汇总](./resolved-issues.zh-CN.md) |
 
 The introduction, getting-started, App, self-hosting, service-management and translation guides are available in English and Chinese.
 Technical references keep one shared version.
@@ -94,7 +95,7 @@ and [website preview and publishing](./operations/website.md).
 | Camera and Host microphone | [Capture scope and limits](./research/camera-and-microphone.md) |
 | Text, reactions and floating room tools | [Room-interaction design](./research/room-interactions.md) |
 | Stereo verification and HDR-to-SDR assessment | [Media fidelity](./research/media-fidelity.md) |
-| One-to-one bandwidth and picture quality | [One-to-one quality](./research/one-to-one-quality.md) |
+| One-to-one bandwidth and picture quality | [One-to-one quality](./research/one-to-one-quality.md) · [中文](./research/one-to-one-quality.zh-CN.md) |
 
 ## Shared conventions
 

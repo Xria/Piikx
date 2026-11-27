@@ -145,9 +145,9 @@ the same pair and artifact hashes. The [version policy](./standards/versioning.m
 owns ordering and first-public-release readiness.
 
 This private branch removes Server and App release checks, their update notices,
-and the Server `--check-release` / `--api-url` flags. It also removes automatic
-project-website availability probes. Help and download links open only when the
-user follows them. Prepare upgrades from reviewed local commits using the
+and the Server `--check-release` / `--api-url` flags;
+[configuration](./standards/configuration.md#piik-app-configuration) owns the
+resulting network behavior. Prepare upgrades from reviewed local commits using the
 packaging and cutover procedures below.
 
 ## Private Windows Packaging
