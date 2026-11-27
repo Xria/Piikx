@@ -151,8 +151,10 @@ node scripts/debug-layer-summary.mjs --timeline N2-host.json N2-viewer.json N2-a
 ```
 
 The script reports per two-second sample the native encoder input/encode FPS,
-size, target and actual rate, QP, limitation and adaptation counts; native
-transport target and queued packets; Browser source/encode/send FPS, rate,
+size, target and actual rate, QP, limitation and adaptation counts, and each
+WebRTC frame-drop reason separately (`dropRate` is the FrameDropper reacting to
+encoder output above target); native transport target, queued packets and
+pacer drops; Browser source/encode/send FPS, rate,
 estimate, QP and limitation; Viewer receive/decode FPS, jitter buffer, freezes
 and loss. It then counts the first layer below `--threshold` (default 50) in
 each window. Missing counters stay unknown. It was checked against synthetic

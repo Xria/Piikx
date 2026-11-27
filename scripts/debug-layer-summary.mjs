@@ -10,6 +10,10 @@ import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { extractZip } from "./archive-tool.mjs";
 
+// WebRTC VideoStreamEncoder drop reasons from the helper's encoder-stats line.
+// dropRate is the FrameDropper (encoder output above target, untrusted rate control).
+const DROPS = { dropRate: "droppedRateLimiter", dropQueue: "droppedQueue", dropCwnd: "droppedCongestionWindow",
+  dropEnc: "droppedEncoder", dropCap: "droppedCapturer", dropTs: "droppedTimestamp" };
 const SEND_ROLES = new Set(["send", "pool-producer"]);
 const RECEIVE_ROLES = new Set(["receive", "native-preview"]);
 const COLUMNS = {
@@ -18,8 +22,8 @@ const COLUMNS = {
   "browser-receive": ["codec", "decoder", "recvFps", "decFps", "dropFps", "size", "kbps", "qp", "decMs", "jbMs",
     "freezes", "freezeMs", "lossPct", "nack", "pli", "rttMs", "path"],
   "native-encoder": ["codec", "inFps", "encFps", "size", "kbps", "targetKbps", "ceilingKbps", "qp", "encMs",
-    "usagePct", "dropped", "limit", "qualityAdapt", "cpuAdapt"],
-  "native-transport": ["targetKbps", "pending", "capacity"],
+    "usagePct", ...Object.keys(DROPS), "limit", "qualityAdapt", "cpuAdapt"],
+  "native-transport": ["targetKbps", "pending", "capacity", "pacerDrop"],
 };
 const FPS_KEY = { "browser-send": "encFps", "browser-receive": "decFps", "native-encoder": "encFps" };
 const CHAIN = [["capture", "browser-send", "srcFps"], ["capture", "native-encoder", "inFps"],
@@ -138,8 +142,7 @@ function appRows(file, source) {
         const prior = previous.get(stream);
         previous.set(stream, numbers);
         const frames = prior ? delta(numbers, prior, "outputFrames") : null;
-        const dropped = prior ? ["droppedCapturer", "droppedQueue", "droppedRateLimiter", "droppedCongestionWindow",
-          "droppedEncoder"].reduce((total, key) => total + (delta(numbers, prior, key) ?? 0), 0) : null;
+        const drops = Object.fromEntries(Object.entries(DROPS).map(([name, key]) => [name, delta(numbers, prior, key)]));
         const limits = [["cpu-res", "cpuResolutionLimited"], ["cpu-fps", "cpuFpsLimited"],
           ["bw-res", "bandwidthResolutionLimited"], ["bw-fps", "bandwidthFpsLimited"]]
           .filter(([, key]) => values[key] === "1" || values[key] === "true").map(([name]) => name);
@@ -148,12 +151,16 @@ function appRows(file, source) {
           size: numbers.outputWidth && numbers.outputHeight ? `${numbers.outputWidth}x${numbers.outputHeight}` : null,
           kbps: ratio(num(numbers.encodedBitrate), 1000), targetKbps: ratio(num(numbers.targetBitrate), 1000),
           ceilingKbps: ratio(num(numbers.ceilingBitrate), 1000), qp: prior ? ratio(delta(numbers, prior, "qpSum"), frames) : null,
-          encMs: num(numbers.averageEncodeTimeMs), usagePct: num(numbers.encodeUsagePercent), dropped,
+          encMs: num(numbers.averageEncodeTimeMs), usagePct: num(numbers.encodeUsagePercent), ...drops,
           limit: limits.join(",") || "none", qualityAdapt: num(numbers.qualityAdaptations), cpuAdapt: num(numbers.cpuAdaptations),
         } });
       } else if (message === "media-stats" && entry.scope === "forwarding") {
-        rows.push({ at, source, layer: "native-transport", stream: String(entry.rtcPeerId ?? "?").slice(0, 8), values: {
+        const stream = String(entry.rtcPeerId ?? "?").slice(0, 8), key = `transport#${stream}`;
+        const prior = previous.get(key);
+        previous.set(key, entry.egress);
+        rows.push({ at, source, layer: "native-transport", stream, values: {
           targetKbps: ratio(num(entry.targetBitrate), 1000), pending: num(entry.pendingPackets), capacity: num(entry.packetCapacity),
+          pacerDrop: delta(entry.egress, prior, "DroppedPackets"),
         } });
       } else if (message.includes("congestion state change")) {
         congestion++;
@@ -204,6 +211,10 @@ function printSummary(rows, threshold) {
     }
     const fps = values.map((entry) => entry[FPS_KEY[layer]]).filter((value) => typeof value === "number");
     if (fps.length) parts.push(`below${threshold}=${Math.round(100 * fps.filter((value) => value < threshold).length / fps.length)}%`);
+    // Drop counters are interval deltas: report run totals, not medians.
+    const total = (key) => values.reduce((sum, entry) => sum + (num(entry[key]) ?? 0), 0);
+    const drops = [...Object.keys(DROPS), "pacerDrop"].filter((key) => key in values[0] && total(key) > 0);
+    if (drops.length) parts.push(`drops=${drops.map((key) => `${key}:${total(key)}`).join(",")}`);
     const distinct = (key) => [...new Set(values.map((entry) => entry[key]).filter((value) => value && value !== "none"))];
     if (distinct("size").length) parts.push(`sizes=${distinct("size").join(",")}`);
     if (distinct("limit").length) parts.push(`limits=${distinct("limit").join(",")}`);
