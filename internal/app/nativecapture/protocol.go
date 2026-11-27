@@ -51,7 +51,7 @@ func ValidCodedVideoSize(width, height uint64) bool {
 // SupportedH264ProfileLevelID bounds capture and receive to the same coding
 // tools. Automatic encoders may select a lower level for a smaller output.
 func SupportedH264ProfileLevelID(value string) bool {
-	level, valid := encoded.H264ConstrainedBaselineLevel(value)
+	level, valid := encoded.H264ProfileLevel(value)
 	if !valid {
 		return false
 	}

@@ -51,6 +51,10 @@ type Receiver struct {
 	offerMu         sync.Mutex
 	candidateMu     sync.Mutex
 
+	// The negotiated H.264 profile is part of the media shape; a renegotiated
+	// profile needs a prepared replacement rather than an in-place answer.
+	h264Profile string
+
 	mu        sync.Mutex
 	closed    bool
 	videoSSRC webrtc.SSRC
@@ -67,7 +71,7 @@ func (engine *Engine) NewReceiver(options ReceiverOptions) (_ *Receiver, _ webrt
 	if options.Offer.Type != webrtc.SDPTypeOffer || options.Offer.SDP == "" {
 		return nil, webrtc.SessionDescription{}, errors.New("native media receiver input is invalid")
 	}
-	hasAudio, err := offerSendsCodec(options.Offer.SDP, "audio", "opus")
+	hasAudio, err := offerSendsCodec(options.Offer.SDP, "audio", "opus", "")
 	if err != nil {
 		return nil, webrtc.SessionDescription{}, err
 	}
@@ -104,7 +108,7 @@ func (engine *Engine) NewReceiver(options ReceiverOptions) (_ *Receiver, _ webrt
 		_ = connection.Close()
 		return nil, webrtc.SessionDescription{}, err
 	}
-	videoCodec, err := selectReceiverVideoCodec(connection)
+	videoCodec, h264Profile, err := selectReceiverVideoCodec(connection)
 	if err != nil {
 		_ = connection.Close()
 		return nil, webrtc.SessionDescription{}, err
@@ -115,6 +119,7 @@ func (engine *Engine) NewReceiver(options ReceiverOptions) (_ *Receiver, _ webrt
 		events:         options.Events,
 		iceServers:     options.ICEServers,
 		prepareMapping: prepareMapping,
+		h264Profile:    h264Profile,
 	}
 	layers := 1
 	var relay *RelayOptions
@@ -222,11 +227,11 @@ func (receiver *Receiver) Renegotiate(offer webrtc.SessionDescription, servers [
 	if offer.Type != webrtc.SDPTypeOffer || offer.SDP == "" {
 		return webrtc.SessionDescription{}, false, errors.New("native media receiver input is invalid")
 	}
-	hasAudio, err := offerSendsCodec(offer.SDP, "audio", "opus")
+	hasAudio, err := offerSendsCodec(offer.SDP, "audio", "opus", "")
 	if err != nil {
 		return webrtc.SessionDescription{}, false, err
 	}
-	sameVideo, err := offerSendsCodec(offer.SDP, "video", receiver.Codec())
+	sameVideo, err := offerSendsCodec(offer.SDP, "video", receiver.Codec(), receiver.h264Profile)
 	if err != nil || !sameVideo || hasAudio != receiver.HasAudio() {
 		return webrtc.SessionDescription{}, false, err
 	}
@@ -448,7 +453,7 @@ func (receiver *Receiver) readRTCP(track *webrtc.TrackRemote, rtpReceiver *webrt
 	}
 }
 
-func offerSendsCodec(raw, kind, codecName string) (bool, error) {
+func offerSendsCodec(raw, kind, codecName, h264Profile string) (bool, error) {
 	var description sdp.SessionDescription
 	if err := description.UnmarshalString(raw); err != nil {
 		return false, errors.New("native media receiver SDP is invalid")
@@ -472,7 +477,8 @@ func offerSendsCodec(raw, kind, codecName string) (bool, error) {
 				!strings.EqualFold(codec.Name, codecName) {
 				continue
 			}
-			if codecName != "h264" || forwardableH264(codec.Fmtp) {
+			if profile, forwardable := h264Format(codec.Fmtp); codecName != "h264" ||
+				forwardable && (h264Profile == "" || profile == h264Profile) {
 				return true, nil
 			}
 		}
@@ -480,35 +486,45 @@ func offerSendsCodec(raw, kind, codecName string) (bool, error) {
 	return false, nil
 }
 
-func selectReceiverVideoCodec(connection *webrtc.PeerConnection) (string, error) {
+func selectReceiverVideoCodec(connection *webrtc.PeerConnection) (string, string, error) {
 	for _, transceiver := range connection.GetTransceivers() {
 		if transceiver.Kind() != webrtc.RTPCodecTypeVideo || transceiver.Receiver() == nil ||
 			(transceiver.Direction() != webrtc.RTPTransceiverDirectionRecvonly &&
 				transceiver.Direction() != webrtc.RTPTransceiverDirectionSendrecv) {
 			continue
 		}
-		// Pion may fall back to a MIME-only match. Encoded fanout cannot advertise
-		// Constrained Baseline downstream after accepting a different profile.
+		// Pion may fall back to a MIME-only match. Encoded fanout declares High
+		// downstream, so it admits only profiles that High receivers decode.
 		negotiated := transceiver.Receiver().GetParameters().Codecs
 		for _, parameters := range negotiated {
 			name := strings.TrimPrefix(strings.ToLower(parameters.MimeType), "video/")
 			if _, supported := videoCodecs[name]; !supported {
 				continue
 			}
-			if name == "h264" && !forwardableH264(parameters.SDPFmtpLine) {
+			profile, forwardable := h264Format(parameters.SDPFmtpLine)
+			if name == "h264" && !forwardable {
 				continue
 			}
 			if err := transceiver.SetCodecPreferences(forwarding.WithRTX(parameters, negotiated)); err != nil {
-				return "", err
+				return "", "", err
 			}
-			return name, nil
+			if name != "h264" {
+				profile = ""
+			}
+			return name, profile, nil
 		}
 	}
-	return "", errors.New("native media receiver offer has no supported video")
+	return "", "", errors.New("native media receiver offer has no supported video")
 }
 
 func forwardableH264(fmtp string) bool {
-	// Absent profile-level-id does not promise Constrained Baseline (RFC 6184).
+	_, forwardable := h264Format(fmtp)
+	return forwardable
+}
+
+// h264Format returns the profile_idc and constraint bytes of a forwardable
+// format. Absent profile-level-id implies plain Baseline tools (RFC 6184).
+func h264Format(fmtp string) (string, bool) {
 	var profile, packetization string
 	for _, parameter := range strings.Split(fmtp, ";") {
 		key, value, _ := strings.Cut(strings.TrimSpace(parameter), "=")
@@ -519,5 +535,8 @@ func forwardableH264(fmtp string) bool {
 			packetization = strings.TrimSpace(value)
 		}
 	}
-	return packetization == "1" && nativecapture.SupportedH264ProfileLevelID(profile)
+	if packetization != "1" || !nativecapture.SupportedH264ProfileLevelID(profile) {
+		return "", false
+	}
+	return strings.ToLower(profile[:4]), true
 }

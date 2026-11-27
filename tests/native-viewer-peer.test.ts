@@ -423,7 +423,8 @@ it.each([
   ["4de01f", "1", true], ["58c01f", "1", true],
   ["42e00b", "1", true], ["42e033", "1", true], ["42e034", "1", true],
   ["42e03c", "1", false],
-  ["4d001f", "1", false], ["64001f", "1", false], ["42001f", "1", false],
+  ["4d001f", "1", true], ["64001f", "1", true], ["640c34", "1", true],
+  ["6e001f", "1", false], ["f4001f", "1", false], ["42001f", "1", false],
   ["42e11f", "1", false], ["42e035", "1", false], ["42e03c", "1", false],
   ["42e01f=invalid", "1", false],
   ["", "1", false], ["42e01f", "0", false], ["42e01f", "", false],
@@ -446,7 +447,7 @@ it("sends an unsupported Native format straight to the Browser without failing t
   }, {}, acquire, unavailable, "session", 2);
   const offer: SignalPayload = { kind: "description", connectionId: "current", description: {
     type: "offer", sdp: "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\n" +
-      "a=rtpmap:96 H264/90000\r\na=fmtp:96 profile-level-id=64001f;packetization-mode=1\r\n",
+      "a=rtpmap:96 H264/90000\r\na=fmtp:96 profile-level-id=6e001f;packetization-mode=1\r\n",
   }};
   try {
     await peer.acceptSignal("parent", offer);

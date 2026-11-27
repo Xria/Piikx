@@ -874,9 +874,10 @@ function nativeH264Format(fmtp: string): boolean {
   const idc = parseInt(profile.slice(0, 2), 16);
   const constraints = parseInt(profile.slice(2, 4), 16);
   const level = parseInt(profile.slice(4), 16);
-  // RFC 6184 Table 5: equivalent Constrained Baseline coding-tool subsets.
+  // RFC 6184 Table 5 Constrained Baseline spellings and their Main/High
+  // supersets, as in encoded.H264ProfileLevel.
   return ((idc === 0x42 && (constraints & 0x4f) === 0x40) ||
-    (idc === 0x4d && (constraints & 0x8f) === 0x80) ||
-    (idc === 0x58 && (constraints & 0xcf) === 0xc0)) &&
+    (idc === 0x58 && (constraints & 0xcf) === 0xc0) ||
+    idc === 0x4d || idc === 0x64) &&
     [10, 11, 12, 13, 20, 21, 22, 30, 31, 32, 40, 41, 42, 50, 51, 52].includes(level);
 }

@@ -20,7 +20,7 @@ target works against the one-to-one, quality-first case.
 | Low bitrate presets | Soft motion; QP-driven downscaling | Ceilings raised |
 | QP scaler with `balanced` | Resolution reduction during motion | Setting guidance |
 | Fixed two-second keyframe interval | Periodic CBR quality dips and bursts | Open, unmeasured |
-| Constrained Baseline only | Lower coding efficiency | Open |
+| Constrained Baseline only | Lower coding efficiency | Windows High and Browser High preference implemented |
 | Main-thread Browser frame pipe | Possible Browser capture frame loss | Open hypothesis |
 | Browser Auto falling back to VP8 | CPU-bound 1080p60 | Setting guidance |
 | H.264/VP8 codec set | No AV1/VP9 efficiency | Open |
@@ -70,12 +70,23 @@ interval would expose any path that currently depends on the periodic IDR.
 ### H.264 profile
 
 Capture, SDP (`H264ProfileLevelID` in `internal/app/mediaedge/engine.go`),
-receive and relay validation require Constrained Baseline. Browser senders keep
-Chrome's codec order and normally negotiate a Baseline profile. The
+receive and relay validation required Constrained Baseline, and Browser senders
+kept Chrome's codec order, which normally negotiates a Baseline profile. The
 [profile comparison](./native-client-media.md#profile-and-parameter-comparison)
 measured Main/High 0.7–1.1 dB PSNR above Baseline at equal bitrate on NVIDIA.
-A private deployment has no older clients to preserve, but Browser-to-App
-fanout and Native relays must accept the new profile together.
+
+The private branch now admits Main and High in one shared envelope
+(`encoded.H264ProfileLevel`, mirrored by the Windows helper and the Browser
+App-viewer preflight). Windows requests High with zero B pictures and keeps
+Constrained Baseline for an MFT that rejects High; its existing live timestamp
+check rejects any reordering output. Native sources declare `640034`, and Native
+receivers register High and Constrained Baseline. Because both are forwardable,
+receiver renegotiation now compares the negotiated profile explicitly. Browser
+senders sort High before Main before the Baseline family. Linux and macOS
+encoders still produce Constrained Baseline, which decodes under the High
+declaration. A Safari-style Constrained High (`640c`) offer still negotiates
+Constrained Baseline with a Native receiver because Pion matches profiles
+literally. The picture gain has not been measured on the target machine.
 
 ### Browser capture pipe
 

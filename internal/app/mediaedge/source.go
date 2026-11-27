@@ -20,6 +20,9 @@ import (
 const videoClockRate = 90_000
 const videoPacketMTU = 1200
 const h264PayloadType = 102
+
+// Receivers also accept Constrained Baseline offers; forwarding rewrites to h264PayloadType.
+const h264BaselinePayloadType = 104
 const vp8PayloadType = 96
 const allRecoveryLayers = ^uint32(0)
 

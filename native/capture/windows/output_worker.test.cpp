@@ -352,10 +352,12 @@ void CheckWorkerDimensions(ID3D11Device* device, SIZE content, SIZE expected) {
 void CheckH264ProfileCompatibility() {
   const VideoProfile profile;
   for (const auto* value : {"42c01f", "42e01f", "42E01F", "4d801f", "58c01f",
-                           "42c00a", "42c016", "42e01e", "42c02a", "42c033", "42c034"})
+                           "42c00a", "42c016", "42e01e", "42c02a", "42c033", "42c034",
+                           "4d001f", "64001f", "640c34", "640034"})
     assert(SupportsH264ProfileLevelId(value));
-  for (const auto* value : {"42001f", "4d001f", "64001f", "42e11f", "42e01", "42e01fg",
-                           "42e0gg", "42e035", "42e03c", "42e000", " 42c01"})
+  for (const auto* value : {"42001f", "58001f", "6e001f", "7a001f", "f4001f", "640035",
+                           "42e11f", "42e01", "42e01fg", "42e0gg", "42e035", "42e03c",
+                           "42e000", " 42c01"})
     assert(!SupportsH264ProfileLevelId(value));
   Runtime runtime;
   for (const auto size : {SIZE{1280, 720}, SIZE{3840, 2160}, SIZE{2160, 3840}}) {

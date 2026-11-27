@@ -56,7 +56,8 @@ struct VideoProfile final {
 };
 
 constexpr VideoProfile kDefaultVideoProfile{};
-inline constexpr char kH264ProfileLevelId[] = "42c034";
+// Constrained High (no B pictures); a Constrained Baseline fallback is its subset.
+inline constexpr char kH264ProfileLevelId[] = "640c34";
 bool SupportsH264ProfileLevelId(const std::string& value);
 
 struct Runtime final {
@@ -154,11 +155,16 @@ void SetU32(ICodecAPI* codec, const GUID& key, UINT32 expected,
 void ConfigureCodec(ICodecAPI* codec,
                     const VideoProfile& profile = kDefaultVideoProfile);
 ComPtr<IMFMediaType> CreateOutputType(
-    const VideoProfile& profile = kDefaultVideoProfile);
+    const VideoProfile& profile = kDefaultVideoProfile,
+    UINT32 h264_profile = eAVEncH264VProfile_High);
+// Returns the eAVEncH264VProfile value the MFT accepted.
+UINT32 SetOutputType(IMFTransform* transform,
+                     const VideoProfile& profile = kDefaultVideoProfile);
 ComPtr<IMFMediaType> CreateInputType(
     const VideoProfile& profile = kDefaultVideoProfile);
 void ValidateMediaTypes(IMFTransform* transform,
-                        const VideoProfile& profile = kDefaultVideoProfile);
+                        const VideoProfile& profile,
+                        UINT32 h264_profile);
 void ValidateCodecReadback(ICodecAPI* codec,
                            const VideoProfile& profile = kDefaultVideoProfile);
 void ForceKeyFrame(ICodecAPI* codec);

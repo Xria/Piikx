@@ -53,7 +53,7 @@ func TestOfferSendsCodecDistinguishesBundledAndRejectedMedia(t *testing.T) {
 			offer := "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\n" +
 				"m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:0\r\na=rtpmap:96 VP8/90000\r\n" +
 				fmt.Sprintf("m=audio %d UDP/TLS/RTP/SAVPF 111\r\na=mid:1\r\na=rtpmap:111 opus/48000/2\r\n%s", test.port, test.attributes)
-			got, err := offerSendsCodec(offer, "audio", "opus")
+			got, err := offerSendsCodec(offer, "audio", "opus", "")
 			if err != nil || got != test.want {
 				t.Fatalf("audio=%v, wanted %v: %v", got, test.want, err)
 			}
@@ -302,8 +302,11 @@ func TestReceiverNegotiatesForwardableH264(t *testing.T) {
 	}{
 		{"browser-auto", []string{"42e01f", "vp8"}, "42e01f"},
 		{"safari-order", []string{"640c1f", "42e01f"}, "42e01f"},
-		{"main", []string{"4d001f"}, ""},
-		{"high", []string{"64001f"}, ""},
+		{"main", []string{"4d001f"}, "4d001f"},
+		{"high", []string{"64001f"}, "64001f"},
+		{"high-before-baseline", []string{"64001f", "42e01f"}, "64001f"},
+		{"high-10", []string{"6e001f"}, ""},
+		{"high-444", []string{"f4001f"}, ""},
 		{"baseline", []string{"42001f"}, ""},
 		{"missing-profile", []string{""}, ""},
 		{"equivalent-baseline", []string{"42c01f"}, "42c01f"},
@@ -368,11 +371,16 @@ func TestReceiverNegotiatesForwardableH264(t *testing.T) {
 			if receiver.Codec() != "h264" || !strings.Contains(answer.SDP, "profile-level-id="+test.want) {
 				t.Fatalf("wanted %s, got %s: %s", test.want, receiver.Codec(), answer.SDP)
 			}
-			// A profile-only change is still a changed media shape. Reject it before
-			// mutating the current peer/source, so the owner can prepare a replacement.
+			// A profile-only change is still a changed media shape, even inside the
+			// forwarded envelope. Reject it before mutating the current peer/source,
+			// so the owner can prepare a replacement.
 			previous := receiver.connection.RemoteDescription().SDP
 			changed := offer
-			changed.SDP = strings.ReplaceAll(changed.SDP, "profile-level-id="+test.want, "profile-level-id=4d001f")
+			other := "4d001f"
+			if test.want == other {
+				other = "64001f"
+			}
+			changed.SDP = strings.ReplaceAll(changed.SDP, "profile-level-id="+test.want, "profile-level-id="+other)
 			_, reused, renegotiateErr := receiver.Renegotiate(changed, nil)
 			if renegotiateErr != nil || reused || receiver.connection.RemoteDescription().SDP != previous {
 				t.Fatalf("unsupported profile altered the current source: reused=%v, error=%v", reused, renegotiateErr)

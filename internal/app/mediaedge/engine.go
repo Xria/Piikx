@@ -17,27 +17,35 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// Use the browser-standard spelling of Constrained Baseline in SDP. Pion's
-// codec ordering prefers literal profile matches over equivalent constraint bits.
-const H264ProfileLevelID = "42e034"
+// Native H.264 sources declare High: their Constrained Baseline or High
+// bitstreams both decode under it. Receivers also accept the browser-standard
+// Constrained Baseline spelling, because Pion matches profiles literally before
+// equivalent constraint bits.
+const (
+	H264ProfileLevelID                    = "640034"
+	h264ConstrainedBaselineProfileLevelID = "42e034"
+)
 
-var h264Capability = webrtc.RTPCodecCapability{
-	MimeType:    webrtc.MimeTypeH264,
-	ClockRate:   90_000,
-	SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=" + H264ProfileLevelID,
-	RTCPFeedback: []webrtc.RTCPFeedback{
-		{Type: "goog-remb"},
-		{Type: webrtc.TypeRTCPFBTransportCC},
-		{Type: "ccm", Parameter: "fir"},
-		{Type: "nack"},
-		{Type: "nack", Parameter: "pli"},
-	},
+var videoFeedback = []webrtc.RTCPFeedback{
+	{Type: "goog-remb"},
+	{Type: webrtc.TypeRTCPFBTransportCC},
+	{Type: "ccm", Parameter: "fir"},
+	{Type: "nack"},
+	{Type: "nack", Parameter: "pli"},
 }
+
+func h264Profile(profileLevelID string) webrtc.RTPCodecCapability {
+	return webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90_000,
+		SDPFmtpLine:  "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=" + profileLevelID,
+		RTCPFeedback: videoFeedback}
+}
+
+var h264Capability = h264Profile(H264ProfileLevelID)
 
 var vp8Capability = webrtc.RTPCodecCapability{
 	MimeType:     webrtc.MimeTypeVP8,
 	ClockRate:    videoClockRate,
-	RTCPFeedback: h264Capability.RTCPFeedback,
+	RTCPFeedback: videoFeedback,
 }
 
 var videoCodecs = map[string]webrtc.RTPCodecParameters{
@@ -84,8 +92,10 @@ func NewEngine(options EngineOptions) (*Engine, error) {
 	settingEngine.SetIncludeLoopbackCandidate(options.IncludeLoopback)
 
 	mediaEngine := &webrtc.MediaEngine{}
-	for _, codec := range []string{"h264", "vp8"} {
-		primary := videoCodecs[codec]
+	receiveCodecs := []webrtc.RTPCodecParameters{videoCodecs["h264"], {
+		RTPCodecCapability: h264Profile(h264ConstrainedBaselineProfileLevelID), PayloadType: h264BaselinePayloadType,
+	}, videoCodecs["vp8"]}
+	for _, primary := range receiveCodecs {
 		if err := mediaEngine.RegisterCodec(primary, webrtc.RTPCodecTypeVideo); err != nil {
 			return nil, err
 		}

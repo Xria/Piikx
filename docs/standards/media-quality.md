@@ -189,14 +189,21 @@ real encoded progress; cadence tolerance alone cannot make zero output pass.
 Frame rate, bitrate, and `maintain-resolution | balanced |
 maintain-framerate` retain their controls. Display video uses the standard
 `contentHint = "motion"` for game motion.
-Native H264 retains Constrained Baseline. Capture validates the coding-tool subset under
-RFC 6184, including equivalent Constrained Baseline constraint bytes, and reports
-the actual SPS profile/level; one vendor's byte spelling is not the contract.
+H.264 forwarding admits one coding-tool envelope: the RFC 6184 Constrained
+Baseline spellings and their Main and High supersets, with packetization mode 1.
+Plain Baseline/Extended tools and High 10, 4:2:2 or 4:4:4 profiles are outside
+it. Windows native capture requests High without B pictures and falls back to
+Constrained Baseline only when the MFT rejects High; other platform encoders
+retain Constrained Baseline. Capture validates the actual SPS against the
+envelope and reports its profile/level; one vendor's byte spelling is not the
+contract. Native sources declare High in SDP, which also covers a Constrained
+Baseline bitstream; Native receivers accept High or Constrained Baseline offers.
+Browser senders list High before Main before the Baseline family.
 The platform encoder selects its level from the requested format. Validate the
 actual supported level instead of forcing a calculated minimum into the encoder.
-Native ingress and relay accept only a negotiated profile/packetization compatible
-with their unchanged encoded downstream source. A codec name alone is not enough;
-same-source renegotiation must preserve that boundary before altering the live peer.
+Native ingress and relay accept only a negotiated profile/packetization inside
+that envelope. A codec name alone is not enough; same-source renegotiation must
+keep the negotiated profile before altering the live peer.
 Received picture summaries are not decoder allocation limits. Before Native
 derivation, validate every H.264 sequence parameter set's supported format,
 coded storage and visible crop; a later small descriptor cannot authorize earlier

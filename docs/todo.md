@@ -10,8 +10,9 @@ own behavior; research and Git/PRs own evidence and completed history.
 - [ ] **One-to-one picture quality acceptance.** Run the
   [one-to-one reproduction](./research/one-to-one-quality.md#reproduction) on
   the private branch: confirm **One-to-one quality** keeps the original size under
-  a reduced budget, the raised ceilings use available bandwidth, and which layer
-  first falls below 50 fps at 1080p60. Choose the next item below from that data.
+  a reduced budget, the raised ceilings use available bandwidth, Windows H.264
+  reports a High SPS (`profileLevelId` 64xxxx) that Viewers decode, and which
+  layer first falls below 50 fps at 1080p60. Choose the next item below from that data.
 - [ ] **Public-invitation candidate retirement.** Capture the parent and server
   reason when a candidate is retired before its first SDP offer. Keep this
   separate from candidates that actually enter ICE and fail.
@@ -62,9 +63,6 @@ own behavior; research and Git/PRs own evidence and completed history.
 - [ ] **Native keyframe interval.** Measure the cost of the fixed two-second
   H.264/VP8 interval under CBR, then evaluate a longer interval that keeps every
   request-driven recovery path working.
-- [ ] **Native H.264 High profile.** Move capture, SDP, receive and relay
-  validation from Constrained Baseline to High together, and prefer High for
-  Browser-to-Browser senders. [Findings](./research/one-to-one-quality.md#h264-profile).
 - [ ] **Browser capture pipe off the page thread.** If acceptance shows Browser
   capture FPS falling first, run the sender frame-isolation pipe in a Worker.
 - [ ] **AV1 for Browser-to-Browser P2P.** Admit AV1 through the actual-sender

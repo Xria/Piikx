@@ -32,11 +32,11 @@ bool SupportsH264ProfileLevelId(const std::string& value) {
   }
   const auto idc = parsed >> 16;
   const auto constraints = (parsed >> 8) & 0xff;
-  // RFC 6184 Table 5: these are the same Constrained Baseline tools, not
-  // permission to emit Main/High. Extra constraint flags need not be identical.
+  // RFC 6184 Table 5 spells Constrained Baseline three ways; Main and High are
+  // their superset. Plain Baseline/Extended tools and High 10/4:2:2/4:4:4 stay out.
   return (idc == 0x42 && (constraints & 0x4f) == 0x40) ||
-         (idc == 0x4d && (constraints & 0x8f) == 0x80) ||
-         (idc == 0x58 && (constraints & 0xcf) == 0xc0);
+         (idc == 0x58 && (constraints & 0xcf) == 0xc0) ||
+         idc == 0x4d || idc == 0x64;
 }
 
 std::string NarrowAscii(const std::wstring& value) {
@@ -315,6 +315,9 @@ void ConfigureCodec(
   // even this default set), without making optional readback an encode gate.
   SetOptionalU32(codec, CODECAPI_AVEncVideoTemporalLayerCount, 1);
   SetOptionalBool(codec, CODECAPI_AVLowLatencyMode, true);
+  // High permits B pictures; real-time output keeps decode order. The live
+  // timestamp check still rejects any MFT that reorders despite this hint.
+  SetOptionalU32(codec, CODECAPI_AVEncMPVDefaultBPictureCount, 0);
   SetU32(codec, CODECAPI_AVEncCommonMeanBitRate, profile.bit_rate,
          "codec-mean-bitrate");
   SetU32(codec, CODECAPI_AVEncMPVGOPSize, profile.gop_frames(), "codec-gop");
@@ -325,7 +328,7 @@ void ConfigureCodec(
 }
 
 ComPtr<IMFMediaType> CreateOutputType(
-    const VideoProfile& profile) {
+    const VideoProfile& profile, UINT32 h264_profile) {
   ComPtr<IMFMediaType> type;
   Check(MFCreateMediaType(&type), "output-type-create");
   Check(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video),
@@ -345,7 +348,7 @@ ComPtr<IMFMediaType> CreateOutputType(
   Check(type->SetUINT32(MF_MT_INTERLACE_MODE,
                         MFVideoInterlace_Progressive),
         "output-type-interlace");
-  Check(type->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Base),
+  Check(type->SetUINT32(MF_MT_MPEG2_PROFILE, h264_profile),
         "output-type-profile");
   // MF recommends automatic level selection. Forcing a valid level can still
   // make hardware reject the type; validate the actual SPS instead.
@@ -385,9 +388,23 @@ void RequireTypeU32(IMFAttributes* type, const GUID& key, UINT32 expected,
   }
 }
 
+UINT32 SetOutputType(IMFTransform* transform, const VideoProfile& profile) {
+  // High adds CABAC and 8x8 transforms without added latency. Retain Constrained
+  // Baseline for an MFT that rejects High; receivers decode both under High.
+  if (SUCCEEDED(transform->SetOutputType(
+          0, CreateOutputType(profile, eAVEncH264VProfile_High).Get(), 0))) {
+    return eAVEncH264VProfile_High;
+  }
+  Check(transform->SetOutputType(
+            0, CreateOutputType(profile, eAVEncH264VProfile_Base).Get(), 0),
+        "mft-set-output-type");
+  return eAVEncH264VProfile_Base;
+}
+
 void ValidateMediaTypes(
     IMFTransform* transform,
-    const VideoProfile& profile) {
+    const VideoProfile& profile,
+    UINT32 h264_profile) {
   ComPtr<IMFMediaType> output;
   Check(transform->GetOutputCurrentType(0, &output),
         "output-type-current");
@@ -399,7 +416,7 @@ void ValidateMediaTypes(
   RequireTypeU32(output.Get(), MF_MT_AVG_BITRATE, profile.bit_rate,
                  "output-type-bitrate");
   RequireTypeU32(output.Get(), MF_MT_MPEG2_PROFILE,
-                 eAVEncH264VProfile_Base, "output-type-profile");
+                 h264_profile, "output-type-profile");
 
   UINT32 width = 0;
   UINT32 height = 0;
@@ -634,13 +651,11 @@ LiveEncoder::LiveEncoder(
     : VideoEncoder(OutputKind::h264, selected.name, selected.clsid),
       selected_(std::move(selected)), events_(selected_.events.Get()), profile_(profile) {
   ConfigureCodec(selected_.codec.Get(), profile_);
-  ComPtr<IMFMediaType> output_type = CreateOutputType(profile_);
-  Check(selected_.transform->SetOutputType(0, output_type.Get(), 0),
-        "mft-set-output-type");
+  const UINT32 h264_profile = SetOutputType(selected_.transform.Get(), profile_);
   ComPtr<IMFMediaType> input_type = CreateInputType(profile_);
   Check(selected_.transform->SetInputType(0, input_type.Get(), 0),
         "mft-set-input-type");
-  ValidateMediaTypes(selected_.transform.Get(), profile_);
+  ValidateMediaTypes(selected_.transform.Get(), profile_, h264_profile);
   ValidateCodecReadback(selected_.codec.Get(), profile_);
   Check(selected_.transform->GetOutputStreamInfo(0, &output_info_),
         "mft-output-stream-info");

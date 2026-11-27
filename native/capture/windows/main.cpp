@@ -380,13 +380,11 @@ double Percentile95(std::vector<double> values) {
 RunEvidence RunEncoder(const Adapter& adapter, const DeviceContext& device,
                        SelectedTransform& selected) {
   ConfigureCodec(selected.codec.Get());
-  ComPtr<IMFMediaType> output_type = CreateOutputType();
-  Check(selected.transform->SetOutputType(0, output_type.Get(), 0),
-        "mft-set-output-type");
+  const UINT32 h264_profile = SetOutputType(selected.transform.Get());
   ComPtr<IMFMediaType> input_type = CreateInputType();
   Check(selected.transform->SetInputType(0, input_type.Get(), 0),
         "mft-set-input-type");
-  ValidateMediaTypes(selected.transform.Get());
+  ValidateMediaTypes(selected.transform.Get(), kDefaultVideoProfile, h264_profile);
   ValidateCodecReadback(selected.codec.Get());
 
   MFT_OUTPUT_STREAM_INFO output_info = {};

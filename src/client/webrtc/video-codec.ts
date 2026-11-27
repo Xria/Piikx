@@ -42,6 +42,13 @@ function vp8Codecs(codecs: readonly RTCRtpCodec[]): RTCRtpCodec[] {
   );
 }
 
+// High (CABAC, 8x8 transform) before Main before the Baseline family. A
+// receiver without High still negotiates a later Browser-listed profile.
+function h264ProfileRank({ sdpFmtpLine }: RTCRtpCodec): number {
+  const profile = /(?:^|;)\s*profile-level-id=([0-9a-f]{2})/i.exec(sdpFmtpLine ?? "")?.[1]?.toLowerCase();
+  return profile === "64" ? 0 : profile === "4d" ? 1 : 2;
+}
+
 function h264ModeOneCodecs(codecs: readonly RTCRtpCodec[]): RTCRtpCodec[] {
   return codecs.filter(({ mimeType, sdpFmtpLine }) => {
     if (mimeType.toLowerCase() !== "video/h264") {
@@ -51,7 +58,7 @@ function h264ModeOneCodecs(codecs: readonly RTCRtpCodec[]): RTCRtpCodec[] {
       !sdpFmtpLine ||
       /(?:^|;)\s*packetization-mode=1(?:;|$)/i.test(sdpFmtpLine)
     );
-  });
+  }).sort((left, right) => h264ProfileRank(left) - h264ProfileRank(right));
 }
 
 function repairCodecs(codecs: readonly RTCRtpCodec[]): RTCRtpCodec[] {
