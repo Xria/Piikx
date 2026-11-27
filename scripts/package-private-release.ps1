@@ -1,0 +1,76 @@
+#Requires -Version 7.4
+[CmdletBinding()]
+param(
+    [string]$Repository = (Split-Path -Parent $PSScriptRoot),
+    [string]$OutputRoot = (Join-Path $PSScriptRoot '..\..\PIIK-project\releases')
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+
+$Repository = (Resolve-Path -LiteralPath $Repository).Path
+$OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
+$relativeOutput = [IO.Path]::GetRelativePath($Repository, $OutputRoot)
+if ($relativeOutput -ne '..' -and
+    -not $relativeOutput.StartsWith("..$([IO.Path]::DirectorySeparatorChar)") -and
+    -not [IO.Path]::IsPathRooted($relativeOutput)) {
+    throw 'The release output root must be outside the source worktree.'
+}
+
+Push-Location -LiteralPath $Repository
+try {
+    if ((git branch --show-current).Trim() -ne 'my-piik-v2.5.3') {
+        throw 'Private packaging requires the my-piik-v2.5.3 branch.'
+    }
+    if (git status --porcelain) {
+        throw 'Commit your changes and clear untracked files before packaging.'
+    }
+
+    $requiredGo = [regex]::Match((Get-Content -LiteralPath 'go.mod' -Raw), '(?m)^go ([0-9.]+)\r?$').Groups[1].Value
+    $go = if ($env:PIIK_GO) { $env:PIIK_GO } else { 'go' }
+    $installedGo = (& $go env GOVERSION).Trim()
+    if ($installedGo -ne "go$requiredGo") {
+        throw "This checkout requires Go $requiredGo. The current toolchain reports $installedGo."
+    }
+
+    if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+        throw 'Docker CLI was not found. Start a Linux Docker engine before packaging.'
+    }
+    if ((docker info --format '{{.OSType}}').Trim() -ne 'linux') {
+        throw 'The active Docker engine must be in Linux container mode.'
+    }
+
+    $revision = (git rev-parse HEAD).Trim()
+    $previousRelease = [string](git for-each-ref --format='%(objectname)' refs/heads/release)
+    if (-not $previousRelease) { $previousRelease = '0' * 40 }
+    $buildId = $revision.Substring(0, 12)
+    $image = "piik-local:custom-$buildId"
+    $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmssfff')
+    $release = Join-Path $OutputRoot "$buildId-$stamp"
+    $appOutput = Join-Path $release 'windows-app'
+    New-Item -ItemType Directory -Force -Path $OutputRoot | Out-Null
+
+    npm.cmd ci
+    npm.cmd run typecheck
+    node scripts/package-server-release.mjs $release --os linux --arch amd64 --container-image $image
+    npm.cmd run check:container -- $image $revision
+
+    $archiveName = "piik-custom-$buildId-amd64.tar"
+    $archive = Join-Path $release $archiveName
+    docker image save --output $archive $image
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText("$archive.sha256", "$hash  $archiveName`n", [Text.Encoding]::ASCII)
+
+    node scripts/package-app-candidate.mjs $release windows-amd64 $appOutput
+    git update-ref -m "Package verified Server and Windows App $buildId" refs/heads/release $revision $previousRelease
+
+    Write-Output "Image: $image"
+    Write-Output "Archive: $archive"
+    Write-Output "Checksum: $archive.sha256"
+    Write-Output "Windows App: $(Join-Path $appOutput 'piik-app-windows-amd64.zip')"
+    Write-Output "App checksum: $(Join-Path $appOutput 'piik-app-windows-amd64.zip.sha256')"
+    Write-Output "Release revision: $revision"
+}
+finally {
+    Pop-Location
+}

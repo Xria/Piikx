@@ -14,6 +14,12 @@
 - Never push, publish branches/tags, open remote PRs, or enable automatic
   publication. Keep all Git delivery local. These user instructions override
   upstream contribution instructions about pushing or opening PRs.
+- Private **打包** builds both the Linux amd64 Server image and the complete
+  Windows amd64 App from one committed revision through
+  `scripts/package-private-release.ps1`. Advance the local `release` branch only
+  after both packages pass verification. **更新** uploads and upgrades the Server
+  package. [Private packaging](./docs/deployment.md#private-windows-packaging)
+  owns the entry point, outputs and App replacement procedure.
 - Server and App must not check upstream releases or probe the project website.
   App public invitations require explicitly configured private STUN services;
   do not restore third-party STUN defaults. The configured Site owns its STUN

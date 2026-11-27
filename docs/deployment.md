@@ -150,6 +150,35 @@ project-website availability probes. Help and download links open only when the
 user follows them. Prepare upgrades from reviewed local commits using the
 packaging and cutover procedures below.
 
+## Private Windows Packaging
+
+For this private Windows workspace, **打包** builds the Linux amd64 Server Docker
+image and the Windows amd64 App from the same clean `my-piik-v2.5.3` revision.
+The workspace entry point runs with PowerShell 7.
+
+```powershell
+pwsh -File 'D:\Code\PIIK-project\deployment\Build-Piik.ps1'
+```
+
+That entry delegates to the tracked `scripts/package-private-release.ps1`.
+Provide the repository-pinned Node, npm and Go toolchains, the Windows C++ build
+tools, and a running Linux Docker engine. The existing local QEMU/Debian Docker
+engine is sufficient. The App packager builds the native capture executable,
+packages its runtime dependencies, and checks the extracted App and helpers.
+
+Each build creates one revision-and-time directory under
+`D:\Code\PIIK-project\releases`. It contains the Server `.tar` and `.tar.sha256`,
+Server provenance files, and a `windows-app` directory with the App ZIP,
+checksum and descriptor. The local `release` branch advances only after both
+packages pass their checks. A failure leaves any completed artifacts available
+for diagnosis and retains the previous `release` reference.
+
+**更新** uses that revision's Server image for the private Compose deployment.
+For the local App, stop sharing, exit the old process, extract the complete new
+ZIP into its own directory, and run its `piik-app.exe` beside the packaged
+`runtime` directory. Update the connected Server first, then the App and Browser
+pages, following the [App upgrade procedure](../cmd/piik-app/README.zh-CN.md#升级).
+
 ## Atomic Cutover
 
 The wrapper requires an already running packaged Go release and the service
