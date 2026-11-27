@@ -562,9 +562,9 @@ func TestBoundedPacerReleasesPacketsAndIsolatesBlockedQueue(t *testing.T) {
 	log := logger.GetDiscardLogger()
 	sender := packetpacer.NewPassThrough(log)
 	held := &heldPacketPacer{Pacer: sender}
-	queue := newBoundedPacer(held, log, 2)
+	queue := newBoundedPacer(held, log, 2, nil)
 	defer queue.Stop()
-	healthy := newBoundedPacer(sender, log, 2)
+	healthy := newBoundedPacer(sender, log, 2, nil)
 	defer healthy.Stop()
 	writer := &countingPacketWriter{}
 	var originals []*pacer.Packet
@@ -614,7 +614,7 @@ func TestBoundedPacerCanceledProbesRetainAdmission(t *testing.T) {
 	log := logger.GetDiscardLogger()
 	sender := packetpacer.NewPassThrough(log)
 	held := &heldPacketPacer{Pacer: sender}
-	queue := newBoundedPacer(held, log, 2)
+	queue := newBoundedPacer(held, log, 2, nil)
 	defer queue.Stop()
 	packet := func() *pacer.Packet {
 		return &pacer.Packet{Header: &rtp.Header{Version: 2}, HeaderSize: 12,
@@ -649,7 +649,7 @@ func TestBoundedPacerAccountsForPaddingExactlyOnce(t *testing.T) {
 		log := logger.GetDiscardLogger()
 		sender := packetpacer.NewPassThrough(log)
 		held := &heldPacketPacer{Pacer: sender}
-		queue := newBoundedPacer(held, log, 1)
+		queue := newBoundedPacer(held, log, 1, nil)
 		defer queue.Stop()
 		header := &rtp.Header{Version: 2, SSRC: 1, Padding: sizes.padding > 0, PaddingSize: byte(sizes.padding)}
 		writer := &countingPacketWriter{}
@@ -678,7 +678,7 @@ func BenchmarkBoundedPacerAdmission(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			var queue pacer.Pacer = pacer.NewPassThrough(log, nil)
 			if bounded {
-				queue = newBoundedPacer(packetpacer.NewPassThrough(log), log, 500)
+				queue = newBoundedPacer(packetpacer.NewPassThrough(log), log, 500, nil)
 			}
 			defer queue.Stop()
 			writer := &countingPacketWriter{}

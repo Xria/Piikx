@@ -66,11 +66,9 @@ func NewPublication(options TransportOptions) (_ *Publication, err error) {
 		Config: sendsidebwe.DefaultSendSideBWEConfig, Logger: log,
 	})}
 	publication.bandwidth.target.Store(int64(options.InitialBitrate))
-	publication.pacer = &publicationPacer{headers: make(map[uint32]publicationHeaders), boundedPacer: newPacedQueue(
-		log, options.Source.maxPackets, options.InitialBitrate,
-	)}
-	publication.bandwidth.pacer = publication.pacer.boundedPacer
-	publication.pacer.sender = pacer.NewBase(log, publication.bandwidth)
+	paced := newPacedQueue(log, options.Source.maxPackets, options.InitialBitrate, publication.bandwidth)
+	publication.pacer = &publicationPacer{headers: make(map[uint32]publicationHeaders), boundedPacer: paced}
+	publication.bandwidth.pacer = paced
 	publication.allocator = streamallocator.NewStreamAllocator(streamallocator.StreamAllocatorParams{
 		Config: streamallocator.DefaultStreamAllocatorConfig, BWE: publication.bandwidth,
 		AdditionalProbeDemand: publication.encoderProbeDemand,

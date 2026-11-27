@@ -101,7 +101,7 @@ func TestPublicationEmptyProbeCannotIncreaseCapacity(t *testing.T) {
 	})}
 	bandwidth.target.Store(target)
 	queue := &publicationPacer{boundedPacer: newBoundedPacer(
-		packetpacer.NewNoQueue(log), log, 500,
+		packetpacer.NewNoQueue(log), log, 500, nil,
 	)}
 	defer queue.Stop()
 	info := ccutils.ProbeClusterInfo{Id: 1, CreatedAt: time.Now(), Goal: ccutils.ProbeClusterGoal{
