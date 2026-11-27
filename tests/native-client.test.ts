@@ -705,7 +705,7 @@ describe("native App private wire", () => {
     vi.stubGlobal("WebSocket", CaptureSocket);
     vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL("https://piik.example/") });
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
-      ...health, nativeMedia: { ...health.nativeMedia, captureBorderControl: supported, encoderQualityPreference: supported, remoteInput: supported, sourceCancellation: supported, captureFailureDetails: supported },
+      ...health, nativeMedia: { ...health.nativeMedia, captureBorderControl: supported, encoderQualityPreference: supported, singleOutput: supported, remoteInput: supported, sourceCancellation: supported, captureFailureDetails: supported },
     }))));
     const client = await NativeClient.connect();
     expect(client).not.toBeNull();
@@ -720,7 +720,8 @@ describe("native App private wire", () => {
         const onRequested = vi.fn(() => expect(requests.at(-1)?.type).toBe("start-share"));
         let acknowledged = false;
         const preferEncodingQuality = showCaptureBorder;
-        const starting = client!.startShare({ ...input, showCaptureBorder, preferEncodingQuality }, onRequested);
+        const singleOutput = showCaptureBorder === false;
+        const starting = client!.startShare({ ...input, showCaptureBorder, preferEncodingQuality, singleOutput }, onRequested);
         void starting.then(() => { acknowledged = true; });
         expect(onRequested).toHaveBeenCalledOnce();
         expect(acknowledged).toBe(false);
@@ -730,6 +731,7 @@ describe("native App private wire", () => {
         expect(requests.at(-2)).toEqual({
           version: NATIVE_CLIENT_PROTOCOL, id: expect.any(String), type: "start-share", ...input, ...extension,
           ...(supported && preferEncodingQuality ? { preferEncodingQuality: true } : {}),
+          ...(supported && singleOutput ? { singleOutput: true } : {}),
           ...(supported ? { reportCaptureFailure: true } : {}),
           ...(supported ? { remoteInput: true } : {}),
         });

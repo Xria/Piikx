@@ -38,15 +38,17 @@ describe("native capture source selection", () => {
     [false, "window", true, false],
     [true, "browser", true, false],
     [true, "window", false, false],
-  ] as const)("shows encoder tuning only when supported and starting native capture: %s %s %s",
-    (startingNativeCapture, initialTab, encoderQualityPreference, visible) => {
+  ] as const)("shows startup encoding choices only when supported and starting native capture: %s %s %s",
+    (startingNativeCapture, initialTab, supported, visible) => {
       setCopy({ lang: "en", vis: false });
       const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
-        nativeSources: { kind: "ready", sources: [game], processAudio: true, systemAudio: true, encoderQualityPreference },
+        nativeSources: { kind: "ready", sources: [game], processAudio: true, systemAudio: true,
+          encoderQualityPreference: supported, singleOutput: supported },
         startingNativeCapture, initialTab,
         onBrowser() {}, onNative() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
       }));
       expect(html.includes(`aria-label="${t("en", "host.sourcePicker.encoderPreference")}"`)).toBe(visible);
+      expect(html.includes(`aria-label="${t("en", "host.sourcePicker.outputMode")}"`)).toBe(visible);
     });
 
   it("shows one system chooser for picker-only Apps instead of duplicate desktop tabs", () => {

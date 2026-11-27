@@ -616,8 +616,8 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   font-size: 12px;
   font-weight: 650;
 }
-.lr-source-encoder-preference { flex-wrap: wrap; max-width: 100%; }
-.lr-source-encoder-preference .lr-row-group { width: auto; gap: 6px; }
+.lr-source-picker-choice { flex-wrap: wrap; max-width: 100%; }
+.lr-source-picker-choice .lr-row-group { width: auto; gap: 6px; }
 .lr-source-exclusion { min-width: 0; max-width: 100%; }
 .lr-source-exclusion[open] { flex-basis: 100%; }
 .lr-source-exclusion summary {

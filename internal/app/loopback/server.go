@@ -107,6 +107,7 @@ type NativeMediaCapabilities struct {
 	HardwareH264                 bool                       `json:"hardwareH264"`
 	SoftwareVP8                  bool                       `json:"softwareVP8"`
 	EncoderQualityPreference     bool                       `json:"encoderQualityPreference,omitempty"`
+	SingleOutput                 bool                       `json:"singleOutput,omitempty"`
 }
 
 type Server struct {

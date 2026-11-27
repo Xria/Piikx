@@ -66,7 +66,7 @@ var NatTraversalPaths = [...]string{"unknown", "ordinary", "predicted"}
 var DefaultQualitySettings = QualitySettings{
 	Resolution:            QualityResolution{Width: 1920, Height: 1080},
 	MaxFramerate:          30,
-	MaxBitrate:            5_000_000,
+	MaxBitrate:            12_000_000,
 	DegradationPreference: "balanced",
 	MaxAudioBitrate:       128000,
 }

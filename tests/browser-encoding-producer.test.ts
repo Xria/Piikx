@@ -138,9 +138,10 @@ describe("Browser encoding producer startup", () => {
   it("bounds the start hint by the Host ceiling without duplicating an existing hint", async () => {
     vi.spyOn(Connection.prototype, "createAnswer").mockResolvedValue(localAnswer("VP8", "x-google-start-bitrate=300"));
     const { producer } = createProducer();
-    await producer.start(7_000_000);
+    const ceiling = QUALITY_PROFILES["1080p30"].maxBitrate;
+    await producer.start(ceiling + 3_000_000);
     const sdp = Connection.instances[1].localDescription!.sdp!;
-    expect(sdp).toContain("a=fmtp:96 x-google-start-bitrate=5000\r\n");
+    expect(sdp).toContain(`a=fmtp:96 x-google-start-bitrate=${ceiling / 1000}\r\n`);
     expect(sdp.match(/x-google-start-bitrate=/g)).toHaveLength(1);
   });
 

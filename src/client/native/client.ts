@@ -94,6 +94,7 @@ export interface NativeShareInput {
   profile: QualitySettings;
   codec: NativeVideoCodec | "auto";
   preferEncodingQuality?: boolean;
+  singleOutput?: boolean;
 }
 
 export class NativeCompatibilityError extends Error {
@@ -347,13 +348,14 @@ export class NativeClient {
     onRequested?: () => void,
   ): Promise<{ audio: boolean; codec: NativeVideoCodec; sourceAudio?: boolean }> {
     // Older Apps reject unknown command fields.
-    const { showCaptureBorder = false, excludeAudio, preferEncodingQuality, ...shareInput } = input;
+    const { showCaptureBorder = false, excludeAudio, preferEncodingQuality, singleOutput, ...shareInput } = input;
     this.validateAudioExclusion(excludeAudio);
     const response = await this.request(
       "start-share",
       {
         ...shareInput,
         ...(preferEncodingQuality && this.health.nativeMedia.encoderQualityPreference ? { preferEncodingQuality } : {}),
+        ...(singleOutput && this.health.nativeMedia.singleOutput ? { singleOutput } : {}),
         ...(excludeAudio ? { excludeAudio } : {}),
         // Keep a stable output for source-audio toggles during sharing.
         ...(this.health.nativeMedia.microphone || this.health.nativeMedia.shareVolume ? { microphoneMixing: true } : {}),

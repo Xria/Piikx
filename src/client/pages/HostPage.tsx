@@ -45,6 +45,7 @@ import { ShareMicrophoneSettings } from "../components/living/ShareMicrophoneSet
 import {
   CaptureSourcePicker,
   nativeAppDetected,
+  type NativeEncodingChoice,
   type NativeSourceList,
 } from "../components/living/CaptureSourcePicker";
 import { PawnDetail } from "../components/living/PawnDetail";
@@ -357,6 +358,7 @@ type ShareSourceSelection =
       excludeAudio?: NativeCaptureTarget;
       showCaptureBorder: boolean;
       preferEncodingQuality?: boolean;
+      singleOutput?: boolean;
       path: NativeCapturePath;
     };
 
@@ -1293,7 +1295,7 @@ export function HostPage({
     selection: Extract<ShareSourceSelection, { kind: "native" }>,
     replacement?: SourceSwitch,
   ): Promise<MediaStream | null> {
-    const { client, target, audio, excludeAudio, showCaptureBorder, preferEncodingQuality, path } = selection;
+    const { client, target, audio, excludeAudio, showCaptureBorder, preferEncodingQuality, singleOutput, path } = selection;
     // App capture lifetime is separate from the room's unchanged publication.
     const nativeShareId = replacement ? createOpaqueId() : shareGeneration;
     nativeSourceSelectionRef.current = selection;
@@ -1372,6 +1374,7 @@ export function HostPage({
         excludeAudio: audio ? excludeAudio : undefined,
         showCaptureBorder,
         preferEncodingQuality,
+        singleOutput,
         adapterIndex: path.adapterIndex,
         encoderIndex: path.encoderIndex,
         edgeCapacity: MAX_ENDPOINT_MEDIA_CHILDREN,
@@ -1555,6 +1558,7 @@ export function HostPage({
         processAudioExclusion: client.health.nativeMedia.processAudioExclusion,
         captureBorderControl: client.health.nativeMedia.captureBorderControl,
         encoderQualityPreference: client.health.nativeMedia.encoderQualityPreference,
+        singleOutput: client.health.nativeMedia.singleOutput,
       });
     } catch (error) {
       if (nativeSourceRequestRef.current !== request || nativeConnection.current !== client) return;
@@ -1656,7 +1660,7 @@ export function HostPage({
     audio: boolean,
     showCaptureBorder: boolean,
     excludeAudio?: NativeCaptureTarget,
-    preferEncodingQuality?: boolean,
+    encoding?: NativeEncodingChoice,
   ): void {
     if (nativeSources?.kind !== "ready") return;
     const client = nativeConnection.current;
@@ -1665,10 +1669,10 @@ export function HostPage({
     setShowCaptureBorder(showCaptureBorder);
     if (phase === "live") {
       if (nativeModeRef.current) void switchNativeSource(client, target, audio, path, showCaptureBorder, excludeAudio);
-      else void switchToNativeSource({ kind: "native", client, target, audio, path, showCaptureBorder, excludeAudio, preferEncodingQuality });
+      else void switchToNativeSource({ kind: "native", client, target, audio, path, showCaptureBorder, excludeAudio, ...encoding });
       return;
     }
-    void startSharing({ kind: "native", client, target, audio, excludeAudio, showCaptureBorder, preferEncodingQuality, path });
+    void startSharing({ kind: "native", client, target, audio, excludeAudio, showCaptureBorder, ...encoding, path });
   }
 
   function disposeNativeShare(expectedShare = nativeShareGenerationRef.current): void {

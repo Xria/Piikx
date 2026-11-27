@@ -307,7 +307,7 @@ export function ControlsPreview() {
         {sourceOpen ? <CaptureSourcePicker key={sourceRevision} nativeSources={sourceState === "empty" ? { ...SOURCES, sources: [], captureBorderControl: captureBorderAvailable }
           : sourceState === "ready" ? systemSourcePicker
             ? { ...SOURCES, sources: sourceTargets, processAudio: false, processAudioExclusion: false, captureBorderControl: false }
-            : { ...SOURCES, captureBorderControl: captureBorderAvailable, encoderQualityPreference: true }
+            : { ...SOURCES, captureBorderControl: captureBorderAvailable, encoderQualityPreference: true, singleOutput: true }
           : sourceState === "refreshing" ? { kind: "loading", appDetected: true, sources: sourceTargets } : { kind: sourceState }}
           startingNativeCapture
           initialShowCaptureBorder={showCaptureBorder}

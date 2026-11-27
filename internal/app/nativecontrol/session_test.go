@@ -482,6 +482,10 @@ func TestCapturePreferencesFollowSourceAndProfile(t *testing.T) {
 					slices.Contains(arguments, "--prefer-encoding-quality") != supported {
 					t.Fatalf("capture startup preferences changed: %v", arguments)
 				}
+				// A single original output carries no derived or grouped slots.
+				if (strings.Count(strings.Join(arguments, " "), "--output ") == 1) != supported {
+					t.Fatalf("capture output construction changed: %v", arguments)
+				}
 				index := slices.Index(arguments, "--preference")
 				if index < 0 || index+1 >= len(arguments) || arguments[index+1] != degradation {
 					t.Fatalf("unexpected degradation preference: %v", arguments)
@@ -489,7 +493,7 @@ func TestCapturePreferencesFollowSourceAndProfile(t *testing.T) {
 			}
 			start := startShareRequest{Version: 10, ID: "request_start", Type: "start-share", ShareID: "share_123456",
 				Source:            nativecapture.CaptureTarget{Kind: "display", SourceID: "1", Title: "Fixture"},
-				ShowCaptureBorder: true, PreferEncodingQuality: supported, EdgeCapacity: 1, Codec: "vp8",
+				ShowCaptureBorder: true, PreferEncodingQuality: supported, SingleOutput: supported, EdgeCapacity: 1, Codec: "vp8",
 				Profile: qualitySettings{Resolution: protocol.QualityResolution{Width: 1920, Height: 1080}, MaxFramerate: 30, MaxBitrate: 5_000_000, DegradationPreference: "balanced"}}
 			handle(start)
 			assertPreferences(supported, start.Profile.DegradationPreference)

@@ -57,6 +57,7 @@ type startShareRequest struct {
 	Profile                  qualitySettings              `json:"profile"`
 	Codec                    string                       `json:"codec"`
 	PreferEncodingQuality    bool                         `json:"preferEncodingQuality,omitempty"`
+	SingleOutput             bool                         `json:"singleOutput,omitempty"`
 }
 
 type microphoneRequest struct {

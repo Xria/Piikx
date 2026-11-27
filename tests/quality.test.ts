@@ -77,7 +77,7 @@ describe("realtime quality controls", () => {
     expect(videoCaptureLimits({ maxVideoResolution: { width: 8192, height: 8192 },
       maxVideoPixels: 8192 * 8192, maxVideoMacroblocksPerSecond: 9_000_000,
       maxVideoFramerate: 480, maxVideoBitrate: 1_000_000_000 })).toEqual(videoCaptureLimits());
-    const slower = videoCaptureLimits({ maxVideoFramerate: 30, maxVideoBitrate: 5_000_000 });
+    const slower = videoCaptureLimits({ maxVideoFramerate: 30, maxVideoBitrate: 12_000_000 });
     expect(supportsCaptureProfile(QUALITY_PROFILES["1080p30"], slower)).toBe(true);
     expect(supportsCaptureProfile(QUALITY_PROFILES["1080p60"], slower)).toBe(false);
   });
@@ -140,7 +140,7 @@ describe("realtime quality controls", () => {
     expect(QUALITY_PROFILES["1080p30"]).toMatchObject({
       resolution: { width: 1920, height: 1080 },
       maxFramerate: 30,
-      maxBitrate: 5_000_000,
+      maxBitrate: 12_000_000,
     });
   });
 
@@ -231,7 +231,7 @@ describe("realtime quality controls", () => {
     expect(needsStartupVideoProfile(QUALITY_PROFILES["1080p30"])).toBe(true);
     expect(startupVideoProfile(QUALITY_PROFILES["1080p30"])).toMatchObject({
       degradationPreference: "maintain-resolution",
-      maxBitrate: 5_000_000,
+      maxBitrate: 12_000_000,
       maxFramerate: 30,
     });
     const clarity = {
@@ -279,14 +279,14 @@ describe("realtime quality controls", () => {
 
     expect(readback).toEqual({
       requested: {
-        maxBitrate: 8_000_000,
+        maxBitrate: 20_000_000,
         maxFramerate: 60,
         scaleResolutionDownBy: 4 / 3,
         degradationPreference: "balanced",
         scalabilityMode: null,
       },
       applied: {
-        maxBitrate: 8_000_000,
+        maxBitrate: 20_000_000,
         maxFramerate: 60,
         scaleResolutionDownBy: 4 / 3,
         degradationPreference: "balanced",
@@ -328,8 +328,8 @@ describe("realtime quality controls", () => {
     await expect(
       configureVideoSender(sender, QUALITY_PROFILES["1080p60"]),
     ).resolves.toMatchObject({
-      requested: { maxBitrate: 8_000_000, maxFramerate: 60 },
-      applied: { maxBitrate: 8_000_000, maxFramerate: 60 },
+      requested: { maxBitrate: 20_000_000, maxFramerate: 60 },
+      applied: { maxBitrate: 20_000_000, maxFramerate: 60 },
       mismatches: [],
     });
     expect(applied.encodings).toEqual([
@@ -341,7 +341,7 @@ describe("realtime quality controls", () => {
       },
       {
         rid: "h",
-        maxBitrate: 8_000_000,
+        maxBitrate: 20_000_000,
         maxFramerate: 60,
         scaleResolutionDownBy: 1,
       },
@@ -356,7 +356,7 @@ describe("realtime quality controls", () => {
     } as unknown as RTCRtpSender;
     const carrier = await configureVideoSender(sender, QUALITY_PROFILES["1080p60"], 1);
     expect(applied.encodings[0]).not.toHaveProperty("maxFramerate");
-    expect(carrier).toMatchObject({ requested: { maxFramerate: null, maxBitrate: 8_000_000,
+    expect(carrier).toMatchObject({ requested: { maxFramerate: null, maxBitrate: 20_000_000,
       degradationPreference: "maintain-framerate" }, mismatches: [] });
     for (const id of ["720p30", "1080p60"] as const) {
       const readback = await configureVideoSender(sender, QUALITY_PROFILES[id]);
@@ -502,7 +502,7 @@ describe("realtime quality controls", () => {
   it("reports fields the browser does not retain", async () => {
     const before = { encodings: [{}] } as RTCRtpSendParameters;
     const after = {
-      encodings: [{ maxBitrate: 8_000_000 }],
+      encodings: [{ maxBitrate: 20_000_000 }],
       degradationPreference: "maintain-resolution",
     } as unknown as RTCRtpSendParameters;
     const getParameters = vi
@@ -542,7 +542,7 @@ describe("realtime quality controls", () => {
     const after = {
       encodings: [
         {
-          maxBitrate: 8_000_000,
+          maxBitrate: 20_000_000,
           maxFramerate: 60,
           scaleResolutionDownBy: 1,
           scalabilityMode: "L1T2",

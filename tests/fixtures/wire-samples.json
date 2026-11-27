@@ -30,7 +30,7 @@
         "height": 1080
       },
       "maxFramerate": 30,
-      "maxBitrate": 5000000,
+      "maxBitrate": 12000000,
       "degradationPreference": "balanced",
       "maxAudioBitrate": 128000
     },

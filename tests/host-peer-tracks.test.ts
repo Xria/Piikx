@@ -1347,7 +1347,7 @@ describe("HostPeer source replacement", () => {
       connection.senders[0]?.setParameters.mock.calls.at(-1)?.[0],
     ).toMatchObject({
       degradationPreference: "balanced",
-      encodings: [{ maxBitrate: 8_000_000, maxFramerate: 60 }],
+      encodings: [{ maxBitrate: 20_000_000, maxFramerate: 60 }],
     });
     expect(connection.senders[1]?.setParameters).toHaveBeenCalledOnce();
 
@@ -1776,7 +1776,7 @@ describe("HostPeer source replacement", () => {
     await vi.waitFor(() =>
       expect(videoSender.setParameters).toHaveBeenCalledTimes(2),
     );
-    expect(videoSender.appliedMaxBitrates).toEqual([3_000_000, 8_000_000]);
+    expect(videoSender.appliedMaxBitrates).toEqual([3_000_000, 20_000_000]);
   });
 
   it.each([false, true])("applies connecting profile changes without canceling an in-flight constraint: %s", async (holdConstraints) => {
@@ -1809,7 +1809,7 @@ describe("HostPeer source replacement", () => {
     connection.dispatchEvent(new Event("connectionstatechange"));
     release?.();
     await expect(changing).resolves.toBe(true);
-    await vi.waitFor(() => expect(sender.appliedMaxBitrates.at(-1)).toBe(8_000_000));
+    await vi.waitFor(() => expect(sender.appliedMaxBitrates.at(-1)).toBe(20_000_000));
     expect(sender.setParameters).toHaveBeenCalledTimes(before + 1);
   });
 
@@ -1863,7 +1863,7 @@ describe("HostPeer source replacement", () => {
       peer.updateProfile(QUALITY_PROFILES["1080p60"]),
     ).resolves.toBe(true);
     expect(videoSender.setParameters).toHaveBeenCalledTimes(3);
-    expect(videoSender.appliedMaxBitrates).toEqual([3_000_000, 8_000_000]);
+    expect(videoSender.appliedMaxBitrates).toEqual([3_000_000, 20_000_000]);
   });
 
   it("can retry the selected quality after a sender update fails", async () => {
@@ -1889,7 +1889,7 @@ describe("HostPeer source replacement", () => {
     expect(videoSender.setParameters).toHaveBeenCalledTimes(4);
     expect(videoSender.setParameters.mock.calls.at(-1)?.[0]).toMatchObject({
       degradationPreference: "balanced",
-      encodings: [{ maxBitrate: 8_000_000, maxFramerate: 60 }],
+      encodings: [{ maxBitrate: 20_000_000, maxFramerate: 60 }],
     });
   });
 

@@ -94,7 +94,7 @@ export const QUALITY_PROFILES = {
   "1080p60": {
     resolution: { width: 1920, height: 1080 },
     maxFramerate: 60,
-    maxBitrate: 8_000_000,
+    maxBitrate: 20_000_000,
     degradationPreference: "balanced",
     maxAudioBitrate: 128000,
   },

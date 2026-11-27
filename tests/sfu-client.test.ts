@@ -347,8 +347,8 @@ describe("embedded SFU browser transport", () => {
     expect(offer.media).toEqual({
       codec: "h264",
       layers: [
-        { rid: "q", width: 960, height: 540, bitrate: 1_250_000 },
-        { rid: "h", width: 1920, height: 1080, bitrate: 5_000_000 },
+        { rid: "q", width: 960, height: 540, bitrate: 3_000_000 },
+        { rid: "h", width: 1920, height: 1080, bitrate: 12_000_000 },
       ],
       audio: true,
       audioBitrate: 128_000,

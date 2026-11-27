@@ -208,7 +208,7 @@ export type QualitySettings = z.infer<typeof qualitySettingsSchema>;
 export const DEFAULT_QUALITY_SETTINGS = {
   resolution: { width: 1920, height: 1080 },
   maxFramerate: 30,
-  maxBitrate: 5_000_000,
+  maxBitrate: 12_000_000,
   degradationPreference: "balanced",
   maxAudioBitrate: 128000,
 } as const satisfies QualitySettings;

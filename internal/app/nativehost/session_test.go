@@ -899,6 +899,50 @@ func TestOutputPlanPreservesOriginalStartupAndIndependentActivation(t *testing.T
 	}
 }
 
+func TestSingleOutputEncodesOnlyTheRateControlledOriginal(t *testing.T) {
+	t.Setenv("PIIK_NATIVEHOST_PIPE_FIXTURE", "echo")
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	profile := nativecapture.VideoProfile{Width: 1920, Height: 1080, Framerate: 60, Bitrate: 20_000_000, Preference: "balanced"}
+	// Grouped slots belong to derived outputs; a single original has none.
+	stream, err := nativecapture.StartVideo(ctx, executable, nativecapture.VideoOptions{
+		Target: nativecapture.CaptureTarget{Kind: "display", SourceID: "1", Title: "Fixture"}, Codec: "vp8",
+		Profile: profile, OutputGroups: 2, SingleOutput: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	want := nativecapture.OutputProfile{Width: profile.Width, Height: profile.Height, Framerate: profile.Framerate, Bitrate: profile.Bitrate}
+	if outputs := stream.Outputs(); len(outputs) != 1 || outputs[0] != want {
+		t.Fatalf("single output = %+v, want only %+v", outputs, want)
+	}
+	engine, err := mediaedge.NewEngine(mediaedge.EngineOptions{BindAddress: "127.0.0.1:0", IncludeLoopback: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	source, err := engine.NewSource("vp8", 1, min(2, len(stream.Outputs())), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	if err = configureCaptureOutputs(source, stream.Outputs()); err != nil {
+		t.Fatal(err)
+	}
+	// The remote budget reaches the original encoder instead of a derived layer.
+	if err = applyOutputPlan(stream, mediaedge.OutputPlan{Active: []bool{true}, Bitrates: []uint32{6_000_000}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if frame, readErr := stream.Read(); readErr != nil || frame.Kind != nativecapture.FrameControl || string(frame.Data) != "B 0 6000000" {
+		t.Fatalf("expected original bitrate control, received %+v, %v", frame, readErr)
+	}
+}
+
 func TestCaptureStateKeepsStartingAndActiveContractsDistinct(t *testing.T) {
 	starting, err := decodeCaptureState(captureStatePayload(t,
 		`{"state":"starting","hardwareOnly":true,"codec":"h264","adapterIndex":0,"adapterName":"GPU","adapterIdentity":"0:1","encoderIndex":0,"encoderName":"H264","encoderIdentity":"encoder"}`,

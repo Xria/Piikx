@@ -23,6 +23,12 @@ const SOURCE_ICONS = {
   picker: "share",
 } satisfies Record<SourceTab, GlyphName>;
 
+/** Startup-only native encoding choices; they stay with the share across source changes. */
+export interface NativeEncodingChoice {
+  preferEncodingQuality: boolean;
+  singleOutput: boolean;
+}
+
 export type NativeSourceList =
   | { kind: "browser" }
   | { kind: "loading"; appDetected?: boolean; sources?: NativeCaptureTarget[] }
@@ -38,6 +44,7 @@ export type NativeSourceList =
       processAudioExclusion?: boolean;
       captureBorderControl?: boolean;
       encoderQualityPreference?: boolean;
+      singleOutput?: boolean;
     };
 
 export function nativeAppDetected(sources: NativeSourceList | null): boolean {
@@ -77,7 +84,7 @@ export function CaptureSourcePicker({
     audio: boolean,
     showCaptureBorder: boolean,
     excludeAudio?: NativeCaptureTarget,
-    preferEncodingQuality?: boolean,
+    encoding?: NativeEncodingChoice,
   ) => void;
   onPreview: (
     target: NativeCaptureTarget,
@@ -102,6 +109,7 @@ export function CaptureSourcePicker({
   const [tab, setTab] = useState<SourceTab | null>(null);
   const [shareAudio, setShareAudio] = useState(initialAudio);
   const [preferEncodingQuality, setPreferEncodingQuality] = useState(false);
+  const [singleOutput, setSingleOutput] = useState(false);
   const [showCaptureBorder, setShowCaptureBorder] = useState(initialShowCaptureBorder);
   const [excludeAudio, setExcludeAudio] = useState(initialExcludeAudio);
   const appDetected = nativeAppDetected(nativeSources);
@@ -123,6 +131,8 @@ export function CaptureSourcePicker({
   const cameraSources = useCameraSources(activeTab === "camera" && !!onCamera, activeCameraVideo, loadCameras);
   const supportsEncoderPreference = startingNativeCapture && nativeTab && nativeSources.kind === "ready" &&
     nativeSources.encoderQualityPreference === true;
+  const supportsSingleOutput = startingNativeCapture && nativeTab && nativeSources.kind === "ready" &&
+    nativeSources.singleOutput === true;
   const supportsCaptureBorder = nativeTab && nativeSources.kind === "ready" && nativeSources.captureBorderControl === true;
   const issueKey = !nativeTab ? null : nativeSources.kind === "incompatible" ? "native.incompatible"
     : (nativeSources.kind === "unsupported" || nativeSources.kind === "failed")
@@ -317,7 +327,7 @@ export function CaptureSourcePicker({
                 </div>
               ) : null}
               {supportsEncoderPreference && sources.length > 0 ? (
-                <div className="lr-source-picker-option lr-source-encoder-preference">
+                <div className="lr-source-picker-option lr-source-picker-choice">
                   {vis ? null : <span>{t("host.sourcePicker.encoderPreference")}</span>}
                   <div className="lr-row-group" role="group" aria-label={t("host.sourcePicker.encoderPreference")}>
                     <Chip selected={!preferEncodingQuality} disabled={selectionDisabled}
@@ -327,6 +337,21 @@ export function CaptureSourcePicker({
                     <Chip selected={preferEncodingQuality} disabled={selectionDisabled}
                       title={t("host.sourcePicker.encoderQuality")} onClick={() => setPreferEncodingQuality(true)}>
                       <Glyph name="mountain" size={17} /><Cap k="host.sourcePicker.encoderQuality" />
+                    </Chip>
+                  </div>
+                </div>
+              ) : null}
+              {supportsSingleOutput && sources.length > 0 ? (
+                <div className="lr-source-picker-option lr-source-picker-choice">
+                  {vis ? null : <span>{t("host.sourcePicker.outputMode")}</span>}
+                  <div className="lr-row-group" role="group" aria-label={t("host.sourcePicker.outputMode")}>
+                    <Chip selected={!singleOutput} disabled={selectionDisabled}
+                      title={t("host.sourcePicker.outputLayered")} onClick={() => setSingleOutput(false)}>
+                      <Glyph name="users" size={17} /><Cap k="host.sourcePicker.outputLayered" />
+                    </Chip>
+                    <Chip selected={singleOutput} disabled={selectionDisabled}
+                      title={t("host.sourcePicker.outputSingle")} onClick={() => setSingleOutput(true)}>
+                      <Glyph name="gauge" size={17} /><Cap k="host.sourcePicker.outputSingle" />
                     </Chip>
                   </div>
                 </div>
@@ -406,7 +431,8 @@ export function CaptureSourcePicker({
                     onSelect={() =>
                       onNative(target, shareAudio && supportsAudio(target),
                         supportsCaptureBorder && showCaptureBorder, target.kind === "display" ? excludeAudio : undefined,
-                        supportsEncoderPreference && preferEncodingQuality)
+                        { preferEncodingQuality: supportsEncoderPreference && preferEncodingQuality,
+                          singleOutput: supportsSingleOutput && singleOutput })
                     }
                   />
                 ))

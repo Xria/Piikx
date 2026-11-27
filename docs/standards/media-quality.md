@@ -160,12 +160,15 @@ The three recommended profiles are ceilings, not delivery guarantees:
 | Profile | Target | Video bitrate ceiling |
 | --- | --- | ---: |
 | `720p30` | 1280x720 at 30 fps | 3 Mbps |
-| `1080p30` | 1920x1080 at 30 fps | 5 Mbps |
-| `1080p60` | 1920x1080 at 60 fps | 8 Mbps |
+| `1080p30` | 1920x1080 at 30 fps | 12 Mbps |
+| `1080p60` | 1920x1080 at 60 fps | 20 Mbps |
 
-`1080p30` is the default. The 2.0 contract carries numeric width/height ceilings;
-480p, 720p, 1080p, 1440p and 4K are UI shortcuts. Advanced picture settings also
-accept custom even dimensions within the combined implementation bounds below.
+`1080p30` is the default. This private branch raises the 1080p ceilings and the
+common bitrate slider range to 2..50 Mbps for one-to-one sharing on fast paths;
+the numeric input bounds are unchanged. The 2.0 contract carries numeric
+width/height ceilings; 480p, 720p, 1080p, 1440p and 4K are UI shortcuts.
+Advanced picture settings also accept custom even dimensions within the
+combined implementation bounds below.
 Width and height form one applied edit. A size change caps the requested frame
 rate in the same quality operation when the larger size requires a lower limit.
 Larger wire-valid requests do not
@@ -433,6 +436,15 @@ lowest-output bitrate adaptation. The SFU upstream request is the maximum of
 its direct-subscriber demands; Native Host combines it with direct Peer demand,
 while the publication still has one aggregate upload budget. Multiple outputs
 have real encode and upload costs; this is not a one-encode guarantee.
+
+When the Host selects **Picture output → One-to-one quality** before native
+capture starts, capture encodes only the original output. That one rendition
+follows the largest remote demand like other single-rendition sources, so a
+reduced budget lowers its rate at the original size and WebRTC applies the
+selected degradation preference instead of switching to a half-size output.
+The choice stays with the share across profile and source changes and is sent
+only to Apps that advertise it. Additional Viewers share that rendition; a
+persistently limited edge keeps the existing native-edge convergence path.
 
 Packet identity and delivered counters belong to each outbound edge. Unused
 outputs do not inflate that edge's FPS or bitrate. Bounded codec workers and

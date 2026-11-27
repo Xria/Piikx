@@ -91,6 +91,9 @@ type VideoOptions struct {
 	OutputGroups          int
 	ShowCaptureBorder     bool
 	PreferEncodingQuality bool
+	// SingleOutput encodes only the original picture. Its rate then follows the
+	// strongest remote demand instead of deriving half-size adaptive outputs.
+	SingleOutput bool
 }
 
 type EncodedVideoOptions struct {
@@ -311,8 +314,12 @@ func StartVideo(parent context.Context, executable string, options VideoOptions)
 		"--protocol-v7",
 	}
 	outputs := ScreenShareOutputs(options.Profile)
-	for range options.OutputGroups {
-		outputs = append(outputs, outputs[0])
+	if options.SingleOutput {
+		outputs = outputs[len(outputs)-1:]
+	} else {
+		for range options.OutputGroups {
+			outputs = append(outputs, outputs[0])
+		}
 	}
 	arguments, err := appendOutputArguments(arguments, outputs)
 	if err != nil {
@@ -330,7 +337,9 @@ func StartVideo(parent context.Context, executable string, options VideoOptions)
 	}
 	stream.outputs = outputs
 	stream.remoteInput = options.RemoteInput
-	stream.active[0], stream.active[1] = true, true
+	for layer := range min(2, len(outputs)) {
+		stream.active[layer] = true
+	}
 	return stream, nil
 }
 

@@ -727,6 +727,7 @@ func (session *Session) startShare(
 			Target:                request.Source,
 			ShowCaptureBorder:     request.ShowCaptureBorder && session.capabilities.CaptureBorderControl,
 			PreferEncodingQuality: request.PreferEncodingQuality,
+			SingleOutput:          request.SingleOutput,
 			Codec:                 request.Codec,
 			AdapterIndex:          request.AdapterIndex,
 			EncoderIndex:          request.EncoderIndex,
