@@ -1,12 +1,17 @@
 # Current TODO Ledger
 
-Last reviewed: 2026-11-03
+Last reviewed: 2026-11-28
 
 This ledger contains unfinished work and explicit owner holds. Product modules
 own behavior; research and Git/PRs own evidence and completed history.
 
 ## Now
 
+- [ ] **One-to-one picture quality acceptance.** Run the
+  [one-to-one reproduction](./research/one-to-one-quality.md#reproduction) on
+  the private branch: confirm **One-to-one quality** keeps the original size under
+  a reduced budget, the raised ceilings use available bandwidth, and which layer
+  first falls below 50 fps at 1080p60. Choose the next item below from that data.
 - [ ] **Public-invitation candidate retirement.** Capture the parent and server
   reason when a candidate is retired before its first SDP offer. Keep this
   separate from candidates that actually enter ICE and fail.
@@ -54,6 +59,19 @@ own behavior; research and Git/PRs own evidence and completed history.
 
 ## Next
 
+- [ ] **Native keyframe interval.** Measure the cost of the fixed two-second
+  H.264/VP8 interval under CBR, then evaluate a longer interval that keeps every
+  request-driven recovery path working.
+- [ ] **Native H.264 High profile.** Move capture, SDP, receive and relay
+  validation from Constrained Baseline to High together, and prefer High for
+  Browser-to-Browser senders. [Findings](./research/one-to-one-quality.md#h264-profile).
+- [ ] **Browser capture pipe off the page thread.** If acceptance shows Browser
+  capture FPS falling first, run the sender frame-isolation pipe in a Worker.
+- [ ] **AV1 for Browser-to-Browser P2P.** Admit AV1 through the actual-sender
+  probe with an explicit policy for App Viewers, relays and SFU publication.
+- [ ] **Native encoder preference follow-ups.** Log whether the driver accepts
+  the quality/speed hint, parse trailing capture flags without order dependence,
+  and state in copy that the encoder preference applies to native capture only.
 - [ ] **Stronger microphone noise suppression (#518).** Assess the
   [requested speech-processing option](https://github.com/TNTcraftHIM/Piik/issues/518)
   through the shared microphone input. Browser voice processing is already the

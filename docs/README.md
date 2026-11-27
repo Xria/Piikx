@@ -94,6 +94,7 @@ and [website preview and publishing](./operations/website.md).
 | Camera and Host microphone | [Capture scope and limits](./research/camera-and-microphone.md) |
 | Text, reactions and floating room tools | [Room-interaction design](./research/room-interactions.md) |
 | Stereo verification and HDR-to-SDR assessment | [Media fidelity](./research/media-fidelity.md) |
+| One-to-one bandwidth and picture quality | [One-to-one quality](./research/one-to-one-quality.md) |
 
 ## Shared conventions
 
