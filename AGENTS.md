@@ -21,8 +21,8 @@
   package. [Private packaging](./docs/deployment.md#private-windows-packaging)
   owns the entry point, outputs and App replacement procedure.
 - Server and App must not check upstream releases or probe the project website.
-  App public invitations require explicitly configured private STUN services;
-  do not restore third-party STUN defaults. The configured Site owns its STUN
+  App public invitations use the [documented STUN defaults](./docs/standards/configuration.md#piik-app-configuration)
+  unless overridden with `PIIK_STUN_URLS`. The configured Site owns its STUN
   configuration when App connects to that Site.
 
 ## Aesthetic And Design Standard

@@ -62,10 +62,11 @@ They need a usable UDP media path and provide no server media forwarding (SFU)
 or TURN relay. If the tunnel or media fails, use the [network checks](../../docs/guide/network.md)
 and [public-invitation checks](../../docs/guide/troubleshooting.md#public-invitation-fails-or-shows-1033).
 
-Public invite requires your own STUN services: set `PIIK_STUN_URLS` before
-starting App; see [App configuration](../../docs/standards/configuration.md#piik-app-configuration).
-There are no third-party STUN defaults. The selected STUN operator sees public
-IP, port and request timing; STUN requests contain no media, chat or room password.
+Public invite uses Cloudflare, Xiaomi and Bilibili for STUN discovery by default.
+Set `PIIK_STUN_URLS` before starting App to replace the list.
+See [App configuration](../../docs/standards/configuration.md#piik-app-configuration).
+STUN operators see the public IP address, port and request timing. STUN
+requests contain no media, chat or room password.
 An approved Site supplies its own `STUN_URLS`; App Local rooms configure no public STUN.
 
 ### Approved Site

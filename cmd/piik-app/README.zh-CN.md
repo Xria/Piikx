@@ -53,8 +53,8 @@ App 自动选择唯一的活动地址或私有 IPv4；有多个地址时，在�
 没有服务器媒体转发（SFU）或 TURN 中继。隧道或媒体连接失败时，查看
 [网络排查](../../docs/guide/network.zh-CN.md)与[公网邀请排查](../../docs/guide/troubleshooting.zh-CN.md#公网邀请创建失败或出现-1033)。
 
-公网邀请要求在启动 App 前用 `PIIK_STUN_URLS` 配置自己的 STUN 服务，
-不再内置第三方 STUN 默认地址；未配置时会拒绝启动公网邀请。
+公网邀请默认使用 Cloudflare、小米和哔哩哔哩的 STUN 服务。
+可以在启动 App 前设置 `PIIK_STUN_URLS` 替换整组地址。
 示例见 [App 配置](../../docs/standards/configuration.md#piik-app-configuration)。
 STUN 服务能看到公网 IP、端口和请求时间；请求不包含分享画面、声音、聊天或房间密码。
 搭配已授权站点时使用站点的 `STUN_URLS`；App 本地房间不配置公共 STUN。

@@ -637,14 +637,14 @@ func TestSavedSiteAllowsBrowserOriginAtNativeControl(t *testing.T) {
 	}
 }
 
-func TestPublicLinkRequiresSTUNBeforeStartingATunnel(t *testing.T) {
-	t.Setenv("PIIK_STUN_URLS", "")
+func TestPublicLinkRejectsInvalidSTUNBeforeStartingATunnel(t *testing.T) {
+	t.Setenv("PIIK_STUN_URLS", "turn:chosen.test:3478")
 	err := runLocal(t.Context(), Options{
 		Link: true, Port: 0,
 		TunnelProcess: "missing-tunnel-process", console: &console{machine: true},
 	}, appconfig.Config{}, nil)
-	if err == nil || !strings.Contains(err.Error(), "PIIK_STUN_URLS is required") {
-		t.Fatalf("missing private STUN must fail before tunnel work: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "PIIK_STUN_URLS contains an invalid STUN URL") {
+		t.Fatalf("invalid STUN override must fail before tunnel work: %v", err)
 	}
 }
 
@@ -894,6 +894,15 @@ func TestLocalServerOwnsItsSTUNConfiguration(t *testing.T) {
 		{name: "local"},
 		{name: "local ignores public override", override: "invalid"},
 		{
+			name: "public defaults", link: true,
+			stunURLs: []string{
+				"stun:stun.cloudflare.com:3478", "stun:stun.miwifi.com:3478", "stun:stun.chat.bilibili.com:3478",
+			},
+			natPredictionSTUNURLs: []string{
+				"stun:stun.miwifi.com:3478", "stun:stun.chat.bilibili.com:3478",
+			},
+		},
+		{
 			name: "custom discovery", link: true, override: "stun:chosen.test:3478",
 			stunURLs: []string{"stun:chosen.test:3478"},
 		},
@@ -939,7 +948,7 @@ func TestLocalServerOwnsItsSTUNConfiguration(t *testing.T) {
 			}
 		})
 	}
-	for _, value := range []string{"", " ", "turn:chosen.test:3478", "stun:a.test:3478,,stun:b.test:3478",
+	for _, value := range []string{"turn:chosen.test:3478", "stun:a.test:3478,,stun:b.test:3478",
 		"stun:a:1,stun:b:2,stun:c:3,stun:d:4,stun:e:5,stun:f:6,stun:g:7"} {
 		t.Setenv("PIIK_STUN_URLS", value)
 		if _, _, err := localSTUNURLs(true); err == nil {

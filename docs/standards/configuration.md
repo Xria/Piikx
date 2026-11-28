@@ -117,13 +117,17 @@ Before rolling back to an App that supports only one approved Site, revoke all
 but one Site in the current launcher. This removes the additional `sites` field
 that older Apps cannot read, while preserving the remaining approval and password.
 
-For public invitations, this private build requires `PIIK_STUN_URLS` to name
-your own STUN services. There are no built-in third-party destinations; an empty
-or unset value rejects public-invitation startup. It accepts a comma-separated
-list of up to six `stun:` URLs, using the Server's URL validation. With three or
-more destinations, the second and third also supply NAT prediction observations;
-one or two use ordinary ICE only. Local LAN mode ignores this setting, and an
-approved Site supplies its own ICE configuration.
+App public invitations use these STUN URLs by default.
+
+- `stun:stun.cloudflare.com:3478`
+- `stun:stun.miwifi.com:3478`
+- `stun:stun.chat.bilibili.com:3478`
+
+Set `PIIK_STUN_URLS` before starting App to replace the entire list. It accepts
+up to six comma-separated `stun:` URLs, using the Server's URL validation. With
+three or more destinations, the second and third also supply NAT prediction
+observations. One or two use ordinary ICE only. Local LAN mode ignores this
+setting, and an approved Site supplies its own ICE configuration.
 
 Server and App do not check upstream releases or probe the project website.
 Help/download links remain explicit navigation. Public invitations still use the

@@ -12,10 +12,10 @@ Server 和 App 不再检查上游版本、不显示更新提示，也不自动�
 Server 的 `--check-release` / `--api-url` 参数已删除。帮助和下载链接只在用户主动点击时打开。
 详见[配置](./standards/configuration.md#piik-app-configuration)。
 
-### 公网邀请使用自己的 STUN
+### 公网邀请的 STUN 配置
 
-App 的公网邀请必须在启动前用 `PIIK_STUN_URLS` 配置自己的 STUN 服务（最多 6 个 `stun:` 地址），
-不再内置第三方 STUN；未配置时拒绝启动公网邀请。连接已授权站点时使用站点自己的 `STUN_URLS`。
+App 的公网邀请默认使用 Cloudflare、小米和哔哩哔哩的 STUN 服务。启动 App 前可用 `PIIK_STUN_URLS`
+替换整组地址（最多 6 个 `stun:` 地址）。连接已授权站点时使用站点自己的 `STUN_URLS`。
 公网邀请仍使用随包附带的 Cloudflare Tunnel；不想经过外部隧道时，使用自己配置的站点。
 详见[配置](./standards/configuration.md#piik-app-configuration)和
 [App 说明](../cmd/piik-app/README.zh-CN.md)。
