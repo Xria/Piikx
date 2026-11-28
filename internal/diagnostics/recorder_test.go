@@ -355,18 +355,24 @@ func TestMediaDiagnosticsOmitPerPacketLayerQueries(t *testing.T) {
 	slog.SetDefault(recorder.Logger())
 	defer slog.SetDefault(previous)
 	log := MediaLogger("transport").WithValues("connectionId", "id-0123456789abcdef")
-	for range 1000 {
-		log.Debugw(perPacketLayerQuery, "available", false, "bitrates", []int64{1849946, 6774711})
+	for query := range repeatedLayerQueries {
+		for range 1000 {
+			log.Debugw(query, "available", false, "bitrates", []int64{1849946, 6774711})
+		}
+		log.Infow(query, "available", true)
 	}
 	log.Debugw("forwarded key frame", "layer", 1)
-	log.Infow(perPacketLayerQuery, "available", true)
 	data, err := os.ReadFile(recorder.LogPath())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := bytes.Count(data, []byte(perPacketLayerQuery)); got != 1 ||
-		!bytes.Contains(data, []byte("forwarded key frame")) || !bytes.Contains(data, []byte("id-0123456789abcdef")) {
-		t.Fatalf("layer query records = %d, log:\n%s", got, data)
+	for query := range repeatedLayerQueries {
+		if got := bytes.Count(data, []byte(query)); got != 1 {
+			t.Fatalf("%q records = %d, log:\n%s", query, got, data)
+		}
+	}
+	if !bytes.Contains(data, []byte("forwarded key frame")) || !bytes.Contains(data, []byte("id-0123456789abcdef")) {
+		t.Fatalf("media diagnostics lost retained records:\n%s", data)
 	}
 }
 

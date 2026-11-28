@@ -222,15 +222,19 @@ func MediaLogger(scope string) medialog.Logger {
 	return medialog.LogRLogger(logr.FromSlogHandler(mediaHandler{slog.Default().With("library", "livekit", "scope", scope).Handler()}))
 }
 
-// DownTrack logs every next-layer query at Debug. Native probe readiness asks on
-// each written packet, so that trace alone would rotate the bounded diagnostic
-// history within seconds; media-stats and allocation changes keep the state.
-const perPacketLayerQuery = "stream: get next higher layer"
+// DownTrack logs every next-layer query and cooperative transition at Debug.
+// Native probe readiness asks on each written packet and native allocation on
+// each measured budget update, so these traces alone rotate the bounded
+// diagnostic history; media-stats and allocation changes keep the state.
+var repeatedLayerQueries = map[string]bool{
+	"stream: get next higher layer":  true,
+	"stream: cooperative transition": true,
+}
 
 type mediaHandler struct{ slog.Handler }
 
 func (handler mediaHandler) Handle(ctx context.Context, record slog.Record) error {
-	if record.Level < slog.LevelInfo && record.Message == perPacketLayerQuery {
+	if record.Level < slog.LevelInfo && repeatedLayerQueries[record.Message] {
 		return nil
 	}
 	return handler.Handler.Handle(ctx, record)
