@@ -219,5 +219,27 @@ func MediaLogger(scope string) medialog.Logger {
 	if !slog.Default().Enabled(context.Background(), slog.LevelDebug) {
 		return medialog.GetDiscardLogger()
 	}
-	return medialog.LogRLogger(logr.FromSlogHandler(slog.Default().With("library", "livekit", "scope", scope).Handler()))
+	return medialog.LogRLogger(logr.FromSlogHandler(mediaHandler{slog.Default().With("library", "livekit", "scope", scope).Handler()}))
+}
+
+// DownTrack logs every next-layer query at Debug. Native probe readiness asks on
+// each written packet, so that trace alone would rotate the bounded diagnostic
+// history within seconds; media-stats and allocation changes keep the state.
+const perPacketLayerQuery = "stream: get next higher layer"
+
+type mediaHandler struct{ slog.Handler }
+
+func (handler mediaHandler) Handle(ctx context.Context, record slog.Record) error {
+	if record.Level < slog.LevelInfo && record.Message == perPacketLayerQuery {
+		return nil
+	}
+	return handler.Handler.Handle(ctx, record)
+}
+
+func (handler mediaHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return mediaHandler{handler.Handler.WithAttrs(attrs)}
+}
+
+func (handler mediaHandler) WithGroup(name string) slog.Handler {
+	return mediaHandler{handler.Handler.WithGroup(name)}
 }

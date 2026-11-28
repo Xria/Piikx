@@ -345,6 +345,31 @@ func TestPionDependencyLogsRespectDiagnosticOptIn(t *testing.T) {
 	}
 }
 
+func TestMediaDiagnosticsOmitPerPacketLayerQueries(t *testing.T) {
+	recorder, err := Open(t.TempDir(), "client", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recorder.Close()
+	previous := slog.Default()
+	slog.SetDefault(recorder.Logger())
+	defer slog.SetDefault(previous)
+	log := MediaLogger("transport").WithValues("connectionId", "id-0123456789abcdef")
+	for range 1000 {
+		log.Debugw(perPacketLayerQuery, "available", false, "bitrates", []int64{1849946, 6774711})
+	}
+	log.Debugw("forwarded key frame", "layer", 1)
+	log.Infow(perPacketLayerQuery, "available", true)
+	data, err := os.ReadFile(recorder.LogPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := bytes.Count(data, []byte(perPacketLayerQuery)); got != 1 ||
+		!bytes.Contains(data, []byte("forwarded key frame")) || !bytes.Contains(data, []byte("id-0123456789abcdef")) {
+		t.Fatalf("layer query records = %d, log:\n%s", got, data)
+	}
+}
+
 func TestDependencyDiagnosticsPreserveCausesWithoutSecrets(t *testing.T) {
 	recorder, err := Open(t.TempDir(), "client", "test")
 	if err != nil {
