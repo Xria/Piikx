@@ -183,6 +183,7 @@ import { NativeClient, NativeCompatibilityError, NativeRequestError } from "../n
 import { NativeClientConnection } from "../native/client-connection";
 import { activateNativePicker, androidAppIntent } from "../native/activation";
 import {
+  declinesBrowserQualityCandidate,
   NativeSenderPeer,
   shouldUseBrowserQualityCandidate,
 } from "../native/native-sender-peer";
@@ -2161,7 +2162,8 @@ export function HostPage({
       !isCurrentGeneration(generation) ||
       (!stream && !nativeModeRef.current) ||
       !iceConfig ||
-      !signal
+      !signal ||
+      declinesBrowserQualityCandidate(peersRef.current.get(candidate.childPeerId), candidate, assignment)
     ) {
       discardPreparedHostChild();
       return false;

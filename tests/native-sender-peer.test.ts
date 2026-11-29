@@ -6,6 +6,7 @@ import {
   senderQualityEvidenceFromSnapshot,
 } from "../src/client/media/sender-quality-evidence";
 import {
+  declinesBrowserQualityCandidate,
   NativeSenderPeer,
   shouldUseBrowserQualityCandidate,
 } from "../src/client/native/native-sender-peer";
@@ -78,6 +79,21 @@ describe("native Host peer quality", () => {
       connectionId: "candidate_123456",
       transport: "direct",
       qualityProbe: true,
+    })).toBe(false);
+    const probe = {
+      childPeerId: "viewer_123456",
+      connectionId: "candidate_123456",
+      transport: "direct",
+      qualityProbe: true,
+    } as const;
+    const lone = { childPeerIds: ["viewer_123456"], sfuPublicationGeneration: null };
+    expect(declinesBrowserQualityCandidate(peer, probe, lone)).toBe(true);
+    expect(declinesBrowserQualityCandidate(peer, { ...probe, qualityProbe: false }, lone)).toBe(false);
+    expect(declinesBrowserQualityCandidate(peer, probe, {
+      childPeerIds: ["viewer_123456", "viewer_654321"], sfuPublicationGeneration: null,
+    })).toBe(false);
+    expect(declinesBrowserQualityCandidate(peer, probe, {
+      childPeerIds: ["viewer_123456"], sfuPublicationGeneration: "publication_1234",
     })).toBe(false);
     listener({
       version: 10,

@@ -234,3 +234,16 @@ export function shouldUseBrowserQualityCandidate(
 ): boolean {
   return candidate.qualityProbe && current instanceof NativeSenderPeer;
 }
+
+// A Browser quality candidate isolates one degraded child so its siblings keep
+// the shared Native encode. A lone consumer (one direct child, no SFU
+// publication) has no sibling to protect: its Native edge already owns that
+// encode and adapts in place, while a re-encoded Browser sender only adds load.
+export function declinesBrowserQualityCandidate(
+  current: HostMediaPeer | undefined,
+  candidate: PreparedRouteCandidate,
+  fanout: { childPeerIds: readonly string[]; sfuPublicationGeneration: string | null },
+): boolean {
+  return shouldUseBrowserQualityCandidate(current, candidate) &&
+    fanout.childPeerIds.length <= 1 && fanout.sfuPublicationGeneration === null;
+}

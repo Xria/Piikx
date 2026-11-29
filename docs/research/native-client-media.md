@@ -311,7 +311,9 @@ Rather than lower every Native child, a quality operation originating from a
     persistently degraded Native sender edge may prepare one Browser WebRTC sender
 from the stable local bridge. The existing overlapping candidate comparison
 alone commits or rolls it back, and a later quality operation can return that
-edge to Native. Healthy Native edges keep sharing the hardware encode. This is
+edge to Native. Healthy Native edges keep sharing the hardware encode. A lone
+consumer (one direct child and no SFU publication) has no sibling to protect, so
+the Host declines that candidate and its Native edge keeps adapting in place. This is
 implemented without a new route reason, timer, score, or representation ladder;
 controlled weak-path physical acceptance remains open.
 
