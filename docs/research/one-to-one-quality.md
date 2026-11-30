@@ -26,6 +26,7 @@ target works against the one-to-one, quality-first case.
 | Main-thread Browser frame pipe | Possible Browser capture frame loss | Open hypothesis |
 | Browser Auto falling back to VP8 | CPU-bound 1080p60 | Setting guidance |
 | H.264/VP8 codec set | No AV1/VP9 efficiency | Open |
+| 4:2:0 chroma on every path | Soft thin coloured text and lines | Open; Native 4:4:4 spike proposed |
 
 ### Native shared outputs
 
@@ -107,6 +108,60 @@ need the existing actual-sender probe so that software AV1 without hardware
 cannot pass at 1080p60, plus an explicit policy for App Viewers and relays. A
 Browser-to-Browser P2P subset is smaller than Native AV1 encoding, which also
 needs a Media Foundation AV1 encoder, Go packetization and relay decoding.
+
+### Chroma sampling
+
+Every video path is 4:2:0. Windows native capture scales the WGC BGRA frame and
+converts it to NV12, BT.601 limited range, in one D3D11 video-processor pass
+(`FrameConverter` in `native/capture/windows/main.cpp`, `capture_color.h`). The
+H.264 MFT, the VP8 helper and the relay's H.264 decoder (`h264_decoder.h`) all
+exchange NV12. Browser capture leaves the format to the Browser encoder, also
+4:2:0. Halving chroma resolution in both directions softens thin coloured text
+and lines, mostly in static content. It does not lower frame rate or cause motion
+blur; those follow bitrate and adaptation.
+
+A probe on 2026-12-01 (RTX 3080, driver 621.14, Windows 11 26300) found:
+
+- The only hardware H.264 MFT, NVIDIA's, registers NV12, a planar 4:2:0 format
+  and an RGB input. It accepts High (`MF_MT_MPEG2_PROFILE` 100) and rejects
+  High 4:4:4 Predictive (244) with `MF_E_INVALIDMEDIATYPE`. Media Foundation
+  cannot produce 4:4:4 on this machine.
+- Chrome and Edge 158 receivers advertise H.264 `f4001f` (High 4:4:4
+  Predictive), VP9 profile 1 and AV1 profile 1. Their senders advertise none of
+  these, so Browser capture cannot send 4:4:4; a Browser Viewer can receive it
+  from a Native sender.
+- Media Capabilities reported the decode as smooth. NVDEC decodes H.264 only as
+  4:2:0, so expect software decoding and measure its time at 1080p60.
+
+| Route | Encoder | Assessment |
+| --- | --- | --- |
+| H.264 High 4:4:4 from Windows Native | NVENC API from the driver (`nvEncodeAPI64.dll`), not Media Foundation | Most direct. NVIDIA lists H.264 4:4:4 encoding for this GPU generation; not yet verified here |
+| VP9 profile 1 | libvpx software | CPU-bound at 1080p60 4:4:4; needs VP9 in capture, SFU publication and relays |
+| AV1 profile 1 | Software only; RTX 3080 has no AV1 encoder | Not real-time at 1080p60 |
+| HEVC 4:4:4 | — | Browsers receive only H.265 profiles 1 and 2 |
+
+The NVENC route needs:
+
+- a second Windows encoder backend behind the existing encoder interface;
+- a BGRA output from the converter for that encoder;
+- an explicit change to the H.264 envelope in
+  [media quality](../standards/media-quality.md), which excludes 4:4:4 today;
+- `f4` registration in SDP, receive and validation;
+- a policy for relays, since the relay's Media Foundation decoder emits only
+  NV12. 4:4:4 would be limited to the one-to-one single output forwarded without
+  decoding (no App relay, half-size derivation or Browser-assisted fanout) unless
+  relays gain another decoder;
+- a capability-gated startup choice;
+- the NVENC header license.
+
+4:4:4 also needs more bits for the same quality, so with bitrate the main motion
+limit it should stay a text-clarity choice.
+
+Before implementing, a spike should:
+
+1. Query NVENC 4:4:4 support and encode captured frames to a file.
+2. Send them over loopback with Pion to Chrome.
+3. Compare decode time and coloured-text detail at equal bitrate.
 
 ## Layer Diagnosis
 

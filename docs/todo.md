@@ -65,6 +65,9 @@ own behavior; research and Git/PRs own evidence and completed history.
   request-driven recovery path working.
 - [ ] **Browser capture pipe off the page thread.** If acceptance shows Browser
   capture FPS falling first, run the sender frame-isolation pipe in a Worker.
+- [ ] **Native 4:4:4 for one-to-one text clarity.** Run the
+  [chroma spike](./research/one-to-one-quality.md#chroma-sampling) (NVENC
+  H.264 High 4:4:4 to a Chrome Viewer) before changing the H.264 envelope.
 - [ ] **AV1 for Browser-to-Browser P2P.** Admit AV1 through the actual-sender
   probe with an explicit policy for App Viewers, relays and SFU publication.
 - [ ] **Native encoder preference follow-ups.** Log whether the driver accepts
