@@ -60,6 +60,7 @@ Windows amd64 App。用 PowerShell 7 运行部署目录中的入口 `Build-Piik.
 | [TODO](./todo.md) | 未完成事项 | 英文 | 一对一画质验收及后续项 |
 | [App 说明](../cmd/piik-app/README.md) | App 使用 | 中英双语，[中文版](../cmd/piik-app/README.zh-CN.md) | 不检查更新、私有 STUN |
 | [已解决问题汇总](./resolved-issues.zh-CN.md) | 已解决问题（汇报用） | 中文 | 新增 |
+| [TUN 模式连接问题](./tun-mode-issues.zh-CN.md) | 本机 Clash TUN 下的 P2P 排查记录（交接用） | 中文 | 新增 |
 | 本页 | 私有分支中文概览 | 中文 | 新增 |
 
 部署目录中的 `AGENTS.md` 在仓库之外，记录部署目录用途和 **打包**/**更新** 指令，
