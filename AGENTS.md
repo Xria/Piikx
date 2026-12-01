@@ -23,7 +23,7 @@
   after both packages pass verification. Extract each verified App ZIP beside
   its archive and update the ignored `Piik App.lnk` in the packaging workspace
   to launch that build. **更新** uploads and upgrades the Server
-  package. [Private packaging](./docs/deployment.md#private-windows-packaging)
+  package. [Private packaging](./docs/private/README.md#打包与更新)
   owns the entry point, outputs and App replacement procedure.
 - Server and App must not check upstream releases or probe the project website.
   App public invitations use the [documented STUN defaults](./docs/standards/configuration.md#piik-app-configuration)
@@ -105,13 +105,15 @@ invocation; follow their relevant guidance without importing unrelated workflows
 ## Durable Truth
 
 - Start substantial work by reading [project memory](./docs/project-memory.md),
-  [status](./docs/status.md), [TODO](./docs/todo.md), and only the relevant
-  product module, ADR, research, or operations document. Then inspect branch,
-  HEAD, status, staged diff, and worktrees.
+  [status](./docs/status.md), the relevant [private TODO](./docs/private/todo.zh-CN.md)
+  or [upstream TODO](./docs/todo.md), and only the relevant product module, ADR,
+  research, or operations document. Then inspect branch, HEAD, status, staged
+  diff, and worktrees.
 - Use the [standards index](./docs/standards/README.md) and
   [documentation owner map](./docs/standards/documentation.md#owners): product
   behavior, engineering, visual language, versions, evidence and operations each
-  have one owner. TODO is the only work ledger; Git/PRs own completed history.
+  have one owner. Record each open item in the TODO for its scope. Git/PRs own
+  completed history.
 - Give every durable fact one owner. Update memory or status only when its compact
   snapshot materially changes. Ordinary UI detail, protocol field listings,
   self-evident code, test inventories, routine validation, and agent process do

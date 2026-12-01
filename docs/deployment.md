@@ -147,42 +147,11 @@ owns ordering and first-public-release readiness.
 This private branch removes Server and App release checks, their update notices,
 and the Server `--check-release` / `--api-url` flags;
 [configuration](./standards/configuration.md#piik-app-configuration) owns the
-resulting network behavior. Prepare upgrades from reviewed local commits using the
-packaging and cutover procedures below.
+resulting network behavior. Prepare private upgrades from reviewed local commits.
 
 ## Private Windows Packaging
 
-For this private Windows workspace, **打包** builds the Linux amd64 Server Docker
-image and the Windows amd64 App from the same clean `my-piik-v2.5.3` revision.
-The workspace entry point runs with PowerShell 7.
-
-```powershell
-pwsh -File 'D:\Code\PIIK-project\deployment\Build-Piik.ps1'
-```
-
-That entry delegates to the tracked `scripts/package-private-release.ps1`.
-Provide the repository-pinned Node, npm and Go toolchains, the Windows C++ build
-tools, and a running Linux Docker engine. The existing local QEMU/Debian Docker
-engine is sufficient. The App packager builds the native capture executable,
-packages its runtime dependencies, and checks the extracted App and helpers.
-
-Each build creates one revision-and-time directory under
-`D:\Code\PIIK-project\releases`. It contains the Server `.tar` and `.tar.sha256`,
-Server provenance files, and a `windows-app` directory with the App ZIP,
-checksum and descriptor. After the App ZIP passes verification, the packager
-extracts it to `windows-app/piik-app-windows-amd64` and updates
-`D:\Code\PIIK-project\Piik App.lnk` to its executable, working directory and icon.
-The workspace `.gitignore` ignores `/Piik App.lnk`. Each successful build replaces
-that shortcut's target with the latest verified App. The local `release` branch
-advances only after both packages pass their checks and the local entry is ready.
-A failure leaves any completed artifacts available
-for diagnosis and retains the previous `release` reference.
-
-**更新** uses that revision's Server image for the private Compose deployment.
-For the local App, stop sharing, exit the old process, extract the complete new
-ZIP into its own directory, and run its `piik-app.exe` beside the packaged
-`runtime` directory. Update the connected Server first, then the App and Browser
-pages, following the [App upgrade procedure](../cmd/piik-app/README.zh-CN.md#升级).
+For the private Windows workspace, see [打包与更新](./private/README.md#打包与更新).
 
 ## Atomic Cutover
 

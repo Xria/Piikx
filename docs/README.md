@@ -109,6 +109,7 @@ and [website preview and publishing](./operations/website.md).
 | Documentation or a duplicated rule | [Documentation ownership](./standards/documentation.md) |
 | Checks, PRs, integration or cleanup | [Contributing](../CONTRIBUTING.md) |
 
-For ongoing work, use [TODO](./todo.md). [Project memory](./project-memory.md)
-provides the compact product map; [status](./status.md) indexes current source
-and deployment boundaries. Completed work lives in Git history and pull requests.
+For ongoing work, see the [upstream TODO](./todo.md) and [私有分支待办](./private/todo.zh-CN.md).
+[Project memory](./project-memory.md) provides the compact product map.
+[Status](./status.md) indexes current source and deployment boundaries.
+Completed work lives in Git history and pull requests.

@@ -146,7 +146,7 @@ This private branch retains compiled version/revision identity for diagnostics
 and package matching but has no runtime release-metadata consumers; the release
 and source procedures in this file are upstream reference material.
 [Configuration](./configuration.md#piik-app-configuration) owns the resulting
-network behavior and [deployment](../deployment.md#private-windows-packaging) the
+network behavior and [private packaging](../private/README.md#打包与更新) the
 local packaging workflow.
 
 ### Major-Upgrade Guidance

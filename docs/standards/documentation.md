@@ -26,7 +26,7 @@ verification procedures stay in [CONTRIBUTING.md](../../CONTRIBUTING.md).
 | Deployment and configuration | `docs/deployment.md`, `docs/operations/`, `docs/standards/configuration.md` | Runnable operator reference; no per-release diary |
 | Compact product map | `docs/project-memory.md` | Stable summaries and domain navigation, not implementation inventories |
 | Current execution/deployment index | `docs/status.md` | Current boundaries and pointers; exact artifact identity stays in release metadata |
-| Remaining work and decisions | `docs/todo.md` | One task ledger, with executable work separated from parked ideas |
+| Remaining work and decisions | [Upstream TODO](../todo.md) · [Private TODO](../private/todo.zh-CN.md) | One entry per item in its own scope, with executable work separated from parked ideas |
 | Evidence boundaries | `docs/verification-status.md` | Compact limits that affect product claims; no duplicate retest ledger |
 | Completed history | Git commits and PRs | Changes and outcomes; do not reproduce them in memory or TODO |
 
