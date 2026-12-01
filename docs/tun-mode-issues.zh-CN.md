@@ -3,19 +3,20 @@
 本页整理 2026-11-28 至 11-30 在 Host 电脑上排查到的、与 Clash Verge TUN 模式有关的问题，
 供接手的人参考。公网地址已打码；"Site 服务器"指自建的 Piik Site，"观看端"指对方的浏览器。
 
-2026-12-01 复核了发布包里的 App 日志和两端浏览器报告，并在 TUN 开启时重复了绑定对照。
-保留 TUN 的具体改法和验收方式见[原生 P2P 出口分析](./research/clash-tun-native-p2p.zh-CN.md)。
+这份记录描述旧版 App 的行为。新版 Windows App 已提供「原生 P2P 出口网卡」。
+保留 TUN 的操作见[网络指南](./guide/network.zh-CN.md#windows-app-与-clash-tun)，
+日志复核、实测结果和外网验收见[原生 P2P 调查](./research/clash-tun-native-p2p.zh-CN.md)。
 
 ## 结论
 
 - 开着 TUN 时，App 原生发送端很难和观看端打通 P2P：17 次尝试只成功 1 次。
   同一时段，Host 网页在 Chrome 建立的 6 条浏览器连接全部连上，ICE 检查耗时约半秒。
-- 区别在 socket 的绑定方式。App 绑 `0.0.0.0`，流量进入 TUN 由 mihomo 代发；
-  浏览器绑网卡地址，Windows 直接从物理网卡发出，绕过 TUN。
+- 旧版 App 使用通配 UDP 绑定，Chrome 的成功连接选中了以太网地址。对自建 Site
+  做 STUN 对照时，两种绑定得到不同的公网端口映射。
 - 在 Clash 配置里加 `endpoint-independent-nat: true` 没有任何作用：这个版本的代码不读取它。
   而且按源码，mihomo 的直连 UDP 本来就是全锥形。
-- **TUN 为什么会让打洞失败，目前还没查清。** 现有日志看不到每个检查包的去向。
-- 已验证有效的规避办法：开播时关掉 TUN。
+- 现有日志缺少逐包记录，外网连接失败的具体环节仍待定位。
+- 历史测试中，关掉 TUN 后恢复连接。
 
 ## 环境
 
@@ -139,10 +140,10 @@ UDPMuxDefault should not listening on unspecified address, use NewMultiUDPMuxFro
 
 ### 两种绑定方式走了不同的路
 
-App 的每条媒体连接只开一个 UDP socket，绑在 `0.0.0.0:随机端口`
+当时测试的 App，每条已建立媒体连接的 UDP socket 绑在通配地址的临时端口
 （`internal/app/mediaedge/engine.go` 默认 `":0"`，`ice_socket.go` 建 UDPMux）。
-STUN 查询、NAT 调查、打洞、端口映射和媒体都共用这一个 socket。这是有意的设计：
-STUN 看到的公网端口就是媒体实际使用的端口。
+普通连接的 STUN 查询、ICE 检查和媒体共用底层 socket，
+STUN 记录的是对应探测目标所看到的公网映射。
 
 绑 `0.0.0.0` 时出口由路由表决定，TUN 占着默认路由，所以：
 
@@ -157,8 +158,8 @@ Windows 的强主机模型会让这种 socket 从拥有该地址的网卡发出�
 Chrome 192.168.31.x:61460 → 物理网卡 → 路由器 → 公网（仍是 :61460）
 ```
 
-App 公布的"本机地址 192.168.31.x"候选也共用那个 `0.0.0.0` socket，
-它的包实际同样进了 TUN，所以这个候选对公网打洞没有帮助。
+旧版 App 公布的以太网本机候选也共用通配 socket。候选上列出的网卡地址只能确定
+公布给对端的地址，实际出站仍由底层 socket 的绑定和路由选择决定。
 
 ### 端口映射实测
 
@@ -214,8 +215,8 @@ socket B 绑网卡地址，向该端口发包（A 从未联系过 B）。A 收�
 
 ## 尚未查清的问题
 
-按源码和实验，经 TUN 的路径本应能打通，但实际几乎都失败，问题出在 App 原生连接与 Clash 之间的某个环节。
-App 日志不逐条记录连通性检查包，Clash 内核日志也不落盘，所以目前看不到：
+本机 STUN 实验中两种绑定都能收到响应。历史报告里的外网原生连接大多在 ICE 检查阶段失败。
+当时的日志缺少以下信息：
 
 - App 发给观看端的检查包有没有进入 Clash、有没有被发出去；
 - 观看端发来的包有没有到达 Clash、有没有转回 App。
@@ -231,10 +232,10 @@ Clash Verge Rev 不把内核日志写成文件，`%APPDATA%\io.github.clash-verg
 1. 开播前打开 Clash Verge 的「日志」页并保持打开，日志等级保持 `info` 即可。
    mihomo 在 info 级别为每个新 UDP 会话记一行（`tunnel.go` 的 `logMetadata`），例如：
    `[UDP] 198.18.0.1:53714(piik-app.exe) --> <Site>:3479 match GeoIP(CN) using DIRECT`
-2. 让观看端连接，等到连上或失败。在「日志」页过滤 `UDP` 或 `piik`，复制或截图。
-   每次连接尝试应只出现一行，目标是 Site 服务器。
-3. 观看端正在尝试时，在「连接」页搜索 `piik`，记下该 UDP 会话的规则、出站和上传/下载字节数。
-   下载只有几百字节，说明只收到了 STUN 回复；有几 KB 以上，说明观看端的包已进入 Clash。
+2. 让观看端连接，等到连上或失败。在「日志」页过滤 `UDP` 或 `piik`，记录该时间段内的 Site
+   STUN 目标和观看端目标。
+3. 观看端正在尝试时，在「连接」页搜索 `piik`，记下 UDP 会话的规则、出站和上传/下载字节数。
+   若要确认收到了观看端的检查包，对照目的地址和 STUN 事务记录。
 4. 同时导出 Host 网页报告、观看端网页报告和 App 诊断包。
 
 ## 规避和修复方向
@@ -243,11 +244,11 @@ Clash Verge Rev 不把内核日志写成文件，`%APPDATA%\io.github.clash-verg
 | --- | --- | --- |
 | 开播时关掉 TUN，或退出 Clash Verge | 可用 | 关后确认 Meta 网卡（198.18.0.1）已消失；系统代理模式不接管 UDP |
 | 改 Clash 配置（EIN、换栈） | 不建议 | EIN 在当前版本不生效；换栈未验证 |
-| Windows App 指定单张网卡 | 已实现 | 在启动页选择「原生 P2P 出口网卡」。新对端连接在此网卡上进行 STUN、打洞和媒体传输。原观看者的公网验收仍待实测。 |
+| Windows App 指定单张网卡 | 已实现 | 在启动页选择「原生 P2P 出口网卡」。本机 STUN 和媒体验证已通过，原观看者的公网验收待测。 |
 
 本机选择「以太网」后，在 TUN 开启时对自建 Site 三个 STUN 端口连续三轮都观测到了原本地端口。
 多张网卡同时收集候选的 `MultiUDPMux` 方案留待需要并行尝试多个出口时评估。
-具体对照和外网复测方法见[原生 P2P 调查记录](./research/clash-tun-native-p2p.zh-CN.md)。
+具体对照和外网复测方法见[原生 P2P 调查记录](./research/clash-tun-native-p2p.zh-CN.md#外网验收)。
 
 ## 相关改动
 

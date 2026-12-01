@@ -6,6 +6,7 @@ Use this page when **the page opens, but picture or voice will not connect**.
 Choose the relevant check:
 
 - **Campus/work network, or the same invite works on a hotspot:** [connection options](#campus-networks-and-strict-nat).
+- If Windows native sharing cannot reach an outside Viewer with Clash TUN enabled, [choose a native P2P interface](#windows-app-and-clash-tun).
 - **The same invite works in another browser:** [browser restrictions](#browser-webrtc-restrictions).
 - **Logs mention STUN, or you manage the router:** [discovery and router checks](#stun-ipv6-and-router-checks).
 - **Using Tailscale, ZeroTier or UU:** [virtual LAN steps](#optional-a-virtual-lan).
@@ -31,6 +32,18 @@ For regular use, choose an option that fits your group:
 
 > **Media requires UDP.** `demo.piik.tv` and App **Public invite** use P2P-only media.
 > SFU forwarding requires a site with that feature enabled and a reachable UDP endpoint.
+
+## Windows App and Clash TUN
+
+If a viewer outside your LAN can open the invitation but cannot connect to a native Windows App share, you can keep Clash TUN on and select the adapter for native P2P.
+
+1. Open the **App launcher**. If a starred site opened automatically, click its connected **App** button or use the launcher address shown in the terminal.
+2. Expand **Native P2P interface** and select the Ethernet or Wi-Fi adapter carrying your connection. The App saves your choice automatically. If it shows **offline**, choose an active adapter or return to **Use system routing**, the default.
+3. If sharing is already running, stop and start it again, then ask the Viewer to reconnect using the original invitation. Existing connections keep their UDP port. New connections read the current setting.
+
+This setting selects the IPv4 interface for new native P2P connections made by this App. It applies to approved sites, App **Local room** and **Public invite**. The site page, room signaling, browser media and server forwarding (SFU) use their existing network settings. **Local invitation address** sets the HTTPS address for a Local room.
+
+If the connection still fails, [collect the App, Host browser and Viewer browser reports from the same attempt](./troubleshooting.md#reporting-a-problem). Include the selected adapter and whether Clash TUN was on.
 
 ## Browser WebRTC restrictions
 

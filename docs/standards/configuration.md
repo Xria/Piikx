@@ -176,17 +176,10 @@ For Local mode, the launcher selects a sole active address or sole private IPv4
 address automatically. With several choices it shows interface names and IPs;
 an ambiguous choice must be selected before launch. `--lan-address` preselects
 an active address. Selection applies to this launch and is revalidated at startup.
-It sets the local HTTPS listener and invitation origin; the Host keeps its
-HTTP loopback entry and ICE remains free to use available media interfaces. Public Link
-and use through an approved Site require no local address selection.
-
-On Windows, **Native P2P interface** in the App launcher defaults to **Use system routing**.
-Selecting an adapter saves its name beside the App configuration. New native peer connections
-resolve its current IPv4 address and use it for discovery, ICE and media. Coordinated preparation
-keeps that binding through socket handoff. The same choice applies to an approved Site, Local,
-and Public Link. If the adapter goes offline, select another adapter or return to system routing.
-Existing connections keep their socket. Browser media, native loopback preview/playback and
-SFU publication use their normal network settings.
+It sets the local HTTPS listener and invitation origin. The Host uses its HTTP
+loopback entry. Public Link and use through an approved Site require no local
+invitation address. For native peer sockets on Windows, see the
+[interface preference](#native-p2p-interface-on-windows).
 
 Command-line options select entry and local runtime behavior:
 
@@ -205,6 +198,23 @@ App-wide picture/audio quality preferences use `<config-path>.quality`; removing
 that optional file resets them on the next App launch. It contains no device or
 room credentials. The [media owner](./media-quality.md#video-profiles) defines when
 preferences apply; older Apps ignore the file and keep reading `client.json`.
+
+### Native P2P interface on Windows
+
+**Native P2P interface** in the App launcher defaults to **Use system routing**.
+The App saves the adapter name in `<config-path>.peer-interface`
+(`client.json.peer-interface` for the default configuration). Each new native
+P2P connection resolves that adapter's current IPv4 address and binds a new UDP
+port. This applies to native sending, receiving and relaying in approved Sites,
+Local rooms and Public Link.
+
+Changing the selection takes effect for new sockets without restarting the App.
+Established connections and ICE restarts on the same connection retain their
+socket. If the selected adapter has no active IPv4 address, the launcher marks
+it offline and new native P2P sockets cannot open until the adapter is available,
+another adapter is selected, or the user restores **Use system routing**.
+The [transport contract](./routing-transport.md#app-media-transport) defines which
+connections use the preference.
 
 ## Diagnostics
 

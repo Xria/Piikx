@@ -307,7 +307,9 @@ the picture. Check the viewing connection, browser policy and network:
    has spare forwarding capacity may give Piik another path to you. Piik chooses
    it automatically; extra people help only when those connections work.
 
-Still failing? Continue with [advanced network checks](./network.md)
+If the Host uses native Windows App sharing with Clash TUN enabled, retry with
+the [native P2P interface setting](./network.md#windows-app-and-clash-tun).
+If the connection still fails, continue with [advanced network checks](./network.md)
 and collect reports from the Host and affected Viewer for the same attempt.
 
 ### Picture blurs, stutters or stops

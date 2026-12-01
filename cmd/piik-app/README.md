@@ -86,6 +86,12 @@ The browser remembers activation. Reconnect after changing browsers, using a
 private window or clearing site data. A new public-invite address needs its own
 approval. The site continues to own its rooms and enabled SFU forwarding.
 
+### Windows native P2P interface
+
+In **App launcher → Native P2P interface**, select the adapter for new native
+P2P connections. The default is **Use system routing**. If you use Clash TUN,
+see [selecting an adapter and reconnecting](../../docs/guide/network.md#windows-app-and-clash-tun).
+
 ## Capture
 
 The Host page offers Browser and Camera capture alongside available native

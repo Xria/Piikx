@@ -377,6 +377,8 @@ encrypted hop-by-hop with DTLS-SRTP but terminates at the SFU; the product does
 not claim operator-blind media without a separately accepted application E2EE
 design. All-UDP-blocked networks currently end in bounded failure.
 
+## App Media Transport
+
 App Local mode runs this graph without SFU or NAT prediction. Its selected LAN
 address supplies Binding-only STUN on the App's UDP port, so routed virtual
 LANs need not carry Browser mDNS; it uses no public discovery destination.
@@ -384,6 +386,14 @@ One-link mode tunnels only HTTP/WebSocket control and adds public STUN to the
 same Browser/Native P2P edges. Reachable peers form one mixed relay tree; an
 unreachable path adds no route type or score. App-enabled Site pages use that
 Site's transport configuration.
+
+On Windows, the launcher [interface preference](./configuration.md#native-p2p-interface-on-windows)
+applies to native P2P peer sockets. The chosen IPv4 binding is used for any STUN
+discovery, ICE checks and media. Coordinated UDP preparation snapshots it for
+all attempts and hands the successful socket to ICE. Optional gateway mapping
+uses the socket's port and, for a concrete binding, requires a matching gateway
+internal address. Site HTTP and signaling, Browser media, Native loopback
+preview/playback and SFU publication use their own network paths.
 
 A Native Host reserves one loopback edge for Browser preview; it consumes no
 route-copy capacity or gateway mapping. Direct children and the admitted Native

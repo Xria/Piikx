@@ -1,9 +1,9 @@
 # 开着 Clash TUN 使用 Piik 原生 P2P
 
-2026-12-01。针对 Windows 原生 Host 向外网浏览器分享，建议让用户为 Piik 的原生 P2P 选择出口网卡。
-在这台电脑上选择「以太网」，由每条对端连接的 UDP socket 绑定该网卡当前的 IPv4 地址和临时端口。
-实测已确认这能改变 STUN 看到的映射。Windows App 启动页现已提供单网卡选项，原生 App 到原外网观看者的成功率仍待对照。
-此前各轮环境和操作见[原排查记录](../tun-mode-issues.zh-CN.md)。
+2026-12-01 复核了 Windows 原生房主向外网浏览器分享时的失败日志。
+2026-12-02 验证了提交 `89b7aef7` 新增的 Windows App 网卡选择。指定以太网后，本机对
+自建 Site 的 STUN 探测恢复了端口保留。本机 WebRTC 测试也收到了视频，原外网观看者仍待复测。
+此前环境和各轮操作见[原排查记录](../tun-mode-issues.zh-CN.md)。
 
 ## 两端日志能确定什么
 
@@ -34,21 +34,36 @@ ZIP 保留了后来已被轮转的建连记录。以下次数按连接统计，�
 
 三次目的端口位于同一个 Site IP。这是对本机出口的验证。端到端的对照来自上面的浏览器记录。
 
-## Windows App 的单网卡实现
+## 单网卡方案与验证
 
-1. **把出口选择限定在原生 P2P。** 默认跟随系统路由。在 Windows 启动页选中以太网后，App 在打开对端 socket 时解析该接口当前的 IPv4 地址并绑定。网卡离线时，启动页会显示该状态，用户可选其他网卡或切回系统路由。现有 `--lan-address` 管 Local 邀请和 HTTPS 监听。明确选择 IPv4 后，该原生对端连接只提供 IPv4 路径。[现有配置](../standards/configuration.md)
-2. **保留每条连接自己的 socket。** 从普通 P2P 建连及打洞准备的建 socket 入口应用同一选择。STUN、ICE 检查及媒体复用实际的 socket。若预打洞成功，交给 ICE 的就是胜出的那一个。发送、原生接收及转发的对端连接共用这项策略。本机预览、播放和 SFU 发布也会使用媒体引擎，应按连接用途区分。观察到的公网候选要来自所选出口，若启用可选网关映射，也要核对映射指向该接口的本地地址和端口。[原生 socket](../../internal/app/mediaedge/ice_socket.go) · [对端连接](../../internal/app/mediaedge/edge.go) · [接收](../../internal/app/mediaedge/receiver.go) · [打洞准备](../../internal/app/mediaedge/punch.go) · [网关映射](../../internal/app/portmapping/mapping.go)
-3. **先验证选定单网卡。** 当前 Pion 会基于通配 socket 枚举多个本机候选，过滤 Meta 候选仍会留下同一个通配 socket。绑定具体地址可沿用 Piik 的单 socket 设计。若以后需要同时尝试以太网、Wi-Fi 和 VPN，再评估每接口独立收集并通过 `MultiUDPMux` 汇总，各自的 STUN 结果和可选网关映射须对应各自的 socket。[Pion 通配绑定](https://github.com/pion/ice/blob/v4.4.8/udp_mux.go) · [Pion 多接口实现](https://github.com/pion/ice/blob/v4.4.8/udp_mux_multi.go)
+Pion 的通配 UDP mux 会枚举多个本机候选。移除 Meta 候选后，发送仍由同一个通配 socket
+交给系统路由。Piik 现在允许 Windows 原生 P2P 按连接绑定一张网卡，沿用每条已建立连接
+一个 socket 的设计。将来若需要同时尝试多张网卡，再评估每个接口单独收集候选、观测 STUN
+和核对网关映射的成本。[Pion 通配 mux](https://github.com/pion/ice/blob/v4.4.8/udp_mux.go) ·
+[Pion MultiUDPMux](https://github.com/pion/ice/blob/v4.4.8/udp_mux_multi.go) ·
+[Piik 传输边界](../standards/routing-transport.md#app-media-transport)
 
-在同一台开启 TUN 的 Windows 主机上，原生媒体引擎读取启动页保存的「以太网」选择，交替重复了上面的三轮 Site 探测，得到相同的端口结果。打洞准备开始后再切换设置，本轮仍保留了原 socket 和观测到的端口。本机 WebRTC 接收端也收到了经选定以太网 IPv4 建连的加密视频。原外网观看者的首次连接成功率仍待复测。
+- 在保持 TUN 开启的同一台 Windows 主机上，Piik 原生媒体引擎使用启动页保存的「以太网」选择，
+  与系统路由交替重复了上面的三轮 Site 探测，得到相同的端口结果。打洞准备开始后切换设置，
+  本轮仍保留了原 socket 和观测到的端口。
+- 本机 WebRTC 测试中，ICE 选中了以太网 IPv4，接收端收到经 DTLS-SRTP 发送的视频包。
+  模拟 NAT 的打洞测试另验证了成功的 socket 可以交给 ICE 并传输媒体。
+- 实际启动页能保存网卡并在刷新后恢复选择。预设的网卡不可用时，启动页会自动展开设置并标出离线。
 
-如果暂时使用旧版，纯浏览器分享可以直接尝试这次已观察到的浏览器发送路径。
-若必须保留原生采集，也可对固定观看者做配置对照。在 Clash 的 `tun.route-exclude-address` 中同时排除
-自建 Site 的实际 STUN IPv4 和观看者本次的公网 IPv4，各用一条 `/32`。这样至少有一个 STUN 候选与对端检查走同一个物理出口。
-用 Windows 路由查询确认到两个目的地均选中以太网，再新建连接。仅加 `PROCESS-NAME,piik-app.exe,DIRECT` 仍由内核接收并代发。
-地址排除作用于整机访问这两个 IP 的流量，观看者换公网 IP 需要更新。这里尚未用真实观看者验证这组排除规则。[mihomo TUN 配置](https://wiki.metacubex.one/config/inbound/tun/#route-exclude-address) · [Windows 路由实现](https://github.com/MetaCubeX/sing-tun/blob/v0.4.28/tun_windows.go)
+同期日志中，房主网页直接发送时，同一外网观看者成功建连。旧版 App 的另一项诊断设想是通过
+Clash 的 `tun.route-exclude-address` 排除 Site STUN 和观看端的公网 IPv4。该规则影响整台电脑
+到这些地址的流量，且仍待外网实测。新版的操作步骤见[网络指南](../guide/network.zh-CN.md#windows-app-与-clash-tun)。
+[mihomo TUN 配置](https://wiki.metacubex.one/config/inbound/tun/#route-exclude-address)
 
-验收时保留同一 Site、原生采集、仅 P2P 房间和同一外网观看者，TUN 全程开启。交替用系统路由和指定以太网，
-每种设置做 10 次独立建连，记录首次尝试成功数、到首帧耗时、选中 UDP 候选对及是否收到双向 ICE 检查，
-同时核对本机预览和停播后重开。若指定网卡后仍然只有 STUN 成功，在一轮失败时同步查看以太网、Meta
-和观看端的 ICE 检查，按同一事务核对请求和响应，确定最先消失的环节。
+## 外网验收
+
+以上验证覆盖本机的出站映射、受控的媒体收发和 App 设置。与原外网观看者的首连成功率待测。
+
+1. 固定 App 构建、Site、原生采集方式、仅 P2P 房间和同一名外网观看者。整个对照保持 TUN 开启。
+2. 交替选择「跟随系统路由」和「以太网」，每种设置各做 10 次独立建连。每轮都停播后重新开始，
+   让观看者重新连接。
+3. 记录首轮连接是否成功、到首帧的耗时、选中的 UDP 候选对，以及双方是否收到了对端的 ICE 检查。
+   确认本机预览和停播重开也正常。保留相同尝试的 App 诊断、房主网页和观看者网页报告。
+
+如果绑定以太网后仍能收到 STUN 响应、看不到首帧，在一次失败尝试中同步记录以太网、Meta 和观看端的
+ICE 检查。按同一个 STUN 事务核对请求和响应，定位包最先在哪一段消失。

@@ -1,12 +1,16 @@
 # Current TODO Ledger
 
-Last reviewed: 2026-11-28
+Last reviewed: 2026-12-02
 
 This ledger contains unfinished work and explicit owner holds. Product modules
 own behavior; research and Git/PRs own evidence and completed history.
 
 ## Now
 
+- [ ] **Clash TUN and Windows native P2P acceptance.** Compare system routing
+  with the Ethernet binding on the same Windows host and outside Viewer. Keep
+  TUN on and record first-attempt success, time to first frame and the selected
+  UDP candidate pair. Follow the [paired test](./research/clash-tun-native-p2p.zh-CN.md#外网验收) and save both sides' reports.
 - [ ] **One-to-one picture quality acceptance.** Run the
   [one-to-one reproduction](./research/one-to-one-quality.md#reproduction) on
   the private branch: confirm **One-to-one quality** keeps the original size under
