@@ -27,11 +27,12 @@ type Event struct {
 }
 
 type Options struct {
-	ShareID      string
-	EdgeCapacity int
-	PortMapping  bool
-	Events       chan<- Event
-	Relay        *mediaedge.RelayOptions
+	PeerInterface func() string
+	ShareID       string
+	EdgeCapacity  int
+	PortMapping   bool
+	Events        chan<- Event
+	Relay         *mediaedge.RelayOptions
 }
 
 type sessionEdge struct {
@@ -81,6 +82,7 @@ func Start(parent context.Context, options Options) (*Session, error) {
 		return nil, errors.New("native Viewer session input is invalid")
 	}
 	engine, err := mediaedge.NewEngine(mediaedge.EngineOptions{
+		PeerInterface:   options.PeerInterface,
 		IncludeLoopback: true,
 		PortMapping:     options.PortMapping,
 	})

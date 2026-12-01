@@ -3,6 +3,7 @@ package portmapping
 import (
 	"context"
 	"log/slog"
+	"net"
 	"sync"
 	"time"
 
@@ -21,6 +22,7 @@ const (
 )
 
 type gateway interface {
+	GetInternalAddress() (net.IP, error)
 	AddPortMapping(context.Context, string, int, string, time.Duration) (int, error)
 	DeletePortMapping(context.Context, string, int) error
 }
@@ -33,6 +35,7 @@ var discoverGateway = func(ctx context.Context) (gateway, error) {
 // functional when no mapping service is available.
 type Mapping struct {
 	localPort int
+	localIP   net.IP
 	ctx       context.Context
 	cancel    context.CancelFunc
 	ready     chan struct{}
@@ -46,10 +49,11 @@ type Mapping struct {
 	closed       bool
 }
 
-func Start(localPort int) *Mapping {
+func Start(localPort int, localIP net.IP) *Mapping {
 	ctx, cancel := context.WithCancel(context.Background())
 	mapping := &Mapping{
 		localPort: localPort,
+		localIP:   localIP,
 		ctx:       ctx,
 		cancel:    cancel,
 		ready:     make(chan struct{}),
@@ -70,6 +74,9 @@ func (mapping *Mapping) Prepare() int {
 	}
 	ctx, cancel := context.WithTimeout(mapping.ctx, attemptTimeout)
 	defer cancel()
+	if !mapping.gatewayMatchesSocket(ctx) {
+		return 0
+	}
 	mapping.mapPortLocked(ctx)
 	if !mapping.mapped {
 		return 0
@@ -108,6 +115,25 @@ func (mapping *Mapping) Close() {
 	defer cancel()
 	err := gateway.DeletePortMapping(ctx, "udp", mapping.localPort)
 	slog.Debug("nat-mapping", "event", "released", "localPort", mapping.localPort, diagnostics.Error(err))
+}
+
+// Recheck a concrete binding on ICE restart as the route to the gateway may
+// have changed. Some gateway implementations perform DNS without a caller context.
+func (mapping *Mapping) gatewayMatchesSocket(ctx context.Context) bool {
+	if len(mapping.localIP) == 0 || mapping.localIP.IsUnspecified() {
+		return true
+	}
+	matches := make(chan bool, 1)
+	go func(g gateway) {
+		ip, err := g.GetInternalAddress()
+		matches <- err == nil && ip.Equal(mapping.localIP)
+	}(mapping.gateway)
+	select {
+	case match := <-matches:
+		return match && ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func (mapping *Mapping) discover(parent context.Context) {

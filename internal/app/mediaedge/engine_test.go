@@ -2,9 +2,11 @@ package mediaedge
 
 import (
 	"net"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/TNTcraftHIM/Piik/internal/app/lan"
 	"github.com/TNTcraftHIM/Piik/internal/diagnostics"
 	"github.com/livekit/livekit-server/pkg/sfu"
 	"github.com/pion/rtp"
@@ -22,14 +24,33 @@ func testICESocket(t *testing.T, engine *Engine) *iceSocket {
 }
 
 func TestEngineMediaAddressFamilies(t *testing.T) {
-	for _, test := range []struct {
+	type scenario struct {
 		name, bind, receiver string
+		peerInterface        string
 		ipv6                 bool
-	}{
+	}
+	cases := []scenario{
 		{name: "default-to-IPv4", receiver: "127.0.0.1:0"},
 		{name: "explicit-IPv4", bind: "127.0.0.1:0", receiver: "127.0.0.1:0"},
 		{name: "explicit-IPv6", bind: "[::1]:0", receiver: "[::1]:0", ipv6: true},
-	} {
+	}
+	if addresses, err := lan.List(); err == nil {
+		// Exercise real interface enumeration, candidate selection and SRTP.
+		// Prefer an RFC 1918 address when a TUN device is also up.
+		choice := addresses[0]
+		for _, address := range addresses {
+			if net.ParseIP(address.Address).IsPrivate() {
+				choice = address
+				break
+			}
+		}
+		ip, err := lan.InterfaceIPv4(addresses, choice.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cases = append(cases, scenario{name: "selected-interface", peerInterface: choice.Name, receiver: net.JoinHostPort(ip, "0")})
+	}
+	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			if test.ipv6 {
 				probe, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback})
@@ -38,7 +59,7 @@ func TestEngineMediaAddressFamilies(t *testing.T) {
 				}
 				_ = probe.Close()
 			}
-			engine, err := NewEngine(EngineOptions{BindAddress: test.bind, IncludeLoopback: true})
+			engine, err := NewEngine(EngineOptions{BindAddress: test.bind, IncludeLoopback: true, PeerInterface: func() string { return test.peerInterface }})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -70,6 +91,12 @@ func TestEngineMediaAddressFamilies(t *testing.T) {
 				int(pair.Local.Port) != edge.socket.localPort {
 				t.Fatal("ICE selected a different address family or media socket")
 			}
+			if test.peerInterface != "" {
+				ip, _, err := net.SplitHostPort(test.receiver)
+				if err != nil || pair.Local.Address != ip {
+					t.Fatalf("selected ICE pair did not use the requested interface: %v", err)
+				}
+			}
 			for _, stats := range edge.connection.GetStats() {
 				if candidate, ok := stats.(webrtc.ICECandidateStats); ok && candidate.Type == webrtc.StatsTypeLocalCandidate &&
 					int(candidate.Port) != edge.socket.localPort {
@@ -98,6 +125,31 @@ func TestEngineMediaAddressFamilies(t *testing.T) {
 			}
 			_ = reopened.Close()
 		})
+	}
+}
+
+func TestOfflinePeerInterfaceDoesNotAffectLocalSockets(t *testing.T) {
+	name := "piik-test-unavailable-interface"
+	engine, err := NewEngine(EngineOptions{PeerInterface: func() string { return name }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = engine.Close() })
+	if _, err := engine.newICESocket(nil, true); err == nil {
+		t.Fatal("offline peer interface fell back to another route")
+	}
+	if _, err := engine.BeginPunch("offline", nil, nil, strings.Repeat("ab", 32)); err == nil {
+		t.Fatal("offline punch fell back to another route")
+	}
+	// Local preview/playback and SFU call the same non-peer socket path.
+	local := testICESocket(t, engine)
+	if !local.mux.LocalAddr().(*net.UDPAddr).IP.IsUnspecified() {
+		t.Fatal("peer setting affected a local socket")
+	}
+	name = ""
+	peer, err := engine.newICESocket(nil, true)
+	if err != nil || !peer.mux.LocalAddr().(*net.UDPAddr).IP.IsUnspecified() {
+		t.Fatalf("restoring system routing: %v", err)
 	}
 }
 

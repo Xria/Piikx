@@ -180,6 +180,14 @@ It sets the local HTTPS listener and invitation origin; the Host keeps its
 HTTP loopback entry and ICE remains free to use available media interfaces. Public Link
 and use through an approved Site require no local address selection.
 
+On Windows, **Native P2P interface** in the App launcher defaults to **Use system routing**.
+Selecting an adapter saves its name beside the App configuration. New native peer connections
+resolve its current IPv4 address and use it for discovery, ICE and media. Coordinated preparation
+keeps that binding through socket handoff. The same choice applies to an approved Site, Local,
+and Public Link. If the adapter goes offline, select another adapter or return to system routing.
+Existing connections keep their socket. Browser media, native loopback preview/playback and
+SFU publication use their normal network settings.
+
 Command-line options select entry and local runtime behavior:
 
 | Option | Purpose |

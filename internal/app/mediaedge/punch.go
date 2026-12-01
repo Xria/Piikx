@@ -50,6 +50,7 @@ type PunchPreparation struct {
 	mu           sync.Mutex
 	workMu       sync.Mutex
 	stage        string
+	bindAddress  string
 	socket       *PunchedSocket
 }
 
@@ -93,6 +94,10 @@ func (engine *Engine) BeginPunch(connectionID string, source *Source, servers []
 	if err != nil || len(key) != 32 || connectionID == "" || len(connectionID) > 256 {
 		return nil, errors.New("invalid connection preparation")
 	}
+	bindAddress, err := engine.socketBindAddress(true)
+	if err != nil {
+		return nil, err
+	}
 	// Publication registration takes the engine before its source. Keep the
 	// same order so preparing a peer cannot deadlock an SFU publication.
 	engine.mu.Lock()
@@ -110,7 +115,7 @@ func (engine *Engine) BeginPunch(connectionID string, source *Source, servers []
 	ctx, cancel := context.WithTimeout(engine.ctx, 5*time.Second)
 	preparation := &PunchPreparation{
 		engine: engine, connectionID: connectionID, source: source, servers: servers,
-		secret: key, ctx: ctx, cancel: cancel, stage: "new",
+		secret: key, ctx: ctx, cancel: cancel, stage: "new", bindAddress: bindAddress,
 	}
 	engine.punch = preparation
 	context.AfterFunc(ctx, func() {
@@ -136,7 +141,7 @@ func (preparation *PunchPreparation) Prepare() (*PunchPrediction, error) {
 	}
 	ctx, cancel := context.WithTimeout(preparation.ctx, 1500*time.Millisecond)
 	defer cancel()
-	socket, err := preparation.engine.listenPacket("udp", preparation.engine.bindAddress)
+	socket, err := preparation.engine.listenPacket("udp", preparation.bindAddress)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +246,7 @@ func (preparation *PunchPreparation) Run(remote PunchPrediction) bool {
 	}
 	preparation.mu.Unlock()
 	winner, err := punchSocketArray(preparation.ctx, func() (net.PacketConn, error) {
-		return preparation.engine.listenPacket("udp", preparation.engine.bindAddress)
+		return preparation.engine.listenPacket("udp", preparation.bindAddress)
 	}, target, preparation.secret, retained)
 	preparation.mu.Lock()
 	defer preparation.mu.Unlock()

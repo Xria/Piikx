@@ -43,5 +43,5 @@ func NewWithCapture(
 	remoteInput *remoteinput.Manager,
 	capture CaptureProvider,
 ) *Session {
-	return newSession("", capabilities, portMapping, remoteInput, capture, capture)
+	return newSession("", capabilities, portMapping, remoteInput, nil, capture, capture)
 }

@@ -3,6 +3,7 @@ package portmapping
 import (
 	"context"
 	"errors"
+	"net"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +17,8 @@ type fakeGateway struct {
 	block        chan struct{}
 	externalPort int
 }
+
+func (gateway *fakeGateway) GetInternalAddress() (net.IP, error) { return net.IPv4(192, 0, 2, 1), nil }
 
 func (gateway *fakeGateway) AddPortMapping(
 	_ context.Context,
@@ -53,6 +56,27 @@ func (gateway *fakeGateway) DeletePortMapping(
 	return nil
 }
 
+func TestConcreteSocketOnlyMapsThroughMatchingGateway(t *testing.T) {
+	original := discoverGateway
+	t.Cleanup(func() { discoverGateway = original })
+	fake := &fakeGateway{externalPort: 43211}
+	discoverGateway = func(context.Context) (gateway, error) { return fake, nil }
+	for _, test := range []struct {
+		ip   string
+		want int
+	}{{"192.0.2.2", 0}, {"192.0.2.1", 43211}} {
+		mapping := Start(43210, net.ParseIP(test.ip))
+		got := mapping.Prepare()
+		mapping.Close()
+		if got != test.want {
+			t.Fatalf("gateway for %s returned %d, want %d", test.ip, got, test.want)
+		}
+	}
+	if len(fake.added) != 1 || len(fake.deleted) != 1 {
+		t.Fatal("gateway received a mapping for another interface")
+	}
+}
+
 func TestMappingRefreshesForEachGatheringAndReleasesOnce(t *testing.T) {
 	original := discoverGateway
 	t.Cleanup(func() { discoverGateway = original })
@@ -61,7 +85,7 @@ func TestMappingRefreshesForEachGatheringAndReleasesOnce(t *testing.T) {
 		return fake, nil
 	}
 
-	mapping := Start(43210)
+	mapping := Start(43210, nil)
 	if port := mapping.Prepare(); port != 43211 {
 		t.Fatalf("mapped port = %d, want 43211", port)
 	}
@@ -88,7 +112,7 @@ func TestMappingAbsenceLeavesICEAvailable(t *testing.T) {
 		return nil, errors.New("no mapping service")
 	}
 
-	mapping := Start(43210)
+	mapping := Start(43210, nil)
 	mapping.Prepare()
 	mapping.Close()
 }
@@ -98,7 +122,7 @@ func TestMappingGatheringAfterGatewayStateLossUsesNewAllocation(t *testing.T) {
 	t.Cleanup(func() { discoverGateway = original })
 	fake := &fakeGateway{externalPort: 43211}
 	discoverGateway = func(context.Context) (gateway, error) { return fake, nil }
-	mapping := Start(43210)
+	mapping := Start(43210, nil)
 	t.Cleanup(mapping.Close)
 	if port := mapping.Prepare(); port != 43211 {
 		t.Fatalf("initial mapped port = %d", port)
@@ -121,7 +145,7 @@ func TestMappingFailureIsNotRetriedWithinTheConnection(t *testing.T) {
 		return fake, nil
 	}
 
-	mapping := Start(43210)
+	mapping := Start(43210, nil)
 	mapping.Prepare()
 	mapping.Prepare()
 	mapping.Close()
@@ -142,7 +166,7 @@ func TestMappingAttemptStaysBoundedWhenTheClientIgnoresContext(t *testing.T) {
 	}
 	t.Cleanup(func() { close(fake.block) })
 
-	mapping := Start(43210)
+	mapping := Start(43210, nil)
 	started := time.Now()
 	if port := mapping.Prepare(); port != 0 {
 		t.Fatalf("mapped port = %d, want 0 for an unanswered attempt", port)
@@ -161,7 +185,7 @@ func TestCloseSkipsDeleteWhileAnAttemptIsStillAbandoned(t *testing.T) {
 		return fake, nil
 	}
 
-	mapping := Start(43210)
+	mapping := Start(43210, nil)
 	if port := mapping.Prepare(); port != 43211 {
 		t.Fatalf("mapped port = %d, want 43211", port)
 	}
@@ -195,7 +219,7 @@ func TestRenewalFailureKeepsTheOriginalMappingOwnedUntilClose(t *testing.T) {
 		return fake, nil
 	}
 
-	mapping := Start(43210)
+	mapping := Start(43210, nil)
 	mapping.Prepare()
 	fake.mu.Lock()
 	fake.addErr = errors.New("renewal rejected")
@@ -228,7 +252,7 @@ func TestMappingCloseCancelsPendingCreation(t *testing.T) {
 	t.Cleanup(func() { discoverGateway = original })
 	fake := &cancelableGateway{fakeGateway: &fakeGateway{}, started: make(chan struct{})}
 	discoverGateway = func(context.Context) (gateway, error) { return fake, nil }
-	mapping := Start(43210)
+	mapping := Start(43210, nil)
 	prepared := make(chan int, 1)
 	go func() { prepared <- mapping.Prepare() }()
 	<-fake.started
@@ -261,7 +285,7 @@ func TestMappingDiscoveryStopsWithTheConnection(t *testing.T) {
 		return nil, ctx.Err()
 	}
 
-	mapping := Start(43210)
+	mapping := Start(43210, nil)
 	done := make(chan struct{})
 	go func() {
 		mapping.Close()

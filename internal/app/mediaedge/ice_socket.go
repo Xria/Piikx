@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TNTcraftHIM/Piik/internal/app/lan"
 	"github.com/TNTcraftHIM/Piik/internal/app/portmapping"
 	"github.com/TNTcraftHIM/Piik/internal/diagnostics"
 	"github.com/TNTcraftHIM/Piik/internal/media/forwarding"
@@ -35,14 +36,35 @@ type iceSocket struct {
 	punchedPeer *net.UDPAddr
 }
 
-func (engine *Engine) newICESocket(servers []webrtc.ICEServer, mapping bool) (*iceSocket, error) {
-	// Go keeps wildcard UDP dual-stack where supported; a concrete IPv4 bind
-	// remains IPv4-only. The same address family selection serves every edge.
-	connection, err := engine.listenPacket("udp", engine.bindAddress)
+func (engine *Engine) socketBindAddress(peer bool) (string, error) {
+	if !peer || engine.peerInterface == nil {
+		return engine.bindAddress, nil
+	}
+	name := engine.peerInterface()
+	if name == "" {
+		return engine.bindAddress, nil
+	}
+	addresses, err := lan.List()
+	if err != nil {
+		return "", fmt.Errorf("resolve selected P2P interface: %w", err)
+	}
+	ip, err := lan.InterfaceIPv4(addresses, name)
+	if err != nil {
+		return "", err
+	}
+	return net.JoinHostPort(ip, "0"), nil
+}
+
+func (engine *Engine) newICESocket(servers []webrtc.ICEServer, peer bool) (*iceSocket, error) {
+	address, err := engine.socketBindAddress(peer)
+	if err != nil {
+		return nil, err
+	}
+	connection, err := engine.listenPacket("udp", address)
 	if err != nil {
 		return nil, errors.New("native media UDP socket is unavailable")
 	}
-	return engine.adoptICESocket(connection, servers, mapping)
+	return engine.adoptICESocket(connection, servers, peer)
 }
 
 // Adoption happens before the one PeerConnection is constructed. Discovery and
@@ -54,16 +76,17 @@ func (engine *Engine) adoptICESocket(connection net.PacketConn, servers []webrtc
 		connection = prepared.PacketConn
 	}
 	ctx, cancel := context.WithCancel(engine.ctx)
+	local := connection.LocalAddr().(*net.UDPAddr)
 	socket := &iceSocket{
 		engine: engine, ctx: ctx, cancel: cancel,
-		localPort:   connection.LocalAddr().(*net.UDPAddr).Port,
+		localPort:   local.Port,
 		punchedPeer: punchedPeer,
 		mux: forwarding.NewUDPMux(ice.UDPMuxParams{
 			Logger: diagnostics.PionLoggerFactory().NewLogger("piik-ice"), UDPConn: connection,
 		}),
 	}
 	if engine.portMapping && mapping && len(stunServers(servers)) > 0 {
-		socket.portMapping = portmapping.Start(socket.localPort)
+		socket.portMapping = portmapping.Start(local.Port, local.IP)
 	}
 	engine.mu.Lock()
 	closed := engine.closed

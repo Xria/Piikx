@@ -44,6 +44,7 @@ type Session struct {
 	capture        nativehost.CaptureProvider
 	sources        sourceProvider
 	capabilities   nativecapture.Capabilities
+	peerInterface  func() string
 	portMapping    bool
 	remoteInput    *remoteinput.Manager
 	ctx            context.Context
@@ -74,8 +75,9 @@ func New(
 	capabilities nativecapture.Capabilities,
 	portMapping bool,
 	remoteInput *remoteinput.Manager,
+	peerInterface func() string,
 ) *Session {
-	return newSession(captureProcess, capabilities, portMapping, remoteInput, nil, processSources{captureProcess})
+	return newSession(captureProcess, capabilities, portMapping, remoteInput, peerInterface, nil, processSources{captureProcess})
 }
 
 func newSession(
@@ -83,6 +85,7 @@ func newSession(
 	capabilities nativecapture.Capabilities,
 	portMapping bool,
 	remoteInput *remoteinput.Manager,
+	peerInterface func() string,
 	capture nativehost.CaptureProvider,
 	sources sourceProvider,
 ) *Session {
@@ -93,6 +96,7 @@ func newSession(
 		sources:        sources,
 		capabilities:   capabilities,
 		portMapping:    portMapping,
+		peerInterface:  peerInterface,
 		remoteInput:    remoteInput,
 		ctx:            ctx,
 		cancel:         cancel,
@@ -740,7 +744,8 @@ func (session *Session) startShare(
 		AudioEnabled: request.Audio && session.capabilities.Summary().AudioFor(
 			request.Source.Kind,
 		),
-		PortMapping: session.portMapping,
+		PeerInterface: session.peerInterface,
+		PortMapping:   session.portMapping,
 		Events: func(ctx context.Context, event nativehost.Event) {
 			var value any = eventMessage(event)
 			if event.Current != nil {
@@ -951,7 +956,8 @@ func (session *Session) ensureViewer(
 	session.mu.Unlock()
 	viewer, err := nativeviewer.Start(session.ctx, nativeviewer.Options{
 		ShareID: shareID, EdgeCapacity: edgeCapacity,
-		PortMapping: session.portMapping, Events: session.viewerEvents,
+		PeerInterface: session.peerInterface,
+		PortMapping:   session.portMapping, Events: session.viewerEvents,
 		Relay: &mediaedge.RelayOptions{CaptureProcess: session.captureProcess, Capabilities: session.capabilities},
 	})
 	if err != nil {

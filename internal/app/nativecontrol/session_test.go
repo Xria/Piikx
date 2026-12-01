@@ -80,7 +80,7 @@ func TestReceiveOfferReusePreservesLegacyResponseShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session := New("", nativecapture.Capabilities{}, false, nil)
+	session := New("", nativecapture.Capabilities{}, false, nil, nil)
 	t.Cleanup(func() { _ = session.Close() })
 	for _, reuse := range []bool{false, true} {
 		request := receiveOfferRequest{Version: 10, ID: "request_offer", Type: "receive-offer", ShareID: "viewer_session",
@@ -105,7 +105,7 @@ func TestReceiveOfferReusePreservesLegacyResponseShape(t *testing.T) {
 }
 
 func TestRemoteStopShortcutRequiresAnOwnedShare(t *testing.T) {
-	session := New("", nativecapture.Capabilities{}, false, nil)
+	session := New("", nativecapture.Capabilities{}, false, nil, nil)
 	t.Cleanup(func() { _ = session.Close() })
 	for _, command := range []string{"get-remote-stop-shortcut", "set-remote-stop-shortcut"} {
 		key := 0
@@ -177,7 +177,7 @@ func TestSourceListFitsTheControlEnvelope(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv("PIIK_SOURCE_LIST_FIXTURE", path)
-		session := New(executable, nativecapture.Capabilities{}, false, nil)
+		session := New(executable, nativecapture.Capabilities{}, false, nil, nil)
 		defer session.Close()
 		value, err := awaitControlResponse(t, session,
 			[]byte(`{"version":10,"id":"request_sources","type":"list-sources"}`))
@@ -301,7 +301,7 @@ func TestLiveCaptureFailureDetailsRequireOptIn(t *testing.T) {
 			directory := t.TempDir()
 			t.Setenv("PIIK_QUIET_CAPTURE_FIXTURE", directory)
 			t.Setenv("PIIK_CAPTURE_LIVE_FAILURE", "1")
-			session := New(executable, nativecapture.Capabilities{SoftwareVP8: true}, false, nil)
+			session := New(executable, nativecapture.Capabilities{SoftwareVP8: true}, false, nil, nil)
 			defer session.Close()
 			request := startShareRequest{Version: 10, ID: "request_start", Type: "start-share", ShareID: "share_123456",
 				Source:               nativecapture.CaptureTarget{Kind: "display", SourceID: "1", Title: "Fixture"},
@@ -351,7 +351,7 @@ func TestMicrophoneOptInPreservesLegacyAndOrdersStateBeforeCompletion(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			session := New(executable, nativecapture.Capabilities{VideoCapture: true, SoftwareVP8: true, Microphone: microphone}, false, nil)
+			session := New(executable, nativecapture.Capabilities{VideoCapture: true, SoftwareVP8: true, Microphone: microphone}, false, nil, nil)
 			defer session.Close()
 			request := startShareRequest{Version: 10, ID: "request_start", Type: "start-share", ShareID: "share_123456",
 				Source:           nativecapture.CaptureTarget{Kind: "display", SourceID: "1", Title: "Fixture"},
@@ -423,7 +423,7 @@ func TestRemoteInputRequiresPageOptIn(t *testing.T) {
 				t.Fatal(err)
 			}
 			// No OS sink or approved controller: only exercise event ownership.
-			session := New(executable, nativecapture.Capabilities{VideoCapture: true, SoftwareVP8: true}, false, &remoteinput.Manager{})
+			session := New(executable, nativecapture.Capabilities{VideoCapture: true, SoftwareVP8: true}, false, &remoteinput.Manager{}, nil)
 			defer session.Close()
 			request := startShareRequest{Version: 10, ID: "request_start", Type: "start-share", ShareID: "share_123456",
 				Source:      nativecapture.CaptureTarget{Kind: "display", SourceID: "1", Title: "Fixture"},
@@ -458,7 +458,7 @@ func TestCapturePreferencesFollowSourceAndProfile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			session := New(executable, nativecapture.Capabilities{VideoCapture: true, SoftwareVP8: true, CaptureBorderControl: supported, EncoderQualityPreference: supported}, false, nil)
+			session := New(executable, nativecapture.Capabilities{VideoCapture: true, SoftwareVP8: true, CaptureBorderControl: supported, EncoderQualityPreference: supported}, false, nil, nil)
 			t.Cleanup(func() { _ = session.Close() })
 			handle := func(request any) {
 				t.Helper()
@@ -537,7 +537,7 @@ func TestQuietHostUpdatePreservesControlAndCancelsCleanly(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			session := New(executable, nativecapture.Capabilities{SoftwareVP8: true}, false, nil)
+			session := New(executable, nativecapture.Capabilities{SoftwareVP8: true}, false, nil, nil)
 			t.Cleanup(func() { _ = session.Close() })
 			handle := func(payload string) any {
 				t.Helper()
@@ -735,7 +735,7 @@ func TestSTUNURLsUseTheCurrentBoundedWire(t *testing.T) {
 }
 
 func TestControlMessagesRejectUnknownFieldsAndStaleVersions(t *testing.T) {
-	session := New("missing-capture-process", nativecapture.Capabilities{}, false, nil)
+	session := New("missing-capture-process", nativecapture.Capabilities{}, false, nil, nil)
 	t.Cleanup(func() { _ = session.Close() })
 	for _, payload := range []string{
 		`{"version":10,"id":"request_sources","type":"list-sources","extra":true}`,
@@ -768,7 +768,7 @@ func TestResponseKeepsTheRequestIdentity(t *testing.T) {
 }
 
 func TestPrepareLocalEdgeOwnsOneStrictRequestShape(t *testing.T) {
-	session := New("missing-capture-process", nativecapture.Capabilities{}, false, nil)
+	session := New("missing-capture-process", nativecapture.Capabilities{}, false, nil, nil)
 	t.Cleanup(func() { _ = session.Close() })
 	valid := `{"version":10,"id":"request_local_edge","type":"prepare-local-edge","shareId":"share_123456","connectionId":"edge_1234567"}`
 	assertOperationFailure(t, session, valid)
@@ -779,7 +779,7 @@ func TestPrepareLocalEdgeOwnsOneStrictRequestShape(t *testing.T) {
 }
 
 func TestPreviewFailureReturnsAnAdvisoryResponse(t *testing.T) {
-	session := New("missing-capture-process", nativecapture.Capabilities{}, false, nil)
+	session := New("missing-capture-process", nativecapture.Capabilities{}, false, nil, nil)
 	t.Cleanup(func() { _ = session.Close() })
 	value, err := session.Handle(t.Context(), []byte(
 		`{"version":10,"id":"request_preview","type":"source-preview","source":{"kind":"display","sourceId":"65537","title":"Display 1"}}`,
@@ -794,7 +794,7 @@ func TestPreviewFailureReturnsAnAdvisoryResponse(t *testing.T) {
 }
 
 func TestSourceEnumerationFailureDoesNotCloseControl(t *testing.T) {
-	session := New("missing-capture-process", nativecapture.Capabilities{}, false, nil)
+	session := New("missing-capture-process", nativecapture.Capabilities{}, false, nil, nil)
 	t.Cleanup(func() { _ = session.Close() })
 	value, err := session.Handle(t.Context(), []byte(
 		`{"version":10,"id":"request_sources","type":"list-sources"}`,
@@ -846,7 +846,7 @@ func TestQualitySettingsMapOnceIntoNativeMedia(t *testing.T) {
 }
 
 func TestUpdateShareRequiresTheCurrentStrictProfile(t *testing.T) {
-	session := New("missing-capture-process", nativecapture.Capabilities{}, false, nil)
+	session := New("missing-capture-process", nativecapture.Capabilities{}, false, nil, nil)
 	t.Cleanup(func() { _ = session.Close() })
 	valid := `{"version":10,"id":"request_update","type":"update-share","shareId":"share_123456","profile":{"resolution":{"width":1920,"height":1080},"maxFramerate":30,"maxBitrate":5000000,"degradationPreference":"balanced","maxAudioBitrate":128000}}`
 	assertOperationFailure(t, session, valid)
@@ -875,7 +875,7 @@ func TestUpdateShareRequiresTheCurrentStrictProfile(t *testing.T) {
 }
 
 func TestReplaceShareSourceKeepsOneStrictTargetShape(t *testing.T) {
-	session := New("missing-capture-process", nativecapture.Capabilities{}, false, nil)
+	session := New("missing-capture-process", nativecapture.Capabilities{}, false, nil, nil)
 	t.Cleanup(func() { _ = session.Close() })
 	valid := `{"version":10,"id":"request_source","type":"replace-share-source","shareId":"share_123456","source":{"kind":"picker","sourceId":"1","title":"Portal"},"audio":false,"adapterIndex":0,"encoderIndex":0}`
 	assertOperationFailure(t, session, valid)

@@ -16,6 +16,7 @@ import { clientLaunchURL, type ClientLaunchPresentation } from "../lib/session";
 const launcherStateSchema = z.object({
   sites: z.array(z.string()),
   startupSite: z.string(),
+  peerInterface: z.string().optional(),
   localAccessPassword: z.string(),
   defaultMode: z.enum(["local", "link"]),
   modes: z.array(z.enum(["local", "link"])).default(["local", "link"]),
@@ -45,6 +46,9 @@ export function AppLauncherPage() {
   const [mode, setMode] = useState<AppMode>("link");
   const [modes, setModes] = useState<readonly AppMode[]>(["local", "link"]);
   const [sites, setSites] = useState<string[]>([]);
+  const [peerNetwork, setPeerNetwork] = useState<{ name: string; interfaces: string[] }>();
+  const [peerNetworkBusy, setPeerNetworkBusy] = useState(false);
+  const [peerNetworkError, setPeerNetworkError] = useState(false);
   const [startupSite, setStartupSite] = useState("");
   const [openOnApproval, setOpenOnApproval] = useState(false);
   const [localAccessPassword, setLocalAccessPassword] = useState("");
@@ -119,6 +123,10 @@ export function AppLauncherPage() {
         setStarting(state.starting === true);
         setSites(state.sites);
         setStartupSite(state.startupSite);
+        setPeerNetwork(state.peerInterface === undefined ? undefined : {
+          name: state.peerInterface,
+          interfaces: [...new Set(state.lan?.addresses.map(address => address.name))].sort(),
+        });
         setAppDebug(state.debug);
         setDebug(state.debug === true);
         setError(previous => state.detail ? { kind: "launch", reason: state.reason, detail: state.detail }
@@ -150,6 +158,21 @@ export function AppLauncherPage() {
     stateChanges.current.revision++;
     stateChanges.current.pending++;
     return () => { stateChanges.current.pending--; };
+  }
+
+  async function changePeerInterface(name: string): Promise<void> {
+    if (peerNetworkBusy) return;
+    const finish = beginStateChange();
+    setPeerNetworkBusy(true);
+    setPeerNetworkError(false);
+    try {
+      const response = await fetch("/api/client-launcher/peer-interface", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+      });
+      if (!response.ok) throw new Error();
+      setPeerNetwork(current => current && { ...current, name });
+    } catch { setPeerNetworkError(true); }
+    finally { finish(); setPeerNetworkBusy(false); }
   }
 
   async function enableDebug(): Promise<void> {
@@ -356,6 +379,8 @@ export function AppLauncherPage() {
             target={target}
             entryURL={launchURL}
             onLocalAccessPasswordChange={setLocalAccessPassword}
+            peerNetwork={peerNetwork && { ...peerNetwork, busy: peerNetworkBusy, error: peerNetworkError,
+              onChange: name => void changePeerInterface(name) }}
             lan={lan && { ...lan, onChange: (selected) => setLan({ ...lan, selected }) }}
             onSubmit={launch}
           />

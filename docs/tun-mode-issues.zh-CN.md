@@ -243,16 +243,11 @@ Clash Verge Rev 不把内核日志写成文件，`%APPDATA%\io.github.clash-verg
 | --- | --- | --- |
 | 开播时关掉 TUN，或退出 Clash Verge | 可用 | 关后确认 Meta 网卡（198.18.0.1）已消失；系统代理模式不接管 UDP |
 | 改 Clash 配置（EIN、换栈） | 不建议 | EIN 在当前版本不生效；换栈未验证 |
-| App 按网卡分别绑定 socket | 未实施 | 见下 |
+| Windows App 指定单张网卡 | 已实现 | 在启动页选择「原生 P2P 出口网卡」。新对端连接在此网卡上进行 STUN、打洞和媒体传输。原观看者的公网验收仍待实测。 |
 
-App 端的修复方向：除了现有的 `0.0.0.0` socket，再为物理网卡单独绑定端口
-（pion 的 `MultiUDPMux`，即警告里提示的 `NewMultiUDPMuxFromPort`）。
-这样开着 TUN 时也会有一个绕过 Clash、端口不变的候选，效果应与浏览器连接一致。
-代价：
-
-- 不是一行改动。NAT 调查、打洞准备和端口映射都假设"一条连接一个 socket"，
-  `ice_socket.go`、`punch.go` 和 `portmapping` 需要一起改。
-- 想让媒体走 VPN 的用户会被绕过 VPN。Chromium 一直是这种行为。
+本机选择「以太网」后，在 TUN 开启时对自建 Site 三个 STUN 端口连续三轮都观测到了原本地端口。
+多张网卡同时收集候选的 `MultiUDPMux` 方案留待需要并行尝试多个出口时评估。
+具体对照和外网复测方法见[原生 P2P 调查记录](./research/clash-tun-native-p2p.zh-CN.md)。
 
 ## 相关改动
 

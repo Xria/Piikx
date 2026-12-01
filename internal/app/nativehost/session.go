@@ -65,6 +65,7 @@ type Event struct {
 }
 
 type Options struct {
+	PeerInterface    func() string
 	ShareID          string
 	CaptureProcess   string
 	Capture          CaptureProvider
@@ -129,6 +130,7 @@ func Start(parent context.Context, options Options) (*Session, error) {
 		return nil, errors.New("native share profile is invalid")
 	}
 	engine, err := mediaedge.NewEngine(mediaedge.EngineOptions{
+		PeerInterface:   options.PeerInterface,
 		BindAddress:     options.BindAddress,
 		IncludeLoopback: true,
 		PortMapping:     options.PortMapping,

@@ -11,12 +11,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
+	appconfig "github.com/TNTcraftHIM/Piik/internal/app/config"
 	appfailure "github.com/TNTcraftHIM/Piik/internal/app/failure"
 	"github.com/TNTcraftHIM/Piik/internal/app/lan"
 )
@@ -415,6 +417,57 @@ func TestLauncherLANChoicesUseCurrentAddressesAndTheExplicitPreference(t *testin
 				}
 			}
 		})
+	}
+}
+
+func TestLauncherPersistsPeerInterfaceIndependentlyOfRoomSelection(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "client.json")
+	preference, err := appconfig.LoadPeerInterface(configPath)
+	if err != nil || preference.Name() != "" {
+		t.Fatalf("default preference: %v", err)
+	}
+	original := listLANAddresses
+	t.Cleanup(func() { listLANAddresses = original })
+	listLANAddresses = func() ([]lan.Address, error) {
+		return []lan.Address{{Name: "Ethernet", Address: "192.0.2.1"}}, nil
+	}
+	server, err := Start(t.Context(), appAssets(), Options{PeerInterface: preference})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	endpoint := strings.TrimSuffix(server.URL(), "/client") + "/api/client-launcher"
+	for _, step := range []struct {
+		name   string
+		status int
+		saved  string
+	}{
+		{"Ethernet", http.StatusNoContent, "Ethernet"}, {"missing", http.StatusConflict, "Ethernet"},
+		{"", http.StatusNoContent, ""},
+	} {
+		body, _ := json.Marshal(map[string]string{"name": step.name})
+		response, err := localPost(endpoint+"/peer-interface", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != step.status {
+			t.Fatalf("%q: status %d", step.name, response.StatusCode)
+		}
+		restored, err := appconfig.LoadPeerInterface(configPath)
+		if err != nil || restored.Name() != step.saved || preference.Name() != step.saved {
+			t.Fatalf("restore %q: %v", step.saved, err)
+		}
+		state, err := http.Get(endpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var value struct{ PeerInterface *string }
+		err = json.NewDecoder(state.Body).Decode(&value)
+		state.Body.Close()
+		if err != nil || value.PeerInterface == nil || *value.PeerInterface != step.saved {
+			t.Fatalf("launcher preference: %+v, %v", value, err)
+		}
 	}
 }
 

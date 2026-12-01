@@ -19,7 +19,7 @@ function collect(node: ts.Node): void {
   if (ts.isVariableDeclaration(node) && /^launcher.*Schema$/.test(node.name.getText(source))) {
     declarations.push(`const ${node.getText(source)};`);
   }
-  if (ts.isFunctionDeclaration(node) && ["beginStateChange", "changeSite", "approveSite", "enableDebug", "launch"].includes(node.name?.text ?? "")) {
+  if (ts.isFunctionDeclaration(node) && ["beginStateChange", "changeSite", "approveSite", "changePeerInterface", "enableDebug", "launch"].includes(node.name?.text ?? "")) {
     declarations.push(node.getText(source));
   }
   if (ts.isCallExpression(node) && node.expression.getText(source) === "useEffect"
@@ -30,7 +30,7 @@ function collect(node: ts.Node): void {
 }
 collect(source);
 if (!effect) throw new Error("Missing App launcher state-read owner");
-const executable = ts.transpileModule(`${declarations.join("\n")}\n({cleanup: (${effect})(), changeSite, approveSite, enableDebug, launch});`, {
+const executable = ts.transpileModule(`${declarations.join("\n")}\n({cleanup: (${effect})(), changeSite, approveSite, changePeerInterface, enableDebug, launch});`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -39,14 +39,14 @@ const saved = {
   revision: "test", version: "development", debug: false,
   lan: { addresses: [{ address: "192.0.2.1", name: "LAN" }], selected: "192.0.2.1" },
 };
-const response = (state: typeof saved & { detail?: string } = saved) => ({ ok: true, status: 200, json: async () => state });
+const response = (state: typeof saved & { detail?: string; peerInterface?: string } = saved) => ({ ok: true, status: 200, json: async () => state });
 
 function mount(fetch: ReturnType<typeof vi.fn>, manualSite = false) {
   const state: Record<string, unknown> = {};
   const setters = Object.fromEntries([
     "Mode", "Modes", "LocalAccessPassword", "Lan", "Version", "ControlPort", "Target", "Starting", "Sites", "StartupSite",
     "AppDebug", "Debug", "Error", "Loading", "RemoteControlPrototype",
-    "SiteBusy", "SiteError", "DebugBusy", "DebugError", "Reload",
+    "PeerNetwork", "PeerNetworkBusy", "PeerNetworkError", "SiteBusy", "SiteError", "DebugBusy", "DebugError", "Reload",
   ].map(name => [`set${name}`, vi.fn((value: unknown) => {
     state[name] = typeof value === "function" ? value(state[name]) : value;
   })]));
@@ -56,7 +56,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, manualSite = false) {
   const actions = runInNewContext(executable, {
     ...setters, z, fetch, window,
     stateChanges: { current: { revision: 0, pending: 0 } },
-    siteBusy: false, debugBusy: false, starting: false, sites: saved.sites, manualSite, openOnApproval: false,
+    siteBusy: false, peerNetworkBusy: false, debugBusy: false, starting: false, sites: saved.sites, manualSite, openOnApproval: false,
     mode: "link", lang: "en", vis: false, debug: false, appDebug: false, localAccessPassword: "",
     consoleLanguage: () => "en", launchURL: (target: string) => target, t: (key: string) => key,
     setTimeout: (callback: () => void, delay: number) => {
@@ -65,7 +65,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, manualSite = false) {
       return nextTimer;
     },
     clearTimeout: (id: number) => timers.delete(id),
-  }) as { cleanup(): void; changeSite(site: string, setting?: "site" | "startup-site", starAfterApproval?: boolean, allowed?: boolean): Promise<boolean>; approveSite(site: string): Promise<void>; enableDebug(): Promise<void>; launch(event: { preventDefault(): void }): Promise<void> };
+  }) as { cleanup(): void; changePeerInterface(name: string): Promise<void>; changeSite(site: string, setting?: "site" | "startup-site", starAfterApproval?: boolean, allowed?: boolean): Promise<boolean>; approveSite(site: string): Promise<void>; enableDebug(): Promise<void>; launch(event: { preventDefault(): void }): Promise<void> };
   return { state, setters, ...actions, navigate: window.location.replace, focus: () => window.dispatchEvent(new Event("focus")),
     retry: () => {
       expect(timers.size).toBe(1);
@@ -77,6 +77,21 @@ function mount(fetch: ReturnType<typeof vi.fn>, manualSite = false) {
 }
 
 describe("App launcher state recovery", () => {
+  it("shows the persisted peer interface and keeps it on a failed change", async () => {
+    const fetch = vi.fn().mockResolvedValue(response({ ...saved, peerInterface: "" }));
+    const page = mount(fetch);
+    await settle();
+    expect(page.state.PeerNetwork).toEqual({ name: "", interfaces: ["LAN"] });
+    fetch.mockResolvedValueOnce({ ok: true });
+    await page.changePeerInterface("LAN");
+    expect(page.state.PeerNetwork).toEqual({ name: "LAN", interfaces: ["LAN"] });
+    fetch.mockResolvedValueOnce({ ok: false });
+    await page.changePeerInterface("offline");
+    expect(page.state.PeerNetwork).toEqual({ name: "LAN", interfaces: ["LAN"] });
+    expect(page.state.PeerNetworkError).toBe(true);
+    page.cleanup();
+  });
+
   it.each([
     ["v2.4.1", "v2.4.1"],
     ["development", "development (aaaaaaa)"],

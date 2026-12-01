@@ -15,8 +15,7 @@ type Address struct {
 	Name    string `json:"name"`
 }
 
-// List describes invitation addresses. It does not choose or constrain the
-// media interfaces, which remain owned by ICE and the operating system.
+// List returns active non-loopback IPv4 addresses with their interface names.
 func List() ([]Address, error) {
 	interfaces, err := anet.Interfaces()
 	if err != nil {
@@ -51,6 +50,16 @@ func List() ([]Address, error) {
 		return nil, errors.New("no active LAN IPv4 address is available")
 	}
 	return result, nil
+}
+
+// InterfaceIPv4 uses the same deterministic address order as the launcher.
+func InterfaceIPv4(addresses []Address, name string) (string, error) {
+	for _, address := range addresses {
+		if address.Name == name {
+			return address.Address, nil
+		}
+	}
+	return "", errors.New("selected P2P interface has no active IPv4 address")
 }
 
 func Addresses() ([]string, error) {

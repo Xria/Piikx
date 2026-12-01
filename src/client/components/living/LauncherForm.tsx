@@ -51,6 +51,7 @@ export function LauncherForm({
   localAccessPassword,
   onLocalAccessPasswordChange,
   lan,
+  peerNetwork,
   onSubmit,
   children,
   roomError,
@@ -71,6 +72,13 @@ export function LauncherForm({
   entryURL?: (target: string) => string;
   localAccessPassword: string;
   onLocalAccessPasswordChange: (password: string) => void;
+  peerNetwork?: {
+    name: string;
+    interfaces: readonly string[];
+    busy: boolean;
+    error: boolean;
+    onChange: (name: string) => void;
+  };
   lan?: {
     addresses: readonly { address: string; name: string }[];
     selected: string;
@@ -82,6 +90,7 @@ export function LauncherForm({
 }) {
   const { vis, t } = useCopy();
   const choices = modes ? MODES.filter(choice => modes.includes(choice.mode)) : MODES;
+  const offlinePeerInterface = peerNetwork && peerNetwork.name !== "" && !peerNetwork.interfaces.includes(peerNetwork.name);
   const accessHintId = useId();
   const standbyRef = useRef<HTMLElement>(null);
   const removalFocus = useRef<{ site: string; index: number } | null>(null);
@@ -163,6 +172,26 @@ export function LauncherForm({
           </div>
         </div>)}</div>}
       </section>
+
+      {peerNetwork && <details className="lr-client-access-options" open={offlinePeerInterface || undefined}>
+        <summary className="lr-btn">
+          <Glyph name="globe" size={17} />
+          <span className={vis ? "visually-hidden" : undefined}>{t("client.launch.peerInterface")}</span>
+          <Glyph name="chevron" size={15} />
+        </summary>
+        <div className="lr-capture-device lr-client-lan">
+          <select value={peerNetwork.name} aria-label={t("client.launch.peerInterface")}
+            aria-describedby={accessHintId + "-peer-interface"} disabled={peerNetwork.busy}
+            onChange={event => peerNetwork.onChange(event.target.value)}>
+            <option value="">{t("client.launch.systemRoute")}</option>
+            {offlinePeerInterface &&
+              <option value={peerNetwork.name} disabled>{t("client.launch.interfaceOffline", { name: peerNetwork.name })}</option>}
+            {peerNetwork.interfaces.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>
+          <small id={accessHintId + "-peer-interface"} className={vis ? "visually-hidden" : undefined}>{t("client.launch.peerInterfaceHint")}</small>
+          {peerNetwork.error && <span role="alert">{t("client.launch.peerInterfaceError")}</span>}
+        </div>
+      </details>}
 
       {roomError}
       {target ? <a className="lr-btn is-primary" href={entryURL(target)} onClick={onOpen} aria-label={t("client.launch.go")}>

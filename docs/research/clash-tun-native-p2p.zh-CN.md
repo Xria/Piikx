@@ -2,7 +2,7 @@
 
 2026-12-01。针对 Windows 原生 Host 向外网浏览器分享，建议让用户为 Piik 的原生 P2P 选择出口网卡。
 在这台电脑上选择「以太网」，由每条对端连接的 UDP socket 绑定该网卡当前的 IPv4 地址和临时端口。
-实测已确认这能改变 STUN 看到的映射，原生 App 到外网观看者的成功率仍需改版后实测。
+实测已确认这能改变 STUN 看到的映射。Windows App 启动页现已提供单网卡选项，原生 App 到原外网观看者的成功率仍待对照。
 此前各轮环境和操作见[原排查记录](../tun-mode-issues.zh-CN.md)。
 
 ## 两端日志能确定什么
@@ -34,11 +34,13 @@ ZIP 保留了后来已被轮转的建连记录。以下次数按连接统计，�
 
 三次目的端口位于同一个 Site IP。这是对本机出口的验证。端到端的对照来自上面的浏览器记录。
 
-## 建议的改动
+## Windows App 的单网卡实现
 
-1. **把出口选择限定在原生 P2P。** 默认跟随系统路由。用户显式选中以太网后，在打开对端 socket 时解析该接口的当前地址并绑定。第一版可先做本机可选的 IPv4 设置。网卡离线时给出可辨认的错误，用户可切回系统路由。现有 `--lan-address` 管 Local 邀请和 HTTPS 监听，不能指定 Site 会话的媒体出口。明确选择 IPv4 后，该连接也只提供 IPv4 路径。[现有配置](../standards/configuration.md)
+1. **把出口选择限定在原生 P2P。** 默认跟随系统路由。在 Windows 启动页选中以太网后，App 在打开对端 socket 时解析该接口当前的 IPv4 地址并绑定。网卡离线时，启动页会显示该状态，用户可选其他网卡或切回系统路由。现有 `--lan-address` 管 Local 邀请和 HTTPS 监听。明确选择 IPv4 后，该原生对端连接只提供 IPv4 路径。[现有配置](../standards/configuration.md)
 2. **保留每条连接自己的 socket。** 从普通 P2P 建连及打洞准备的建 socket 入口应用同一选择。STUN、ICE 检查及媒体复用实际的 socket。若预打洞成功，交给 ICE 的就是胜出的那一个。发送、原生接收及转发的对端连接共用这项策略。本机预览、播放和 SFU 发布也会使用媒体引擎，应按连接用途区分。观察到的公网候选要来自所选出口，若启用可选网关映射，也要核对映射指向该接口的本地地址和端口。[原生 socket](../../internal/app/mediaedge/ice_socket.go) · [对端连接](../../internal/app/mediaedge/edge.go) · [接收](../../internal/app/mediaedge/receiver.go) · [打洞准备](../../internal/app/mediaedge/punch.go) · [网关映射](../../internal/app/portmapping/mapping.go)
 3. **先验证选定单网卡。** 当前 Pion 会基于通配 socket 枚举多个本机候选，过滤 Meta 候选仍会留下同一个通配 socket。绑定具体地址可沿用 Piik 的单 socket 设计。若以后需要同时尝试以太网、Wi-Fi 和 VPN，再评估每接口独立收集并通过 `MultiUDPMux` 汇总，各自的 STUN 结果和可选网关映射须对应各自的 socket。[Pion 通配绑定](https://github.com/pion/ice/blob/v4.4.8/udp_mux.go) · [Pion 多接口实现](https://github.com/pion/ice/blob/v4.4.8/udp_mux_multi.go)
+
+在同一台开启 TUN 的 Windows 主机上，原生媒体引擎读取启动页保存的「以太网」选择，交替重复了上面的三轮 Site 探测，得到相同的端口结果。打洞准备开始后再切换设置，本轮仍保留了原 socket 和观测到的端口。本机 WebRTC 接收端也收到了经选定以太网 IPv4 建连的加密视频。原外网观看者的首次连接成功率仍待复测。
 
 如果暂时使用旧版，纯浏览器分享可以直接尝试这次已观察到的浏览器发送路径。
 若必须保留原生采集，也可对固定观看者做配置对照。在 Clash 的 `tun.route-exclude-address` 中同时排除

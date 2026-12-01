@@ -49,6 +49,7 @@ type Selection struct {
 }
 
 type Options struct {
+	PeerInterface       *appconfig.PeerInterfacePreference
 	Modes               []Mode
 	DefaultMode         Mode
 	Sites               []string
@@ -67,6 +68,7 @@ type Options struct {
 var listLANAddresses = lan.List
 
 type Server struct {
+	peerInterface       *appconfig.PeerInterfacePreference
 	ctx                 context.Context
 	cancel              context.CancelFunc
 	listener            net.Listener
@@ -126,6 +128,7 @@ func Start(parent context.Context, assets fs.FS, options Options) (*Server, erro
 	}
 	ctx, cancel := context.WithCancel(parent)
 	server := &Server{
+		peerInterface:       options.PeerInterface,
 		ctx:                 ctx,
 		cancel:              cancel,
 		listener:            listener,
@@ -253,6 +256,8 @@ func (server *Server) ServeHTTP(response http.ResponseWriter, request *http.Requ
 		server.handleSite(response, request, false)
 	case "/api/client-launcher/startup-site":
 		server.handleSite(response, request, true)
+	case "/api/client-launcher/peer-interface":
+		server.handlePeerInterface(response, request)
 	case "/api/client-launcher/debug":
 		server.handleDebug(response, request)
 	case "/client", "/client/":
@@ -324,6 +329,9 @@ func (server *Server) handleState(response http.ResponseWriter, request *http.Re
 			return ModeLink
 		}(),
 	}
+	if server.peerInterface != nil {
+		state["peerInterface"] = server.peerInterface.Name()
+	}
 	if server.enableDebug != nil || server.debug {
 		state["debug"] = server.debug
 	}
@@ -394,6 +402,42 @@ func (server *Server) handleSite(response http.ResponseWriter, request *http.Req
 		return
 	}
 	writeJSON(response, http.StatusOK, result())
+}
+
+func (server *Server) handlePeerInterface(response http.ResponseWriter, request *http.Request) {
+	if server.peerInterface == nil {
+		http.NotFound(response, request)
+		return
+	}
+	if request.Method != http.MethodPost {
+		response.Header().Set("Allow", "POST")
+		http.Error(response, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var change struct {
+		Name *string `json:"name"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(response, request.Body, maxRequestBytes))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&change) != nil || change.Name == nil || decoder.Decode(&struct{}{}) != io.EOF {
+		http.Error(response, "invalid P2P interface", http.StatusBadRequest)
+		return
+	}
+	if *change.Name != "" {
+		addresses, err := listLANAddresses()
+		if err == nil {
+			_, err = lan.InterfaceIPv4(addresses, *change.Name)
+		}
+		if err != nil {
+			http.Error(response, "selected P2P interface is unavailable", http.StatusConflict)
+			return
+		}
+	}
+	if err := server.peerInterface.Save(*change.Name); err != nil {
+		http.Error(response, "could not save P2P interface", http.StatusServiceUnavailable)
+		return
+	}
+	response.WriteHeader(http.StatusNoContent)
 }
 
 func (server *Server) handleDebug(response http.ResponseWriter, request *http.Request) {

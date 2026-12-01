@@ -55,6 +55,7 @@ var videoCodecs = map[string]webrtc.RTPCodecParameters{
 
 type EngineOptions struct {
 	BindAddress     string
+	PeerInterface   func() string
 	IncludeLoopback bool
 	PortMapping     bool
 	InitialBitrate  int
@@ -65,6 +66,7 @@ type Engine struct {
 	interceptors   *interceptor.Registry
 	settings       webrtc.SettingEngine
 	bindAddress    string
+	peerInterface  func() string
 	portMapping    bool
 	listenPacket   func(string, string) (net.PacketConn, error)
 	initialBitrate int
@@ -129,6 +131,7 @@ func NewEngine(options EngineOptions) (*Engine, error) {
 		interceptors:   registry,
 		settings:       settingEngine,
 		bindAddress:    bindAddress,
+		peerInterface:  options.PeerInterface,
 		listenPacket:   net.ListenPacket,
 		portMapping:    options.PortMapping,
 		initialBitrate: options.InitialBitrate,

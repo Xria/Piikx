@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -61,6 +62,7 @@ type Options struct {
 	CaptureProcess string
 	TunnelProcess  string
 	Ready          func(string)
+	peerInterface  *appconfig.PeerInterfacePreference
 	console        *console
 	logger         *slog.Logger
 }
@@ -140,6 +142,12 @@ func Run(ctx context.Context, options Options) (returnedErr error) {
 			return errors.Join(failure.Configuration, fmt.Errorf("Piik App configuration is unavailable: %w", err))
 		}
 	}
+	if runtime.GOOS == "windows" {
+		options.peerInterface, err = appconfig.LoadPeerInterface(configPath)
+		if err != nil {
+			slog.Warn("Could not load the native P2P interface preference", diagnostics.Error(err))
+		}
+	}
 	nativeMedia := discoverNativeMedia(ctx, options.CaptureProcess)
 	input, inputErr := remoteinput.New(ctx, nativeMedia.capture.RemoteInput)
 	if inputErr != nil {
@@ -176,7 +184,7 @@ func Run(ctx context.Context, options Options) (returnedErr error) {
 	control, err := loopback.Start(ctx, loopback.Options{
 		AllowedOrigins:    allowedOrigins(config.ApprovedSites(), options.Port),
 		NativeMedia:       nativeMedia.capabilities,
-		NewControl:        nativeMedia.controlFactory(input),
+		NewControl:        nativeMedia.controlFactory(input, options.peerInterface.Name),
 		Presentation:      options.console.setLanguage,
 		QualityPreference: qualityPreference,
 	})
@@ -272,8 +280,9 @@ func runLauncher(
 		ctx,
 		webassets.FS(),
 		launcher.Options{
-			DefaultMode: mode,
-			StartupSite: startupSite,
+			PeerInterface: options.peerInterface,
+			DefaultMode:   mode,
+			StartupSite:   startupSite,
 			SaveStartupSite: func(site string) error {
 				return launcher.SaveStartupSite(configPath, site)
 			},
@@ -669,9 +678,9 @@ type nativeRuntime struct {
 	discoveryErr   error
 }
 
-func (runtime nativeRuntime) controlFactory(input *remoteinput.Manager) func() loopback.ControlSession {
+func (runtime nativeRuntime) controlFactory(input *remoteinput.Manager, peerInterface func() string) func() loopback.ControlSession {
 	return func() loopback.ControlSession {
-		return nativecontrol.New(runtime.captureProcess, runtime.capture, true, input)
+		return nativecontrol.New(runtime.captureProcess, runtime.capture, true, input, peerInterface)
 	}
 }
 
