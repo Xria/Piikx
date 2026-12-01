@@ -62,6 +62,28 @@ try {
     [IO.File]::WriteAllText("$archive.sha256", "$hash  $archiveName`n", [Text.Encoding]::ASCII)
 
     node scripts/package-app-candidate.mjs $release windows-amd64 $appOutput
+
+    $appDirectory = Join-Path $appOutput 'piik-app-windows-amd64'
+    Expand-Archive -LiteralPath (Join-Path $appOutput 'piik-app-windows-amd64.zip') -DestinationPath $appDirectory
+    $appExecutable = (Get-Item -LiteralPath (Join-Path $appDirectory 'piik-app.exe')).FullName
+
+    $workspace = Split-Path -Parent $OutputRoot
+    $ignorePath = Join-Path $workspace '.gitignore'
+    $ignoreText = if (Test-Path -LiteralPath $ignorePath) { [IO.File]::ReadAllText($ignorePath) } else { '' }
+    if (($ignoreText -split '\r?\n') -notcontains '/Piik App.lnk') {
+        $prefix = if ($ignoreText.Length -gt 0 -and -not $ignoreText.EndsWith([char]10)) { [Environment]::NewLine } else { '' }
+        [IO.File]::AppendAllText($ignorePath, "$prefix/Piik App.lnk$([Environment]::NewLine)")
+    }
+
+    $shortcutPath = Join-Path $workspace 'Piik App.lnk'
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($shortcutPath)
+    $shortcut.TargetPath = $appExecutable
+    $shortcut.WorkingDirectory = $appDirectory
+    $shortcut.IconLocation = "$appExecutable,0"
+    $shortcut.Description = "Piik App $buildId"
+    $shortcut.Save()
+
     git update-ref -m "Package verified Server and Windows App $buildId" refs/heads/release $revision $previousRelease
 
     Write-Output "Image: $image"
@@ -69,6 +91,8 @@ try {
     Write-Output "Checksum: $archive.sha256"
     Write-Output "Windows App: $(Join-Path $appOutput 'piik-app-windows-amd64.zip')"
     Write-Output "App checksum: $(Join-Path $appOutput 'piik-app-windows-amd64.zip.sha256')"
+    Write-Output "App directory: $appDirectory"
+    Write-Output "App shortcut: $shortcutPath"
     Write-Output "Release revision: $revision"
 }
 finally {

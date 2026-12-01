@@ -39,6 +39,10 @@ Windows amd64 App。用 PowerShell 7 运行部署目录中的入口 `Build-Piik.
 以及 `windows-app` 目录中的 App ZIP、校验文件和描述文件。两端都通过检查后，才把本地 `release`
 分支指向该提交；失败时保留已完成的产物供排查，`release` 不变。
 
+App ZIP 验证通过后会自动解压到同一次构建的 `windows-app/piik-app-windows-amd64`，
+并更新 `D:\Code\PIIK-project\Piik App.lnk`，以后直接从该入口启动最新程序。
+快捷方式路径加入工作区 `.gitignore`。
+
 **更新**：用该提交的 Server 镜像更新私有 Compose 部署。本机 App 的更新步骤：停止分享，退出旧进程，
 把完整的新 ZIP 解压到单独目录，运行与 `runtime` 目录同级的 `piik-app.exe`。顺序是先更新 Server，
 再更新 App 和浏览器页面。详见[部署](./deployment.md#private-windows-packaging)和

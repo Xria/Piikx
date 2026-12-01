@@ -17,7 +17,9 @@
 - Private **打包** builds both the Linux amd64 Server image and the complete
   Windows amd64 App from one committed revision through
   `scripts/package-private-release.ps1`. Advance the local `release` branch only
-  after both packages pass verification. **更新** uploads and upgrades the Server
+  after both packages pass verification. Extract each verified App ZIP beside
+  its archive and update the ignored `Piik App.lnk` in the packaging workspace
+  to launch that build. **更新** uploads and upgrades the Server
   package. [Private packaging](./docs/deployment.md#private-windows-packaging)
   owns the entry point, outputs and App replacement procedure.
 - Server and App must not check upstream releases or probe the project website.

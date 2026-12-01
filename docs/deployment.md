@@ -169,8 +169,13 @@ packages its runtime dependencies, and checks the extracted App and helpers.
 Each build creates one revision-and-time directory under
 `D:\Code\PIIK-project\releases`. It contains the Server `.tar` and `.tar.sha256`,
 Server provenance files, and a `windows-app` directory with the App ZIP,
-checksum and descriptor. The local `release` branch advances only after both
-packages pass their checks. A failure leaves any completed artifacts available
+checksum and descriptor. After the App ZIP passes verification, the packager
+extracts it to `windows-app/piik-app-windows-amd64` and updates
+`D:\Code\PIIK-project\Piik App.lnk` to its executable, working directory and icon.
+The workspace `.gitignore` ignores `/Piik App.lnk`. Each successful build replaces
+that shortcut's target with the latest verified App. The local `release` branch
+advances only after both packages pass their checks and the local entry is ready.
+A failure leaves any completed artifacts available
 for diagnosis and retains the previous `release` reference.
 
 **更新** uses that revision's Server image for the private Compose deployment.
