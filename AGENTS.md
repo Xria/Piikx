@@ -7,6 +7,9 @@
   This branch rule takes precedence over the upstream integration workflow.
 - This private customization branch starts at upstream v2.5.3, revision
   `f2f9d27db66565f9234c16d46ddd10f4d143cc16`.
+- Follow the [documentation owner map](./docs/standards/documentation.md#owners)
+  for private additions. Use the [Chinese private index](./docs/private/README.md)
+  to find private notes and the original upstream documents edited on this branch.
 - Complete each requested change, run the relevant checks, inspect the diff, and
   create a local commit describing the actual changes. Use a clear Conventional
   Commit subject and include useful implementation and validation details in
