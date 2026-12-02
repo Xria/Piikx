@@ -114,9 +114,10 @@ func serve(debug bool) (returnedErr error) {
 		})
 	}
 	server, err := app.New(app.Options{
-		Config: configuration,
-		Assets: webassets.FS(),
-		Logger: logger,
+		Config:                configuration,
+		Assets:                webassets.FS(),
+		Logger:                logger,
+		ViewerReportDirectory: filepath.Join(serverLogDirectory(), "viewer-reports"),
 	})
 	if err != nil {
 		return err

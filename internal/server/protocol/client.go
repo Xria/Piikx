@@ -116,6 +116,10 @@ type RequestRouteDiagnosticMessage struct {
 	Type string `json:"type"`
 }
 
+type RequestViewerReportUploadMessage struct {
+	Type string `json:"type"`
+}
+
 // ViewerQualityEvidenceMessage is viewerQualityEvidenceMessageSchema.
 type ViewerQualityEvidenceMessage struct {
 	Type     string                       `json:"type"`
@@ -190,6 +194,7 @@ type AbandonRoomMessage struct {
 func (AuthenticateHostMessage) isClientMessage()            {}
 func (AuthenticateViewerMessage) isClientMessage()          {}
 func (SignalingChallengeMessage) isClientMessage()          {}
+func (RequestViewerReportUploadMessage) isClientMessage()   {}
 func (ClientSignalMessage) isClientMessage()                {}
 func (ClientRestartRequestMessage) isClientMessage()        {}
 func (SetQualitySettingsMessage) isClientMessage()          {}
@@ -262,6 +267,8 @@ func DecodeClientMessage(data []byte) (ClientMessage, error) {
 		return decodeAuthenticate(data)
 	case "signaling-challenge":
 		return decodeSignalingChallenge(data)
+	case "request-viewer-report-upload":
+		return decodeEmptyClientMessage(data, RequestViewerReportUploadMessage{Type: messageType})
 	case "signal":
 		return decodeClientSignal(data)
 	case "restart-request":

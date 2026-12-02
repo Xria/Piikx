@@ -221,7 +221,7 @@ connections use the preference.
 Normal Server logs record startup identity, listener and enabled services,
 unexpected failures and orderly shutdown. Detailed room/ICE/media traces require Debug.
 
-Diagnostics are local and opt-in. Enable them **before** reproducing the problem:
+Enable diagnostics **before** reproducing the problem:
 
 | Surface | Enable | Export |
 | --- | --- | --- |
@@ -241,18 +241,26 @@ collection; enable the Browser control separately for browser-side diagnosis.
 The Browser entry reloads the current page so collection includes connection
 startup. The opt-in follows App launch and room entry. Enabling it keeps the
 current URL parameters and any invitation fragment, but interrupts active
-sharing/viewing; enable it before reproducing the problem. Reports remain local
-until exported and shared by the user.
+sharing/viewing; enable it before reproducing the problem.
 
-Server Debug is controlled by its startup environment or CLI, never by a remote
-page or room role. Browser `?debug=1` only enables that page's local collection;
-it does not enable App Native/capture or Server logging, or download their
-reports. The Server exposes no HTTP diagnostic export or pprof endpoint.
+An admitted Viewer in Browser Debug mode on a Hosted Server attempts a gzip
+report upload to that Site every five minutes. The page indicates when uploads
+are enabled. The first report includes Browser events from the current Viewer
+session. Subsequent reports include events since the last confirmed upload and
+a current diagnostic snapshot. A failed upload keeps its events eligible for
+the next attempt, subject to the Browser's bounded history. Sleeping or closed
+pages can miss the interval. Browser **Web report** downloads the in-page history.
+App Local makes the Browser report available through the download action.
+
+Server Debug is controlled by its startup environment or CLI. Browser `?debug=1`
+enables Browser collection and, for supported Hosted Viewers, the uploads above.
+App Native/capture and Server logging each use their own startup controls.
+Operators retrieve Hosted Viewer reports from the server filesystem.
 
 App/Server ZIP and Browser JSON reports are separate: when investigating
-Browser/App cooperation, include both from the same reproduction. Exporting
-either report does not stop an active share or upload anything. Browser export
-also remains available as `await window.__PIIK_DEBUG__.export()` in DevTools.
+Browser/App cooperation, include both from the same reproduction. Manual export
+saves a local copy independently of scheduled uploads. Browser export is also
+available as `await window.__PIIK_DEBUG__.export()` in DevTools.
 
 App logs go to `logs` beside the executable, falling back to `Piik/logs`
 in the OS user-cache directory when that default is unwritable. The TUI shows
@@ -268,6 +276,14 @@ otherwise `logs` under the working directory. The service unit supplies
 `/var/log/piik` with mode `0700`. Normal service notices remain in the
 journal; detailed dependency records go into the report. Windows Server has no
 Unix signal trigger; forced process termination cannot create a final snapshot.
+
+The `viewer-reports` subdirectory of the Hosted log directory holds `*.json.gz`
+files named with server receipt time in UTC and the room code. It has its own
+retention limits of 1 MiB compressed per report, 64 MiB total and 512 reports.
+Before saving a report, the Server removes the oldest received reports until it
+fits. Uploads require a short-lived, single-use credential from the admitted
+Viewer's room connection. The files can include network addresses and device
+details present in the Browser report.
 
 The report combines operation history and existing runtime evidence:
 
@@ -315,7 +331,7 @@ Credentials, authorization/cookies, invitation secrets, ICE passwords/fragments
 and private keys are filtered before persistence/export. Application media
 identities use diagnostic hashes where applicable; Browser/library technical
 identifiers, IP addresses, device information and file paths may remain.
-Do not treat a report as anonymous. Review it before sharing. Raw screen/audio
+Review private details before sharing a report outside the Site. Raw screen/audio
 payloads, arbitrary config/environment files and raw process-memory contents
 are not collected. Browser window titles and participant display names are
 omitted. Debug detail has CPU/I/O cost and should be enabled for investigation.

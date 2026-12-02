@@ -149,6 +149,10 @@ function snapshot(): BrowserDebugEvent[] {
 
 const exportCollectors = new Set<{ name: string; collect: () => void | Promise<void> }>();
 
+export function browserDebugSequence(): number {
+  return sequence;
+}
+
 // Live resource owners supply a current snapshot only when a report is requested.
 export function registerDebugCollector(name: string, collect: () => void | Promise<void>): () => void {
   if (!browserDebugEnabled) return () => {};
@@ -157,7 +161,7 @@ export function registerDebugCollector(name: string, collect: () => void | Promi
   return () => { exportCollectors.delete(entry); };
 }
 
-export async function exportBrowserDebug(): Promise<string> {
+export async function collectBrowserDebug(afterSequence = 0) {
   const buildEnvironment = (import.meta as ImportMeta & { env?: Record<string, string> }).env;
   const collectorErrors: object[] = [];
   let environment: object = {};
@@ -187,24 +191,30 @@ export async function exportBrowserDebug(): Promise<string> {
     } catch (error) { collectorErrors.push({ collector: name, error: errorDetails(error) }); }
     finally { clearTimeout(timer); }
   }));
-  const history = snapshot();
+  const retained = events.filter(({ record }) => record.sequence > afterSequence);
+  const history = retained.map(({ record }) => record);
   for (const record of history) {
     if (record.event === "collector-failed") collectorErrors.push({ at: record.at, ...record.details });
   }
-  return JSON.stringify({
+  return {
     capturedAt: new Date().toISOString(), startedAt, protocol: SIGNALING_PROTOCOL,
     build: { version: buildEnvironment?.VITE_PIIK_VERSION ?? "development",
       revision: buildEnvironment?.VITE_PIIK_REVISION ?? "development" },
     asset: new URL(import.meta.url).pathname.split("/").at(-1),
     environment: sanitize(environment).value,
-    history: { maxEvents: MAX_EVENTS, maxBytes: MAX_BYTES, retainedBytes,
+    history: { maxEvents: MAX_EVENTS, maxBytes: MAX_BYTES,
+      retainedBytes: afterSequence === 0 ? retainedBytes : retained.reduce((bytes, event) => bytes + event.bytes, 0),
       retainedEvents: history.length, evictedEvents, truncatedEvents,
       firstSequence: history[0]?.sequence ?? null, lastSequence: history.at(-1)?.sequence ?? null,
       firstAt: history[0]?.at ?? null, lastAt: history.at(-1)?.at ?? null },
     partial: evictedEvents > 0 || truncatedEvents > 0 || collectorErrors.length > 0,
     collectorErrors: sanitize(collectorErrors).value,
     events: history,
-  }, null, 2);
+  };
+}
+
+export async function exportBrowserDebug(): Promise<string> {
+  return JSON.stringify(await collectBrowserDebug(), null, 2);
 }
 
 export async function downloadBrowserDebug(): Promise<void> {

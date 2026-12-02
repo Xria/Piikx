@@ -3,6 +3,7 @@ package protocol
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // ServerMessage is one member of serverMessageSchema. The interface is sealed:
@@ -78,6 +79,17 @@ type SharingStartFailedMessage struct {
 type SignalingChallengeResponseMessage struct {
 	Type     string `json:"type"`
 	Sequence Int    `json:"sequence"`
+}
+
+type ViewerReportUploadMessage struct {
+	Type        string `json:"type"`
+	UploadToken string `json:"uploadToken"`
+}
+
+func ViewerReportTokenParts(token string) (sessionID, nonce string, valid bool) {
+	sessionID, nonce, _ = strings.Cut(token, ".")
+	return sessionID, nonce, len(sessionID) == 22 && len(nonce) == 22 &&
+		ValidOpaqueID(sessionID) && ValidOpaqueID(nonce)
 }
 
 // ServerSignalMessage is the forwarded "signal" message.
@@ -217,6 +229,7 @@ func (AuthenticatedViewerMessage) isServerMessage()         {}
 func (SharingStartedMessage) isServerMessage()              {}
 func (SharingStartFailedMessage) isServerMessage()          {}
 func (SignalingChallengeResponseMessage) isServerMessage()  {}
+func (ViewerReportUploadMessage) isServerMessage()          {}
 func (ServerSignalMessage) isServerMessage()                {}
 func (ServerRestartRequestMessage) isServerMessage()        {}
 func (RouteUpdatePrepareMessage) isServerMessage()          {}
@@ -279,6 +292,19 @@ func DecodeServerMessage(data []byte) (ServerMessage, error) {
 		return decodeSharingStartFailed(data)
 	case "signaling-challenge-response":
 		return decodeChallengeResponse(data)
+	case "viewer-report-upload":
+		var message ViewerReportUploadMessage
+		present, err := decodeObject(data, &message)
+		if err != nil {
+			return nil, err
+		}
+		if err := present.require("type", "uploadToken"); err != nil {
+			return nil, err
+		}
+		if _, _, valid := ViewerReportTokenParts(message.UploadToken); !valid {
+			return nil, errors.New("invalid report upload credential")
+		}
+		return message, nil
 	case "signal":
 		return decodeServerSignal(data)
 	case "restart-request":

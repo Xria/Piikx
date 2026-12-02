@@ -82,6 +82,7 @@ type Options struct {
 	NATPredictionEnabled bool
 	AllowedOrigins       map[string]struct{}
 	SiteAccessAtUpgrade  func(*http.Request) bool
+	ViewerReportUpload   bool
 	PublicBaseURL        *url.URL
 	// Now returns Unix milliseconds; nil uses the wall clock.
 	Now                     func() int64
@@ -157,6 +158,7 @@ type Server struct {
 	natPredictionEnabled      bool
 	allowedOrigins            map[string]struct{}
 	siteAccessAtUpgrade       func(*http.Request) bool
+	viewerReportUpload        bool
 	publicBaseURL             *url.URL
 	now                       func() int64
 	afterFunc                 func(time.Duration, func()) func() bool
@@ -214,6 +216,7 @@ func New(options Options) (*Server, error) {
 		natPredictionEnabled:          options.NATPredictionEnabled,
 		allowedOrigins:                options.AllowedOrigins,
 		siteAccessAtUpgrade:           options.SiteAccessAtUpgrade,
+		viewerReportUpload:            options.ViewerReportUpload,
 		publicBaseURL:                 options.PublicBaseURL,
 		now:                           options.Now,
 		afterFunc:                     options.AfterFunc,
@@ -1278,6 +1281,8 @@ func (s *Server) handleAuthenticatedMessage(sess *session, authenticated *authen
 			Type:     "signaling-challenge-response",
 			Sequence: m.Sequence,
 		})
+	case protocol.RequestViewerReportUploadMessage:
+		s.issueViewerReportToken(sess, authenticated)
 	case protocol.ClientSignalMessage:
 		s.routePeerAssistedSignal(sess, authenticated, m)
 	case protocol.ClientRestartRequestMessage:

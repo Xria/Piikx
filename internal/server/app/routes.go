@@ -88,6 +88,7 @@ func (s *Server) route(
 			RoomReactionIDs:            protocol.RoomReactionIDs,
 			RemoteInput:                true,
 			ViewerRouteSelection:       true,
+			ViewerReportUpload:         s.viewerReports != nil,
 			AudioPresence:              true,
 			CoPlayPresence:             true,
 			HostRoomSession:            true,
@@ -97,6 +98,10 @@ func (s *Server) route(
 
 	if path == "/api/site-access" {
 		s.handleSiteAccess(writer, request)
+		return
+	}
+	if path == "/api/viewer-debug-report" && s.viewerReports != nil {
+		s.handleViewerReport(writer, request, signaling)
 		return
 	}
 

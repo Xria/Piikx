@@ -36,6 +36,8 @@ import { participantConnection } from "../lib/participant-connection";
 import { describeVoiceConnection, voiceConnectionDetails } from "../room-voice/VoiceConnectionDetails";
 import { RoomVoicePanel, RoomVoiceControls, RoomVoiceSettings } from "../room-voice/RoomVoicePanel";
 import { getRuntimeCapabilities } from "../lib/api";
+import { browserDebugSequence } from "../lib/debug";
+import { startViewerDebugUploads } from "../lib/viewer-debug-upload";
 import { ConnectionDetails } from "../components/living/ConnectionDetails";
 import { PawnDetail } from "../components/living/PawnDetail";
 import { Lcd } from "../components/living/RoomChip";
@@ -186,6 +188,7 @@ export function ViewerPage({
   const presentation = deriveViewerPresentation(presentationState);
   const accessState = presentationState.access;
   const signalStatus = presentationState.signal;
+  const [debugUploadEnabled, setDebugUploadEnabled] = useState(false);
   const [remoteMedia, setRemoteMedia] = useState<RemoteMediaBinding | null>(
     null,
   );
@@ -470,6 +473,8 @@ export function ViewerPage({
 
   useEffect(() => {
     let active = true;
+    const debugUploadStart = browserDebugSequence();
+    let debugUploads: ReturnType<typeof startViewerDebugUploads> = null;
     let currentIceConfig: IceConfig | null = null;
     let currentHostPaused = false;
     let currentPeerId: string | null = null;
@@ -592,7 +597,10 @@ export function ViewerPage({
       {
         onStatus: (status) => {
           if (active) {
-            if (status !== "connected") setCoPlayParticipants([]);
+            if (status !== "connected") {
+              setCoPlayParticipants([]);
+              debugUploads?.cancel();
+            }
             dispatchPresentation({ type: "signal", signal: status });
           }
         },
@@ -611,11 +619,16 @@ export function ViewerPage({
           if (!active) {
             return;
           }
+          if (message.type === "viewer-report-upload") {
+            void debugUploads?.upload(message.uploadToken);
+            return;
+          }
           void handleMessage(message, messageAuthority.tokenFor(message));
         },
       },
     );
     setInteractionSession(null);
+    setDebugUploadEnabled(false);
     setRouteOptions(null);
     setRelayVolunteerSupported(false);
     setRelayVolunteerEnabled(false);
@@ -645,6 +658,12 @@ export function ViewerPage({
     };
     setAudioAvailable(null);
     void getRuntimeCapabilities().then(capabilities => {
+      if (active && capabilities.viewerReportUpload) {
+        debugUploads = startViewerDebugUploads(
+          () => signal.send({ type: "request-viewer-report-upload" }), debugUploadStart,
+        );
+        setDebugUploadEnabled(debugUploads !== null);
+      }
       if (active && capabilities.audioPresence) signal.enableAudioPresence();
       if (active && capabilities.coPlayPresence) signal.enableCoPlayPresence();
       if (active && capabilities.roomInteractions) setInteractionSession(signal.enableRoomInteractions(capabilities.roomReactionIds));
@@ -1895,6 +1914,7 @@ export function ViewerPage({
     signal.start();
     return () => {
       active = false;
+      debugUploads?.dispose();
       requestRelayVolunteerRef.current = null;
       document.removeEventListener("freeze", suspendForPageLifecycle);
       document.removeEventListener("resume", recoverFromPageLifecycle);
@@ -2396,6 +2416,9 @@ export function ViewerPage({
               )}
           </StageTv>
           <div className="lr-stage-notices" role="status" aria-live="polite">
+            {debugUploadEnabled && signalStatus === "connected" && (
+              <Pill icon="cpu" comic="debug-start" label={t("debug.viewerUpload")} />
+            )}
             {viewerStatus.notice && (
               <Pill
                 icon={viewerStatus.notice.icon}

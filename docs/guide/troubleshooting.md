@@ -536,8 +536,10 @@ Enable diagnostics before reproducing once, then export before refreshing:
 - **Connection failure:** collect the affected Viewer and Host reports for the
   same attempt. For self-hosted SFU, include the Server report too.
 
-Reports stay on your device. Review private information before sharing them;
-[diagnostics and export](../../cmd/piik-app/README.md#diagnostics) explains their contents.
+On a Hosted Site, a Viewer in Browser Debug mode sends reports to the Site every
+five minutes. For a short reproduction, download a report with **Help → Web
+report**. Review private information before sharing exported files. See
+[diagnostics and report retention](../standards/configuration.md#diagnostics).
 If you cannot collect logs, send the full error text and reproduction steps.
 
 For other guides, return to [the documentation home](./README.md).

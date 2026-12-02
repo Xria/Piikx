@@ -242,6 +242,7 @@ export const runtimeCapabilitiesSchema = z.object({
   hostRoomSession: z.boolean().default(false),
   remoteInput: z.boolean().default(false),
   viewerRouteSelection: z.boolean().default(false),
+  viewerReportUpload: z.boolean().optional(),
   audioPresence: z.boolean().default(false),
   coPlayPresence: z.boolean().default(false),
 });
@@ -933,6 +934,7 @@ const signalingChallengeSequenceSchema = z
   .max(Number.MAX_SAFE_INTEGER);
 
 export const clientMessageSchema = z.union([
+  z.object({ type: z.literal("request-viewer-report-upload") }).strict(),
   z.object({ type: z.literal("set-relay-volunteer"), enabled: z.boolean(), capacity: z.number().int().min(0).max(MAX_VIEWERS_PER_ROOM_LIMIT) }).strict(),
   z.object({ type: z.literal("subscribe-room-voice"), deafened: z.boolean().optional(), bitrate: z.literal(true).optional() }).strict(),
   z.object({ type: z.literal("room-voice-command"), command: roomVoiceCommandSchema }).strict(),
@@ -1168,6 +1170,10 @@ export const serverMessageSchema = z.union([
       sequence: signalingChallengeSequenceSchema,
     })
     .strict(),
+  z.object({
+    type: z.literal("viewer-report-upload"),
+    uploadToken: z.string().regex(/^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/),
+  }).strict(),
   z
     .object({
       type: z.literal("signal"),

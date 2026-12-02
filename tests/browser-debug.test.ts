@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { gunzipSync } from "node:zlib";
 
 function browser(search = "?debug=1") {
   const page = Object.assign(new EventTarget(), {
     location: new URL(`https://private.example/r/1234${search}#v=private-grant`),
     setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout,
+    setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval,
   }) as unknown as Window;
   vi.stubGlobal("window", page);
   vi.stubGlobal("document", { visibilityState: "visible" });
@@ -20,6 +22,56 @@ afterEach(() => {
 });
 
 describe("opt-in Browser diagnostics", () => {
+  it("uploads every five minutes, retries unacknowledged events, and keeps manual export complete", async () => {
+    vi.useFakeTimers();
+    browser();
+    const { browserDebugSequence, debugEvent, exportBrowserDebug } = await import("../src/client/lib/debug");
+    const { startViewerDebugUploads } = await import("../src/client/lib/viewer-debug-upload");
+    const requestTicket = vi.fn(() => true);
+    const fetchReport = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockImplementation(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchReport);
+    debugEvent("app", "prior-page");
+    const uploads = startViewerDebugUploads(requestTicket, browserDebugSequence())!;
+
+    debugEvent("viewer", "begin", { viewerGrant: "secret-invitation" });
+    await vi.advanceTimersByTimeAsync(299_999);
+    expect(requestTicket).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requestTicket).toHaveBeenCalledOnce();
+    await uploads.upload("first-ticket");
+
+    await vi.advanceTimersByTimeAsync(300_000);
+    await uploads.upload("second-ticket");
+    debugEvent("viewer", "continued");
+    await vi.advanceTimersByTimeAsync(300_000);
+    await uploads.upload("third-ticket");
+
+    const reports = await Promise.all(fetchReport.mock.calls.map(async ([path, init]) => {
+      expect(path).toBe("/api/viewer-debug-report");
+      const body = init!.body as Blob;
+      const text = gunzipSync(new Uint8Array(await body.arrayBuffer())).toString();
+      expect(text).not.toContain("secret-invitation");
+      return JSON.parse(text).events.map((event: { event: string }) => event.event);
+    }));
+    expect(reports).toEqual([["begin"], ["begin", "rejected"], ["saved", "continued"]]);
+    expect(JSON.parse(await exportBrowserDebug()).events.map((event: { event: string }) => event.event)).toContain("begin");
+    uploads.dispose();
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(requestTicket).toHaveBeenCalledTimes(3);
+    expect(fetchReport).toHaveBeenCalledTimes(3);
+  });
+
+  it("skips automatic reports outside Browser debug mode", async () => {
+    vi.useFakeTimers();
+    browser("?debug=0");
+    const { startViewerDebugUploads } = await import("../src/client/lib/viewer-debug-upload");
+    const requestTicket = vi.fn();
+    expect(startViewerDebugUploads(requestTicket, 0)).toBeNull();
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(requestTicket).not.toHaveBeenCalled();
+  });
   it("exports validated Native capture failure codes through the existing event recorder", async () => {
     browser();
     const debug = await import("../src/client/lib/debug");

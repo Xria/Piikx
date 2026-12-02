@@ -196,6 +196,7 @@ type RuntimeCapabilities struct {
 	HostRoomSession            bool     `json:"hostRoomSession,omitempty"`
 	RemoteInput                bool     `json:"remoteInput,omitempty"`
 	ViewerRouteSelection       bool     `json:"viewerRouteSelection,omitempty"`
+	ViewerReportUpload         bool     `json:"viewerReportUpload,omitempty"`
 	AudioPresence              bool     `json:"audioPresence,omitempty"`
 	CoPlayPresence             bool     `json:"coPlayPresence,omitempty"`
 	RoomReactionIDs            []string `json:"roomReactionIds,omitempty"`
@@ -211,7 +212,7 @@ func (v *RuntimeCapabilities) UnmarshalJSON(data []byte) error {
 	if present == nil {
 		return errors.New("runtime capabilities must be an object")
 	}
-	if err := present.optional("sfu", "sfuOnly", "roomInteractions", "roomVoice", "roomVoiceListeningPresence", "roomVoiceBitrate", "relayVolunteer", "hostRoomSession", "natPrediction", "remoteInput", "viewerRouteSelection", "audioPresence", "coPlayPresence", "roomReactionIds"); err != nil {
+	if err := present.optional("sfu", "sfuOnly", "roomInteractions", "roomVoice", "roomVoiceListeningPresence", "roomVoiceBitrate", "relayVolunteer", "hostRoomSession", "natPrediction", "remoteInput", "viewerRouteSelection", "viewerReportUpload", "audioPresence", "coPlayPresence", "roomReactionIds"); err != nil {
 
 		return err
 	}
@@ -224,6 +225,7 @@ func (v *RuntimeCapabilities) UnmarshalJSON(data []byte) error {
 		"relayVolunteer":             &v.RelayVolunteer,
 		"remoteInput":                &v.RemoteInput,
 		"viewerRouteSelection":       &v.ViewerRouteSelection,
+		"viewerReportUpload":         &v.ViewerReportUpload,
 		"audioPresence":              &v.AudioPresence,
 		"coPlayPresence":             &v.CoPlayPresence,
 	} {
