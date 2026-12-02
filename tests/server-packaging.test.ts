@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
 const source = vi.hoisted(() => ({
-  revision: "a".repeat(40), workspace: "", scenario: "", containerRead: false,
+  revision: "a".repeat(40), workspace: "", scenario: "", containerRead: false, dockerArgs: [] as string[],
 }));
 
 // Keep the packager's archive/descriptor/export flow real while replacing
@@ -22,6 +22,7 @@ vi.mock("node:child_process", async (original) => ({
     let stdout = "";
     if (command === "docker") {
       source.containerRead = true;
+      source.dockerArgs = args;
       if (source.scenario === "docker-failure") return { status: 1, stderr: "container failed" };
     } else if (args[0] === "build") {
       writeFileSync(args[args.indexOf("-o") + 1]!, "fixture Server");
@@ -64,7 +65,7 @@ vi.mock("../scripts/package-licenses.mjs", () => ({
 vi.mock("../scripts/release-version.mjs", () => ({ buildVersion: () => "development" }));
 vi.mock("../scripts/archive-tool.mjs", () => ({ tarExecutable: () => "fixture-tar" }));
 
-it.each(["clean", "dirty", "revision", "docker-failure", "archive-failure", "archive-mode", "existing", "windows-host"] as const)(
+it.each(["clean", "dirty", "revision", "docker-failure", "archive-failure", "archive-mode", "existing", "windows-host", "windows-image"] as const)(
   "exports a Server release only after all tracked inputs are settled (%s)", async (scenario) => {
     const root = mkdtempSync(join(tmpdir(), "piik-server-package-"));
     const output = join(root, "release");
@@ -76,13 +77,16 @@ it.each(["clean", "dirty", "revision", "docker-failure", "archive-failure", "arc
     source.workspace = join(root, "workspace");
     source.scenario = scenario;
     source.containerRead = false;
+    source.dockerArgs = [];
+    const windows = scenario === "windows-host" || scenario === "windows-image";
     try {
-      Object.defineProperty(process, "platform", { ...platform, value: scenario === "windows-host" ? "win32" : "linux" });
+      Object.defineProperty(process, "platform", { ...platform, value: windows ? "win32" : "linux" });
       if (scenario === "existing") {
         mkdirSync(output);
         writeFileSync(join(output, "user.txt"), "keep");
       }
-      process.argv = [process.execPath, "package-server-release.mjs", output, "--container-image", "piik-fixture:test"];
+      process.argv = [process.execPath, "package-server-release.mjs", output,
+        ...(scenario === "windows-host" ? [] : ["--container-image", "piik-fixture:test"])];
       vi.resetModules();
       const packaging = import("../scripts/package-server-release.mjs");
       if (scenario === "clean") {
@@ -90,6 +94,14 @@ it.each(["clean", "dirty", "revision", "docker-failure", "archive-failure", "arc
         const descriptor = JSON.parse(readFileSync(join(output, "piik-aaaaaaa.release.json"), "utf8"));
         expect(descriptor.revision).toBe(source.revision);
         expect(existsSync(join(output, descriptor.artifact))).toBe(true);
+      } else if (scenario === "windows-image") {
+        // Windows cannot archive the Linux executable mode; the image sets it instead.
+        await packaging;
+        const descriptor = JSON.parse(readFileSync(join(output, "piik-aaaaaaa.release.json"), "utf8"));
+        expect(descriptor).not.toHaveProperty("artifact");
+        expect(existsSync(join(output, descriptor.manifest))).toBe(true);
+        expect(source.dockerArgs.at(-1)).toBe(join(source.workspace, "runtime"));
+        expect(source.dockerArgs.join(" ")).not.toContain("PIIK_SERVER_SHA256");
       } else if (scenario === "existing") {
         await expect(packaging).rejects.toThrow("must not already exist");
         expect(readFileSync(join(output, "user.txt"), "utf8")).toBe("keep");
@@ -101,7 +113,7 @@ it.each(["clean", "dirty", "revision", "docker-failure", "archive-failure", "arc
         expect(existsSync(output)).toBe(false);
       }
       expect(existsSync(source.workspace)).toBe(false);
-      expect(source.containerRead).toBe(["clean", "dirty", "revision", "docker-failure"].includes(scenario));
+      expect(source.containerRead).toBe(["clean", "dirty", "revision", "docker-failure", "windows-image"].includes(scenario));
     } finally {
       Object.defineProperty(process, "platform", platform);
       process.argv = previousArguments;

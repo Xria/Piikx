@@ -35,6 +35,9 @@ backup; Git and immutable artifacts own history.
 
 On Windows, build Linux packages with Linux tools in WSL or a VM, using the
 Linux filesystem for the checkout so it can preserve executable modes.
+A Windows host may run the packager only with `--container-image`: it then
+builds the container image, whose Dockerfile sets the Server mode, and emits
+no runtime archive.
 Start from a clean exact revision using Node from [`.node-version`](../.node-version),
 npm from [`package.json`](../package.json), and Go from [`go.mod`](../go.mod):
 

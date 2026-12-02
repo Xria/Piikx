@@ -176,12 +176,15 @@ const target = SERVER_PACKAGE_TARGETS.find(
 if (positionals.length !== 1 || !target) {
   fail("Usage: node scripts/package-server-release.mjs <new-output-directory> [--os linux|windows] [--arch amd64|arm64] [--container-image <tag>]");
 }
-if (target.goos === "linux" && process.platform === "win32") {
-  fail("Run the packager on Linux (including WSL or a VM) to preserve the Server executable mode.");
-}
 const containerImage = values["container-image"];
 if (containerImage && target.goos !== "linux") {
   fail("--container-image requires a linux target");
+}
+// A Windows archive cannot record the Linux executable mode. The private build
+// still produces the container image there; its Dockerfile sets the mode.
+const imageOnly = target.goos === "linux" && process.platform === "win32";
+if (imageOnly && !containerImage) {
+  fail("Run the packager on Linux (including WSL or a VM) to preserve the Server executable mode.");
 }
 if (containerImage && !/^[a-z0-9][a-z0-9._/:+-]*$/.test(containerImage)) {
   fail("Container image tag is invalid");
@@ -255,7 +258,9 @@ try {
     "ascii",
   );
 
-  if (target.goos === "windows") {
+  if (imageOnly) {
+    // No runtime archive: the image below is built from the assembled files.
+  } else if (target.goos === "windows") {
     createZip(runtimeRoot, artifactPath);
     mkdirSync(verifyRoot);
     extractZip(artifactPath, verifyRoot);
@@ -269,7 +274,7 @@ try {
       fail(`Archived ${binaryName} must have mode 0755`);
     }
   }
-  compareRecords(records, recordsFor(verifyRoot, paths));
+  if (!imageOnly) compareRecords(records, recordsFor(verifyRoot, paths));
 
   const descriptor = {
     schema: 2,
@@ -277,8 +282,7 @@ try {
     revision,
     releaseId,
     target: target.id,
-    artifact: artifactName,
-    artifactSha256: sha256(artifactPath),
+    ...(imageOnly ? {} : { artifact: artifactName, artifactSha256: sha256(artifactPath) }),
     manifest: manifestName,
     manifestSha256: sha256(manifestPath),
     fileCount: records.length,
@@ -286,13 +290,14 @@ try {
   };
   if (containerImage) {
     // Reuse the verified, extracted release: no second Server or Web build.
+    // The archive label stays empty when no runtime archive exists.
     run("docker", [
       "build", "--platform", `${target.goos}/${target.goarch}`,
       "--file", join(repositoryRoot, "deploy", "container", "Dockerfile"),
       "--build-arg", `PIIK_VERSION=${version}`,
       "--build-arg", `PIIK_REVISION=${revision}`,
-      "--build-arg", `PIIK_SERVER_SHA256=${descriptor.artifactSha256}`,
-      "--tag", containerImage, verifyRoot,
+      ...(imageOnly ? [] : ["--build-arg", `PIIK_SERVER_SHA256=${descriptor.artifactSha256}`]),
+      "--tag", containerImage, imageOnly ? runtimeRoot : verifyRoot,
     ], repositoryRoot);
   }
   assertCleanRevision(repositoryRoot, revision);
