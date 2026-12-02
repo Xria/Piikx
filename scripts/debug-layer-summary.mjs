@@ -1,6 +1,7 @@
 // Summarize one reproduction's Debug exports layer by layer: capture -> encode
 // -> send -> Viewer decode. Inputs from the SAME run, in any combination:
 //   piik-browser-*.json  Browser Host or Viewer report (Help -> Web report)
+//   viewer-*.json.gz     Viewer report collected by the Hosted Server
 //   *.zip                App Debug ZIP (D in the App terminal)
 //   *.log                App logs already extracted from that ZIP
 // Usage: node scripts/debug-layer-summary.mjs [--threshold 50] [--timeline] [--csv out.csv] files...
@@ -8,6 +9,7 @@
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { extractZip } from "./archive-tool.mjs";
 
 // WebRTC VideoStreamEncoder drop reasons from the helper's encoder-stats line.
@@ -267,9 +269,12 @@ if (!files.length || !Number.isFinite(threshold) || (csv !== null && !csv)) {
 }
 const rows = [];
 for (const file of files) {
+  const compressed = /\.json\.gz$/i.test(file);
   const source = basename(file, extname(file)).slice(0, 28);
-  if (extname(file).toLowerCase() === ".json") {
-    const report = JSON.parse(readFileSync(file, "utf8"));
+  if (compressed || extname(file).toLowerCase() === ".json") {
+    const text = compressed ? gunzipSync(readFileSync(file), { maxOutputLength: 10 << 20 }).toString("utf8")
+      : readFileSync(file, "utf8");
+    const report = JSON.parse(text);
     const found = browserRows(report, source);
     console.log(`[${source}] Browser report ${report.history?.firstAt ?? "?"} .. ${report.history?.lastAt ?? "?"}`
       + ` evicted=${report.history?.evictedEvents ?? "?"} partial=${report.partial ?? "?"} video samples=${found.length}`);

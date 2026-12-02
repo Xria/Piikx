@@ -24,6 +24,8 @@ benchmark-results/
 *.sqlite-journal
 *.sqlite-shm
 *.sqlite-wal
+/test/local/
+/test/remote/
 
 # Editor and operating-system noise
 .DS_Store
