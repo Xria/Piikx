@@ -64,7 +64,11 @@ try {
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$archive.sha256", "$hash  $archiveName`n", [Text.Encoding]::ASCII)
 
-    node scripts/package-app-candidate.mjs $release windows-amd64 $appOutput
+    # Windows cannot archive the Linux Server, so the App's provenance input is
+    # this revision's Windows Server release.
+    $serverProvenance = Join-Path $release 'server-windows'
+    node scripts/package-server-release.mjs $serverProvenance --os windows --arch amd64
+    node scripts/package-app-candidate.mjs $serverProvenance windows-amd64 $appOutput
 
     $appDirectory = Join-Path $appOutput 'piik-app-windows-amd64'
     Expand-Archive -LiteralPath (Join-Path $appOutput 'piik-app-windows-amd64.zip') -DestinationPath $appDirectory
