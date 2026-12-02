@@ -10,6 +10,7 @@ import {
 import {
   DEFAULT_ROUTE_POLICY,
   MAX_VIEWER_PASSWORD_LENGTH,
+  MAX_VIEWERS_PER_ROOM_LIMIT,
   viewerPasswordSchema,
   type CreateRoomResponse,
   type ClientMessage,
@@ -30,6 +31,7 @@ import { LiveAudioExclusion } from "../components/living/AudioExclusionSelect";
 import { RoomInteractions } from "../components/living/RoomInteractions";
 import { RoomChatOverlay, RoomChatOverlaySettings, RoomChatToggle } from "../components/living/RoomChatOverlay";
 import { PlaybackControls } from "../components/living/PlaybackControls";
+import { CopyRoomInvite, RoomInviteField } from "../components/living/RoomInviteControls";
 import { useTheaterMode } from "../components/living/use-theater-mode";
 import { useHostPreviewPlayback } from "../components/living/use-host-preview-playback";
 import { readRoomPreferences, saveRoomPreferences } from "../lib/room-preferences";
@@ -155,6 +157,7 @@ import {
   type QualitySettings,
 } from "../media/quality";
 import { HostSfuRoute } from "../media/host-sfu-route";
+import { relayPhysicalCapacity } from "../media/relay-capability";
 import { BrowserEncodingPool } from "../media/browser-encoding-pool";
 import {
   HostProvisionalChild,
@@ -196,7 +199,7 @@ import {
   nativeCaptureTargetKey,
   type NativeCapturePath,
 } from "../native/capture-selection";
-import type { NativeCaptureTarget, RemoteControlState } from "../native/wire";
+import { nativeRelayCapacity, type NativeCaptureTarget, type RemoteControlState } from "../native/wire";
 import { HostRemoteControl } from "../components/living/HostRemoteControl";
 import { InputRoute } from "../remote-control/input-route";
 import {
@@ -206,6 +209,7 @@ import {
 import {
   automaticVideoCodecPreference,
   manualVideoCodecPreference,
+  supportsH264Receive,
   type BrowserVideoCodec,
   type BrowserVideoCodecMode,
   type BrowserVideoCodecPreference,
@@ -233,7 +237,12 @@ type NoticeValue = (
 };
 
 type StatusNoticeMessage = string | { key: CopyKey; vars?: Record<string, string>; failureCode?: string };
-type SourceSwitch = { replacingVideo?: MediaStreamTrack; audioOnly?: boolean; nativePending?: boolean };
+type SourceSwitch = {
+  replacingVideo?: MediaStreamTrack;
+  audioOnly?: boolean;
+  nativePending?: boolean;
+  retireNative?: () => void;
+};
 
 type ViewerQualityEvidence = Extract<
   ServerMessage,
@@ -253,16 +262,16 @@ interface CaptureDetails {
   hasSourceAudio: boolean;
 }
 
-function captureDetails(stream: MediaStream, native = false, sourceAudio?: boolean): CaptureDetails {
+function captureDetails(stream: MediaStream | null, native = false, sourceAudio?: boolean): CaptureDetails {
   // A Native preview is a received track, not an observation of raw capture.
-  const settings = native ? undefined : stream.getVideoTracks()[0]?.getSettings();
+  const settings = native ? undefined : stream?.getVideoTracks()[0]?.getSettings();
   return {
     resolution:
       settings?.width && settings.height
         ? `${settings.width}x${settings.height}`
         : null,
     frameRate: settings?.frameRate ?? null,
-    hasSourceAudio: sourceAudio ?? stream.getAudioTracks().some(track => track.readyState === "live"),
+    hasSourceAudio: sourceAudio ?? stream?.getAudioTracks().some(track => track.readyState === "live") ?? false,
   };
 }
 
@@ -400,6 +409,7 @@ export function HostPage({
   const [stream, setStream] = useState<MediaStream | null>(null);
   const hostAudioRef = useRef<HostAudio | null>(null);
   const [shareVolume, setShareVolume] = useState({ level: 1, muted: false });
+  const shareVolumeRef = useRef(shareVolume);
   const shareVolumeChangeRef = useRef<object | null>(null);
   const audioAvailableRef = useRef(false);
   const [commentary, setCommentary] = useState(false);
@@ -614,6 +624,12 @@ export function HostPage({
   const hostProvisionalChildRef = useRef<HostProvisionalChild | null>(null);
   const activeHostChildPeerIdsRef = useRef<string[]>([]);
   const endpointMediaCopyCapacityRef = useRef(MAX_ENDPOINT_MEDIA_CHILDREN);
+  const ordinaryRelayCapacityRef = useRef(MAX_ENDPOINT_MEDIA_CHILDREN);
+  const requestedRelayCapacityRef = useRef<number | null>(null);
+  const hostRelayAvailableRef = useRef(false);
+  const [hostRelaySupported, setHostRelaySupported] = useState(false);
+  const [hostRelayPending, setHostRelayPending] = useState(false);
+  const [hostRelayCapacity, setHostRelayCapacity] = useState(MAX_ENDPOINT_MEDIA_CHILDREN);
   const hostPeerIdRef = useRef<string | null>(null);
   const [viewerQualityEvidenceStore] = useState(
     () => new ViewerQualityEvidenceStore(scheduleViewerQualityEvidenceRender),
@@ -637,6 +653,7 @@ export function HostPage({
     VP8_ONLY_VIDEO_CODEC,
   );
   const codecProbeAbortRef = useRef<AbortController | null>(null);
+  const browserAudioStartAbortRef = useRef<AbortController | null>(null);
   const sharingPausedRef = useRef(false);
   const sharingPauseOperationRef = useRef<object | null>(null);
   const retiringStreamRef = useRef<MediaStream | null>(null);
@@ -651,15 +668,15 @@ export function HostPage({
   const nativeModeRef = useRef(false);
   const nativeSourceAudioRef = useRef<boolean | undefined>(undefined);
   const nativeSourceSelectionRef = useRef<Extract<ShareSourceSelection, { kind: "native" }> | null>(null);
-  const loadAudioApplications = useCallback(async () => {
+  const loadAudioApplications = useCallback(async (signal: AbortSignal) => {
     const client = nativeConnection.current;
     if (!client || !nativeModeRef.current) throw new Error("Piik App is unavailable");
-    return client.sources();
+    return client.sources(signal);
   }, []);
   const microphoneClient = nativeActive ? nativeConnection.current : null;
-  const loadMicrophoneDevices = useCallback(() => microphoneClient
-    ? microphoneClient.microphones() : browserCaptureDevices("audioinput"), [microphoneClient]);
-  const nativeSourceRequestRef = useRef<object | null>(null);
+  const loadMicrophoneDevices = useCallback((signal: AbortSignal) => microphoneClient
+    ? microphoneClient.microphones(signal) : browserCaptureDevices("audioinput"), [microphoneClient]);
+  const nativeSourceRequestRef = useRef<AbortController | null>(null);
   const nativePreviewTailRef = useRef<Promise<void>>(Promise.resolve());
   const nativeSourcePathRef = useRef<NativeCapturePath | null>(null);
   const nativeShareCleanupRef = useRef<Promise<void>>(Promise.resolve());
@@ -752,6 +769,8 @@ export function HostPage({
   useEffect(
     () => () => {
       activeGenerationRef.current = null;
+      browserAudioStartAbortRef.current?.abort();
+      browserAudioStartAbortRef.current = null;
       generationRef.current += 1;
       roomMutationRef.current = null;
       sourceSwitchRef.current = null;
@@ -781,6 +800,7 @@ export function HostPage({
       activeRouteRevisionRef.current = 0;
       void hostSfuRouteRef.current?.disconnect();
       hostSfuRouteRef.current = null;
+      nativeSourceRequestRef.current?.abort();
       nativeSourceRequestRef.current = null;
       nativeSourcePathRef.current = null;
       disposeNativeShare();
@@ -924,6 +944,8 @@ export function HostPage({
     commitQuality(qualitySettingsRef.current);
     codecProbeAbortRef.current?.abort();
     codecProbeAbortRef.current = null;
+    browserAudioStartAbortRef.current?.abort();
+    browserAudioStartAbortRef.current = null;
     videoCodecRef.current = VP8_ONLY_VIDEO_CODEC;
     setResolvedVideoCodec(null);
     setHostSfuQualityWarning(null);
@@ -957,6 +979,11 @@ export function HostPage({
     activeHostChildPeerIdsRef.current = [];
     if (!keepRoomSession) {
       endpointMediaCopyCapacityRef.current = MAX_ENDPOINT_MEDIA_CHILDREN;
+      ordinaryRelayCapacityRef.current = MAX_ENDPOINT_MEDIA_CHILDREN;
+      requestedRelayCapacityRef.current = null;
+      hostRelayAvailableRef.current = false;
+      setHostRelaySupported(false);
+      setHostRelayPending(false);
       hostPeerIdRef.current = null;
     }
     serverShareGenerationRef.current = null;
@@ -969,7 +996,7 @@ export function HostPage({
     setCommentary(false); setCommentaryBusy(false);
     setCommentaryInput({ deviceId: "", volume: 1, voiceProcessing: true });
     shareVolumeChangeRef.current = null;
-    setShareVolume({ level: 1, muted: false });
+    commitShareVolume({ level: 1, muted: false });
     streamRef.current?.getTracks().forEach((track) => track.stop());
     retiringStreamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
@@ -1052,6 +1079,12 @@ export function HostPage({
     disposeResources(notifyServer, keepRoomSession);
     setStatusNotice(message, comic, tone);
     setPhase("ended");
+  }
+
+  function endNativeSharing(message: StatusNoticeMessage, comic: ComicKind, tone: ComicTone): void {
+    const replacement = sourceSwitchRef.current?.retireNative;
+    if (replacement) replacement();
+    else endSharing(message, true, comic, tone);
   }
 
   function endRoomSession(
@@ -1274,6 +1307,8 @@ export function HostPage({
     captured: MediaStream,
     generation: number,
   ): void {
+    // Native capture ends through share-ended; this track is only its preview.
+    if (nativeModeRef.current) return;
     const track = captured.getVideoTracks()[0];
     track?.addEventListener(
       "ended",
@@ -1288,6 +1323,71 @@ export function HostPage({
       },
       { once: true },
     );
+  }
+
+  function nativeCaptureCodec(client: NativeClient): BrowserVideoCodecMode {
+    if (nativeModeRef.current) return videoCodecRef.current.primary;
+    const mode = videoCodecModeRef.current;
+    return mode === "auto" && client.health.nativeMedia.softwareVP8 && !supportsH264Receive() ? "vp8" : mode;
+  }
+
+  function failNativePreview(bridge: NativeMediaBridge | null, generation: number, shareGeneration: string): void {
+    if (!isCurrentShare(generation, shareGeneration) || nativeMediaBridgeRef.current !== bridge) return;
+    nativeMediaBridgeRef.current = null;
+    nativeInputRoute.setUpstream(null);
+    hostProvisionalChildRef.current?.failBrowserStream();
+    for (const [peerId, peer] of peersRef.current) if (peer instanceof HostPeer) {
+      reportHostChildFailure(peerId, peer.connectionId, generation);
+      removePeer(peerId);
+    }
+    bridge?.dispose();
+    setStatusNotice({ key: "host.nativePreviewFailed", failureCode: "app/browser-media/connection" }, "route-failed", "warn");
+  }
+
+  function createNativePreview(client: NativeClient, nativeShareId: string, generation: number, shareGeneration: string): NativeMediaBridge {
+    const bridge = new NativeMediaBridge(nativeShareId, client, () => {
+      if (streamRef.current === bridge.stream) failNativePreview(bridge, generation, shareGeneration);
+    }, undefined, () => {
+      if (nativeMediaBridgeRef.current === bridge && isCurrentShare(generation, shareGeneration) && streamRef.current === bridge.stream) {
+        nativeInputRoute.setUpstream(bridge.getRemoteInput());
+      }
+    });
+    nativeMediaBridgeRef.current = bridge;
+    return bridge;
+  }
+
+  async function reconnectNativePreview(): Promise<void> {
+    const client = nativeConnection.current, nativeShareId = nativeShareGenerationRef.current;
+    const generation = activeGenerationRef.current, shareGeneration = shareGenerationRef.current;
+    if (!client || !nativeShareId || generation === null || !shareGeneration || !nativeModeRef.current ||
+      nativeMediaBridgeRef.current || sourceSwitchRef.current || qualityChangeRef.current) return;
+    let bridge: NativeMediaBridge | null = null;
+    const current = () => isCurrentShare(generation, shareGeneration) && nativeConnection.current === client &&
+      nativeShareGenerationRef.current === nativeShareId && nativeMediaBridgeRef.current === bridge && !sourceSwitchRef.current;
+    setStatusNotice({ key: "host.nativePreviewRecovering" }, "recovering", "warn");
+    try {
+      if (videoCodecRef.current.primary === "h264" && !supportsH264Receive()) throw new NativeMediaBridgeError("Native preview codec is unavailable");
+      bridge = createNativePreview(client, nativeShareId, generation, shareGeneration);
+      const preview = await bridge.start(audioAvailableRef.current);
+      if (!current()) {
+        if (nativeMediaBridgeRef.current === bridge) nativeMediaBridgeRef.current = null;
+        bridge?.dispose();
+        return;
+      }
+      if (!preview.getVideoTracks().some(track => track.readyState === "live")) throw new NativeMediaBridgeError("Native preview ended during recovery");
+      streamRef.current = preview;
+      setStream(preview);
+      setDetails(captureDetails(preview, true, nativeSourceAudioRef.current));
+      nativeInputRoute.setUpstream(bridge.getRemoteInput());
+      setNoticeValue(current => current?.kind === "key" &&
+        (current.key === "host.nativePreviewFailed" || current.key === "host.nativePreviewRecovering") ? null : current);
+    } catch {
+      if (current()) failNativePreview(bridge, generation, shareGeneration);
+      else {
+        if (nativeMediaBridgeRef.current === bridge) nativeMediaBridgeRef.current = null;
+        bridge?.dispose();
+      }
+    }
   }
 
   async function startNativeShare(
@@ -1314,29 +1414,6 @@ export function HostPage({
       await nativePreviewTailRef.current;
       if (!isCurrentShare(generation, shareGeneration)) return null;
       if (nativeConnection.current !== client) throw new NativeRequestError("unavailable", "start-share");
-      // Acquire the required Browser peer before starting capture. Pending
-      // cancellation owns this bridge, but still closes control to abort startup.
-      bridge = new NativeMediaBridge(
-        nativeShareId,
-        client,
-        () => {
-          if (
-            nativeMediaBridgeRef.current === bridge &&
-            isCurrentShare(generation, shareGeneration) &&
-            (!replacement || streamRef.current === bridge?.stream)
-          ) {
-            endSharing({ key: "native.fail.edge", failureCode: "app/browser-media/connection" }, true, "route-failed", "bad");
-          }
-        },
-        undefined,
-        () => {
-          if (nativeMediaBridgeRef.current === bridge && isCurrentShare(generation, shareGeneration) &&
-            (!replacement || nativeModeRef.current)) {
-            nativeInputRoute.setUpstream(bridge?.getRemoteInput() ?? null);
-          }
-        },
-      );
-      nativeMediaBridgeRef.current = bridge;
       nativeSourceAudioRef.current = undefined;
       if (!replacement) audioAvailableRef.current = false;
       nativeEventCleanup = client.onEvent((event) => {
@@ -1355,13 +1432,13 @@ export function HostPage({
           if (event.failed) setNoticeValue({ kind: "key", key: "host.audioInput.stopped", target: "operation", comic: "warning", tone: "warn" });
         }
         if (event.type === "share-ended") {
-          if (replacement && streamRef.current !== bridge?.stream) {
+          if (replacement && sourceSwitchRef.current === replacement && !nativeModeRef.current) {
+            if (nativeSourceSelectionRef.current === selection) nativeSourceSelectionRef.current = null;
             bridge?.dispose();
             return;
           }
-          endSharing(
+          endNativeSharing(
             event.failed ? { key: "host.shareEnded", failureCode: "app/capture/failed" } : { key: "host.stopNotice" },
-            true,
             event.failed ? "source-failed" : "share-ended",
             event.failed ? "bad" : "off",
           );
@@ -1378,18 +1455,16 @@ export function HostPage({
         singleOutput,
         adapterIndex: path.adapterIndex,
         encoderIndex: path.encoderIndex,
-        edgeCapacity: MAX_ENDPOINT_MEDIA_CHILDREN,
+        edgeCapacity: nativeRelayCapacity(MAX_VIEWERS_PER_ROOM_LIMIT, client.health),
         profile: qualitySettingsRef.current,
-        codec: videoCodecModeRef.current,
+        codec: nativeCaptureCodec(client),
       }, target.kind === "picker" ? () => activateNativePicker(client.health.activationURL) : undefined);
       shareStarted = true;
       if (!isCurrentShare(generation, shareGeneration)) {
-        if (nativeMediaBridgeRef.current === bridge) nativeMediaBridgeRef.current = null;
-        bridge.dispose();
         await client.stopShare(nativeShareId).catch(() => nativeConnection.discard(client));
         return null;
       }
-      if (nativeConnection.current !== client) throw new NativeRequestError("unavailable", "start-share");
+      if (nativeConnection.current !== client || nativeSourceSelectionRef.current !== selection) throw new NativeRequestError("unavailable", "start-share");
       nativeSourceAudioRef.current ??= started.sourceAudio ?? started.audio;
       if (!replacement) audioAvailableRef.current = nativeSourceAudioRef.current || audioAvailableRef.current;
       if (!replacement) videoCodecRef.current = manualVideoCodecPreference(started.codec);
@@ -1403,29 +1478,41 @@ export function HostPage({
       } else nativeModeRef.current = true;
       if (client.health.nativeMedia.remoteInput) await client.setRemoteInputPeers(nativeShareId, remoteInputPeersRef.current);
       if (!replacement) setNativeActive(true);
-      const stream = await bridge.start(started.audio);
+      let stream: MediaStream | null = null;
+      // The App owns capture. This Browser may be unable to receive its codec.
+      try {
+        if (started.codec === "h264" && !supportsH264Receive()) throw new NativeMediaBridgeError("Native preview codec is unavailable");
+        bridge = createNativePreview(client, nativeShareId, generation, shareGeneration);
+        stream = await bridge.start(started.audio);
+        if (!stream.getVideoTracks().some(track => track.readyState === "live")) throw new NativeMediaBridgeError("Native preview ended during startup");
+      } catch (error) {
+        debugError("native-bridge", "preview-unavailable", error);
+        if (nativeMediaBridgeRef.current === bridge) nativeMediaBridgeRef.current = null;
+        bridge?.dispose();
+        stream = null;
+      }
       if (replacement) {
         if (sharingPausedRef.current) await client.setPaused(nativeShareId, true);
         if (client.health.nativeMedia.shareVolume) {
-          await client.setShareVolume(nativeShareId, shareVolume.muted ? 0 : shareVolume.level);
+          const { muted, level } = shareVolumeRef.current;
+          await client.setShareVolume(nativeShareId, muted ? 0 : level);
         }
       }
       if (!isCurrentShare(generation, shareGeneration) || (replacement && sourceSwitchRef.current !== replacement)) {
-        if (nativeMediaBridgeRef.current === bridge) disposeNativeShare();
-        else bridge.dispose();
+        if (nativeShareGenerationRef.current === nativeShareId) disposeNativeShare(nativeShareId);
+        else bridge?.dispose();
         return null;
       }
-      if (replacement && !stream.getVideoTracks().some(track => track.readyState === "live")) {
-        throw new NativeMediaBridgeError("Native capture ended before source replacement");
-      }
+      if (nativeConnection.current !== client || nativeSourceSelectionRef.current !== selection) throw new NativeRequestError("unavailable", "start-share");
       if (replacement) {
         audioAvailableRef.current = !!nativeSourceAudioRef.current;
         videoCodecRef.current = manualVideoCodecPreference(started.codec);
         nativeModeRef.current = true;
         setNativeActive(true);
         if (pendingRemoteControl) applyRemoteControl(pendingRemoteControl);
-        nativeInputRoute.setUpstream(bridge.getRemoteInput());
       }
+      if (stream && bridge) nativeInputRoute.setUpstream(bridge.getRemoteInput());
+      else if (!replacement) failNativePreview(null, generation, shareGeneration);
       return stream;
     } catch (error) {
       if (nativeSourceSelectionRef.current === selection) nativeSourceSelectionRef.current = null;
@@ -1459,8 +1546,9 @@ export function HostPage({
     if (nativeMediaIngressRef.current) {
       recoverBrowserFanout(nativeMediaIngressRef.current);
     } else if (nativeModeRef.current && activeGenerationRef.current !== null) {
-      endSharing({ key: "native.fail.controlDisconnected", failureCode: "app/control/disconnected" }, true, "route-failed", "bad");
+      endNativeSharing({ key: "native.fail.controlDisconnected", failureCode: "app/control/disconnected" }, "route-failed", "bad");
     }
+    updateHostRelayCapacity();
   }
 
   function connectNativeClient(signal: AbortSignal): Promise<NativeClient | null> {
@@ -1472,7 +1560,26 @@ export function HostPage({
   }
 
   function acquireNativeClient(): Promise<NativeClient | null> {
-    return nativeConnection.acquire(nativeShareCleanupRef.current);
+    return nativeConnection.acquire(nativeShareCleanupRef.current).then(client => {
+      if (client && nativeConnection.current === client) updateHostRelayCapacity();
+      return client;
+    });
+  }
+
+  function updateHostRelayCapacity(capacity?: number): void {
+    if (capacity !== undefined) requestedRelayCapacityRef.current = capacity;
+    const client = nativeConnection.current;
+    const backend = client ? nativeRelayCapacity(MAX_VIEWERS_PER_ROOM_LIMIT, client.health) : MAX_VIEWERS_PER_ROOM_LIMIT;
+    const requested = requestedRelayCapacityRef.current;
+    const effective = requested ?? ordinaryRelayCapacityRef.current;
+    const enabled = requested !== null;
+    setHostRelayCapacity(effective);
+    const signal = signalRef.current;
+    if (!hostRelayAvailableRef.current || !signal) return;
+    const intent = signal.relayVolunteerRequest;
+    if (intent?.enabled === enabled && intent.capacity === effective && intent.physicalCapacity === backend) return;
+    setHostRelayPending(true);
+    if (!signal.setRelayVolunteer(enabled, effective, backend)) setHostRelayPending(false);
   }
 
   function releaseUnusedNativeClient(): void {
@@ -1481,9 +1588,11 @@ export function HostPage({
     if (nativeSourceRequestRef.current || nativeShareGenerationRef.current || sourceSwitchRef.current ||
       (activeGenerationRef.current !== null && roomMutationRef.current !== null)) return;
     nativeConnection.release();
+    updateHostRelayCapacity();
   }
 
   function closeCaptureSourcePicker(): void {
+    nativeSourceRequestRef.current?.abort();
     nativeSourceRequestRef.current = null;
     nativeSourcePathRef.current = null;
     setNativeSources(null);
@@ -1496,7 +1605,8 @@ export function HostPage({
         id: phase === "live" ? "host-switch-source" : "host-start-share", restore: false,
       };
     }
-    const request = {};
+    nativeSourceRequestRef.current?.abort();
+    const request = new AbortController();
     nativeSourceRequestRef.current = request;
     nativeSourcePathRef.current = null;
     if (!isClientActivated()) {
@@ -1533,10 +1643,10 @@ export function HostPage({
     }
     try {
       const [adapters, sources] = await Promise.all([
-        client.captureOptions(),
-        client.sources(),
+        client.captureOptions(request.signal),
+        client.sources(request.signal),
       ]);
-      const codec = nativeModeRef.current ? videoCodecRef.current.primary : videoCodecModeRef.current;
+      const codec = nativeCaptureCodec(client);
       const path = defaultNativeCapturePath(
         adapters,
         codec,
@@ -1568,6 +1678,8 @@ export function HostPage({
         nativeConnection.discard(client);
       }
       setNativeSources({ kind: "failed" });
+    } finally {
+      request.abort();
     }
   }
 
@@ -1584,7 +1696,7 @@ export function HostPage({
     if (nativeConnection.current !== client || !isCurrentShare(generation, shareGeneration)) return;
     const ingress = new NativeMediaIngress(shareGeneration, client, () => {
       recoverBrowserFanout(ingress);
-    }, () => qualitySettingsRef.current);
+    }, () => qualitySettingsRef.current, nativeRelayCapacity(MAX_VIEWERS_PER_ROOM_LIMIT, client.health));
     nativeMediaIngressRef.current = ingress;
     nativeShareGenerationRef.current = shareGeneration;
     try {
@@ -1819,7 +1931,7 @@ export function HostPage({
     const activeStream = streamRef.current;
     if (
       generation === null ||
-      !activeStream ||
+      (!activeStream && !nativeModeRef.current) ||
       !isCurrentGeneration(generation) ||
       sourceSwitchRef.current
     ) {
@@ -1861,7 +1973,7 @@ export function HostPage({
         );
       }
       const appliedProfile = nextProfile;
-      if (!nativeUpdate && captureChanged) {
+      if (!nativeUpdate && captureChanged && activeStream) {
         await applyCaptureProfile(activeStream, nextProfile);
       }
       if (
@@ -1878,7 +1990,7 @@ export function HostPage({
       outcome = "applied";
       if (nativeUpdate) {
         setDetails(captureDetails(activeStream, true, nativeSourceAudioRef.current));
-      } else if (captureChanged) {
+      } else if (captureChanged && activeStream) {
         setDetails(captureDetails(hostAudioRef.current?.sourceStream ?? activeStream));
       }
       signalRef.current?.setHostQualitySettings(appliedProfile);
@@ -1977,20 +2089,33 @@ export function HostPage({
     }
   }
 
+  function commitShareVolume(settings: typeof shareVolume): void {
+    shareVolumeRef.current = settings;
+    setShareVolume(settings);
+  }
+
   function changeShareVolume(level: number, muted: boolean): void {
     const generation = activeGenerationRef.current;
-    const shareId = nativeShareGenerationRef.current;
-    if (generation === null) return;
+    if (generation === null || sourceSwitchRef.current) return;
     const token = {};
     shareVolumeChangeRef.current = token;
     const volume = muted ? 0 : level;
-    const update = nativeModeRef.current && shareId
-      ? nativeConnection.current!.setShareVolume(shareId, volume)
-      : Promise.resolve(hostAudioRef.current?.setVolume(volume));
-    void update.then(() => {
-      if (isCurrentGeneration(generation) && shareVolumeChangeRef.current === token) setShareVolume({ level, muted });
+    if (!nativeModeRef.current) {
+      const audio = hostAudioRef.current;
+      if (!audio) return;
+      audio.setVolume(volume);
+      commitShareVolume({ level, muted });
+      return;
+    }
+    const client = nativeConnection.current;
+    const shareId = nativeShareGenerationRef.current;
+    if (!client || !shareId) return;
+    const current = () => isCurrentGeneration(generation) && shareVolumeChangeRef.current === token &&
+      nativeModeRef.current && nativeConnection.current === client && nativeShareGenerationRef.current === shareId;
+    void client.setShareVolume(shareId, volume).then(() => {
+      if (current()) commitShareVolume({ level, muted });
     }).catch(error => {
-      if (isCurrentGeneration(generation) && shareVolumeChangeRef.current === token) setNoticeError(error, "sourceAudio");
+      if (current()) setNoticeError(error, "sourceAudio");
     });
   }
 
@@ -2161,6 +2286,8 @@ export function HostPage({
     if (
       !isCurrentGeneration(generation) ||
       (!stream && !nativeModeRef.current) ||
+      (nativeModeRef.current && shouldUseBrowserQualityCandidate(peersRef.current.get(candidate.childPeerId), candidate) &&
+        nativeMediaBridgeRef.current?.stream !== stream) ||
       !iceConfig ||
       !signal ||
       declinesBrowserQualityCandidate(peersRef.current.get(candidate.childPeerId), candidate, assignment)
@@ -2641,6 +2768,10 @@ export function HostPage({
       return previous;
     }
     previous?.stop();
+    hostRelayAvailableRef.current = false;
+    requestedRelayCapacityRef.current = null;
+    setHostRelaySupported(false);
+    setHostRelayPending(false);
     let authenticated = false;
     const hostClientId = getStableClientId("host", activeRoom.roomId);
     hostClientIdRef.current = hostClientId;
@@ -2684,6 +2815,17 @@ export function HostPage({
         },
         onMessage: (message) => {
           if (signalRef.current !== signal || !isCurrentRoomAuthority(activeRoom)) return;
+          if (message.type === "relay-volunteer") {
+            if (message.roomCapacity === undefined) return;
+            ordinaryRelayCapacityRef.current = message.roomCapacity;
+            const intent = signal.relayVolunteerRequest;
+            setHostRelayPending(intent !== null && intent.enabled && intent.capacity !== message.roomCapacity);
+            setHostRelayCapacity(intent?.enabled ? intent.capacity : message.roomCapacity);
+            // Lowering policy hands children back to the controller. Keep room
+            // for their old connections until its assignments retire them.
+            endpointMediaCopyCapacityRef.current = Math.max(endpointMediaCopyCapacityRef.current, relayPhysicalCapacity(message.capacity));
+            return;
+          }
           if (message.type === "remote-input-peers") {
             remoteInputPeersRef.current = message.peers;
             const client = nativeConnection.current, shareId = nativeShareGenerationRef.current;
@@ -2743,7 +2885,10 @@ export function HostPage({
             authenticated = true;
             iceConfigRef.current = message.iceConfig;
             hostPeerIdRef.current = message.peerId;
-            endpointMediaCopyCapacityRef.current = message.endpointMediaCopyCapacity;
+            if (!hostRelayAvailableRef.current) ordinaryRelayCapacityRef.current = message.endpointMediaCopyCapacity;
+            endpointMediaCopyCapacityRef.current = Math.max(endpointMediaCopyCapacityRef.current, relayPhysicalCapacity(message.endpointMediaCopyCapacity));
+            setHostRelayPending(signal.relayVolunteerRequest !== null);
+            updateHostRelayCapacity();
             serverShareGenerationRef.current = message.shareGeneration;
             const profile = {
               codeEntryPolicy: message.codeEntryPolicy,
@@ -2812,6 +2957,11 @@ export function HostPage({
     signal.setAudioAvailable(audioAvailableRef.current);
     remoteInputPeersRef.current = [];
     void getRuntimeCapabilities().then(capabilities => {
+      if (signalRef.current === signal) {
+        hostRelayAvailableRef.current = capabilities.roomRelayCapacity === true && !capabilities.sfuOnly;
+        setHostRelaySupported(hostRelayAvailableRef.current);
+        updateHostRelayCapacity();
+      }
       if (signalRef.current === signal && capabilities.roomInteractions) setInteractionSession(signal.enableRoomInteractions(capabilities.roomReactionIds));
       if (signalRef.current === signal && capabilities.roomVoice) setRoomVoiceSession(signal.enableRoomVoice({ listeningPresence: capabilities.roomVoiceListeningPresence, bitrate: capabilities.roomVoiceBitrate }));
       if (signalRef.current === signal && capabilities.remoteInput) signal.enableRemoteInput();
@@ -2916,7 +3066,7 @@ export function HostPage({
         hostAudioRef.current = createBrowserAudio(captured, selection.source ?? "browser", generation, shareGeneration);
         const audio = hostAudioRef.current;
         try {
-          captured = await audio.start();
+          captured = await startBrowserAudio(audio);
           if (!isCurrentShare(generation, shareGeneration)) {
             audio.sourceStream.getTracks().forEach(track => track.stop()); audio.dispose(); return;
           }
@@ -2956,7 +3106,10 @@ export function HostPage({
       if (nativeStarted) disposeNativeShare(shareGeneration);
       return;
     }
-    if (captured) setResolvedVideoCodec(videoCodecRef.current.primary);
+    if (captured || nativeModeRef.current) {
+      setResolvedVideoCodec(videoCodecRef.current.primary);
+      if (!captured) setDetails(captureDetails(null, true, nativeSourceAudioRef.current));
+    }
 
     let createdRoom: HostRoomState | null = null;
     let claimedRoom = false;
@@ -3114,6 +3267,18 @@ export function HostPage({
     }
   }
 
+  async function startBrowserAudio(audio: HostAudio): Promise<MediaStream> {
+    const controller = new AbortController();
+    browserAudioStartAbortRef.current = controller;
+    try {
+      return await audio.start(controller.signal);
+    } finally {
+      if (browserAudioStartAbortRef.current === controller) {
+        browserAudioStartAbortRef.current = null;
+      }
+    }
+  }
+
   function createBrowserAudio(captured: MediaStream, source: BrowserCaptureSource, generation: number, shareGeneration: string): HostAudio {
     const audio = new HostAudio(captured, source, available => {
       if (!isCurrentShare(generation, shareGeneration) || hostAudioRef.current !== audio) return;
@@ -3123,7 +3288,8 @@ export function HostPage({
     }, enabled => {
       if (isCurrentShare(generation, shareGeneration) && hostAudioRef.current === audio) setCommentary(enabled);
     });
-    audio.setVolume(shareVolume.muted ? 0 : shareVolume.level);
+    const { muted, level } = shareVolumeRef.current;
+    audio.setVolume(muted ? 0 : level);
     return audio;
   }
 
@@ -3143,9 +3309,8 @@ export function HostPage({
       const ingress = nativeMediaIngressRef.current;
       if (ingress) recoverBrowserFanout(ingress);
       const captured = await startNativeShare(generation, shareGeneration, selection, token);
-      if (!captured) return;
       if (!isCurrentShare(generation, shareGeneration) || sourceSwitchRef.current !== token) {
-        if (nativeMediaBridgeRef.current?.stream === captured) disposeNativeShare();
+        if (nativeSourceSelectionRef.current === selection) disposeNativeShare();
         return;
       }
       const previousAudio = hostAudioRef.current;
@@ -3156,6 +3321,7 @@ export function HostPage({
       signalRef.current?.setAudioAvailable(audioAvailableRef.current);
       setResolvedVideoCodec(videoCodecRef.current.primary);
       await replaceBrowserStream(captured, generation, token, [], true);
+      if (!captured) failNativePreview(null, generation, shareGeneration);
     } catch (error) {
       if (isCurrentShare(generation, shareGeneration) && sourceSwitchRef.current === token) {
         setNoticeError(error, "source");
@@ -3220,8 +3386,25 @@ export function HostPage({
     }
     // Some browsers retire the old camera while opening the new one. That
     // transition belongs to this replacement, not the share-ended observer.
-    const token = { replacingVideo: source === "camera" && hostAudioRef.current?.sourceKind === "camera"
+    const wasNative = nativeModeRef.current;
+    const reboundPeerIds: string[] = [];
+    let nativeRetirement: Promise<boolean> | null = null;
+    const token: SourceSwitch = { replacingVideo: source === "camera" && hostAudioRef.current?.sourceKind === "camera"
       ? streamRef.current?.getVideoTracks()[0] : undefined };
+    if (wasNative) token.retireNative = () => {
+      // The old producer can end while independent Browser permission waits.
+      // Retire its resources without retiring this source-selection operation.
+      delete token.retireNative;
+      reboundPeerIds.push(...retireNativeSenderPeers());
+      disposeNativeShare();
+      streamRef.current?.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+      setStream(null);
+      setDetails(null);
+      audioAvailableRef.current = false;
+      signalRef.current?.setAudioAvailable(false);
+      nativeRetirement = hostSfuRouteRef.current?.replaceStream(null, true) ?? Promise.resolve(true);
+    };
     sourceSwitchRef.current = token;
     closeCaptureSourcePicker();
     setSourceSwitch(token);
@@ -3231,12 +3414,22 @@ export function HostPage({
     try {
       // Like initial capture, changing source must begin in this button gesture.
       captured = await captureBrowserSource(qualitySettingsRef.current, source, deviceId);
+      if (!isCurrentGeneration(generation) || sourceSwitchRef.current !== token) {
+        captured.getTracks().forEach(track => track.stop());
+        return;
+      }
+      if (!captured.getVideoTracks().some(track => track.readyState === "live")) {
+        captured.getTracks().forEach(track => track.stop());
+        throw new DOMException("Browser capture ended before source replacement", "NotReadableError");
+      }
     } catch (error) {
       if (
         isCurrentGeneration(generation) &&
         sourceSwitchRef.current === token
       ) {
-        if (token.replacingVideo?.readyState === "ended") {
+        if (!streamRef.current && isCapturePermissionFailure(error, "source")) {
+          endSharing({ key: "host.stopNotice" });
+        } else if (!streamRef.current || token.replacingVideo?.readyState === "ended") {
           endSharing({ key: "host.shareEnded" }, true, "source-failed", "bad");
         } else {
           setCaptureError(error, source, "source");
@@ -3246,23 +3439,14 @@ export function HostPage({
       return;
     }
 
-    if (
-      !isCurrentGeneration(generation) ||
-      sourceSwitchRef.current !== token
-    ) {
-      captured.getTracks().forEach((track) => track.stop());
-      return;
-    }
-
     try {
       if (source === "camera") setCameraDevice(deviceId);
-      const reboundPeerIds: string[] = [];
-      const wasNative = nativeModeRef.current;
       if (wasNative) {
         const shareGeneration = shareGenerationRef.current!;
         const audio = createBrowserAudio(captured, source, generation, shareGeneration);
         try {
-          captured = await audio.start();
+          captured = await startBrowserAudio(audio);
+          await nativeRetirement;
           if (!isCurrentShare(generation, shareGeneration) || sourceSwitchRef.current !== token) {
             captured.getTracks().forEach(track => track.stop());
             audio.dispose();
@@ -3277,8 +3461,11 @@ export function HostPage({
         }
         // Permission and audio setup succeeded; only now retire the old source.
         token.replacingVideo = streamRef.current?.getVideoTracks()[0];
+        delete token.retireNative;
         reboundPeerIds.push(...retireNativeSenderPeers());
         disposeNativeShare();
+        const { muted, level } = shareVolumeRef.current;
+        audio.setVolume(muted ? 0 : level);
         hostAudioRef.current = audio;
         audioAvailableRef.current = audio.audioAvailable;
         signalRef.current?.setAudioAvailable(audio.audioAvailable);
@@ -3292,7 +3479,10 @@ export function HostPage({
       }
     } catch (error) {
       if (captured !== streamRef.current) captured.getVideoTracks().forEach(track => track.stop());
-      if (isCurrentGeneration(generation)) setNoticeError(error, "source");
+      if (isCurrentGeneration(generation)) {
+        if (!streamRef.current) endSharing({ key: "host.shareEnded" }, true, "source-failed", "bad");
+        else setNoticeError(error, "source");
+      }
     } finally {
       finishSourceSwitch(token);
     }
@@ -3310,30 +3500,24 @@ export function HostPage({
       failureCode: hostFailureCode(error, action, "camera") });
   }
 
-  async function replaceBrowserStream(captured: MediaStream, generation: number, token: object, reboundPeerIds: string[] = [], rebuildTransport = false): Promise<void> {
+  async function replaceBrowserStream(captured: MediaStream | null, generation: number, token: object, reboundPeerIds: string[] = [], rebuildTransport = false): Promise<void> {
     // The caller retires its operation; this function owns only stream resources.
     const previousStream = streamRef.current;
-    if (!previousStream) {
-      captured.getTracks().forEach((track) => track.stop());
-      setStatusNotice({ key: "host.shareEnded" }, "share-ended", "off");
-      return;
-    }
-
     retiringStreamRef.current = previousStream;
-    const videoChanged = captured.getVideoTracks()[0] !== previousStream.getVideoTracks()[0];
+    const videoChanged = captured?.getVideoTracks()[0] !== previousStream?.getVideoTracks()[0];
     // HostAudio retires source audio; this operation retires replaced video.
-    const retirePrevious = () => previousStream.getVideoTracks().forEach((track) => {
-      if (!captured.getTracks().includes(track)) track.stop();
+    const retirePrevious = () => previousStream?.getVideoTracks().forEach((track) => {
+      if (!captured?.getTracks().includes(track)) track.stop();
     });
     if (videoChanged) invalidateSenderQualityEvidence();
     if (videoChanged && routePolicyRef.current.topologyOptimization) {
       signalRef.current?.send({ type: "reset-sender-quality" });
     }
-    setMediaPaused(captured, sharingPausedRef.current);
+    if (captured) setMediaPaused(captured, sharingPausedRef.current);
     streamRef.current = captured;
     setStream(captured);
     setDetails(captureDetails(hostAudioRef.current?.sourceStream ?? captured, nativeModeRef.current, nativeSourceAudioRef.current));
-    if (videoChanged) watchCaptureEnd(captured, generation);
+    if (videoChanged && captured) watchCaptureEnd(captured, generation);
 
     try {
       if (rebuildTransport) {
@@ -3345,14 +3529,14 @@ export function HostPage({
         }
       }
       const ingress = nativeMediaIngressRef.current;
-      if (ingress) {
+      if (ingress && captured) {
         try {
           if (ingress.hasAudio !== (captured.getAudioTracks().length > 0)) {
             const client = nativeConnection.current;
             if (!client) throw new Error("Native media ingress is unavailable");
             const replacement = new NativeMediaIngress(ingress.shareId, client, () => {
               recoverBrowserFanout(replacement);
-            }, () => qualitySettingsRef.current);
+            }, () => qualitySettingsRef.current, nativeRelayCapacity(MAX_VIEWERS_PER_ROOM_LIMIT, client.health));
             try {
               await replacement.start(captured, qualitySettingsRef.current);
               if (!isCurrentGeneration(generation) || nativeMediaIngressRef.current !== ingress) {
@@ -3380,7 +3564,7 @@ export function HostPage({
         }
       }
       if (!isCurrentGeneration(generation) || sourceSwitchRef.current !== token) {
-        captured.getTracks().forEach((track) => track.stop());
+        captured?.getTracks().forEach((track) => track.stop());
         return;
       }
       const activeSfuRoute = hostSfuRouteRef.current;
@@ -3392,14 +3576,14 @@ export function HostPage({
               return {
                 peerId,
                 peer,
-                replaced: await peer.replaceStream(captured),
+                replaced: captured ? await peer.replaceStream(captured) : false,
               };
             } catch {
               return { peerId, peer, replaced: false };
             }
           }),
         ),
-        provisional?.replaceStream(captured) ?? Promise.resolve(true),
+        captured ? provisional?.replaceStream(captured) ?? Promise.resolve(true) : Promise.resolve(true),
         activeSfuRoute?.replaceStream(captured, rebuildTransport) ?? Promise.resolve(true),
       ]);
 
@@ -3407,7 +3591,7 @@ export function HostPage({
         !isCurrentGeneration(generation) ||
         sourceSwitchRef.current !== token
       ) {
-        captured.getTracks().forEach((track) => track.stop());
+        captured?.getTracks().forEach((track) => track.stop());
         return;
       }
 
@@ -3881,16 +4065,19 @@ export function HostPage({
               </span>
             </>}
           >
-            {stream ? (
+            {stream || nativeActive ? (
               <video ref={videoRef} muted playsInline tabIndex={0}
                 style={{ objectFit: pictureFit }} aria-label={t("host.stageAria")} />
             ) : null}
-            {stream && <PlaybackControls videoRef={videoRef} stream={stream}
-              sharingAudio={{ ...shareVolume, available: nativeActive
+            {(stream || nativeActive) && <PlaybackControls videoRef={videoRef} stream={stream}
+              sharingAudio={{ ...shareVolume, switchingSource, available: nativeActive
                 ? !!nativeConnection.current?.health.nativeMedia.shareVolume : hostAudioRef.current?.commentaryAvailable === true,
                 onChange: changeShareVolume }}
               audioAvailable={audioAvailableRef.current}
-              canPlay={phase === "live" && !nativeSources && !sharingPaused && !previewPlayback.suspended}
+              canPlay={!!stream && phase === "live" && !nativeSources && !sharingPaused && !previewPlayback.suspended &&
+                (!nativeActive || nativeMediaBridgeRef.current?.stream === stream)}
+              onReconnect={nativeActive ? () => { void reconnectNativePreview(); } : undefined}
+              reconnectAvailable={nativeActive && !nativeMediaBridgeRef.current && !switchingSource && !changingQuality}
               theaterMode={theaterMode} onToggleTheater={() => setTheaterMode(value => !value)}
               onPlay={previewPlayback.onPlay}
               onPause={previewPlayback.onPause}
@@ -3913,6 +4100,7 @@ export function HostPage({
                 initialCamera={cameraDevice}
                 activeCameraVideo={hostAudioRef.current?.sourceKind === "camera" ? videoRef.current : null}
                 onNative={startNativeShareFromPicker}
+                changingSource={phase === "live"}
                 onPreview={loadNativeSourcePreview}
                 onRefresh={openCaptureSourcePicker}
                 onCancel={closeCaptureSourcePicker}
@@ -4112,7 +4300,8 @@ export function HostPage({
           />
           <div className="lr-stage-notices" role="status" aria-live="polite">
             {details?.hasSourceAudio === false && stream ? (
-              <Pill icon="speakerOff" label={t("host.noAudio")} comic="no-audio" tone="off" />
+              <Pill icon="speakerOff" label={t("host.noAudio")} comic="no-audio" tone="off"
+                detail={!nativeActive && hostAudioRef.current?.sourceKind === "browser" ? t("host.noBrowserAudioDetail") : undefined} />
             ) : null}
             {hostSfuWarningText ? (
               <Pill icon="alert" label={hostSfuWarningText} comic="warning" />
@@ -4180,21 +4369,32 @@ export function HostPage({
                     voiceProcessing={nativeActive ? undefined : commentaryInput.voiceProcessing}
                     onVoiceProcessing={voiceProcessing => { void changeCommentary(true, { ...commentaryInput, voiceProcessing }); }} /> : null}
               {phase === "live" && nativeActive && nativeSourceSelectionRef.current?.target.kind === "display" &&
-                nativeConnection.current?.health.nativeMedia.microphone && nativeConnection.current.health.nativeMedia.processAudioExclusion ? (
+                nativeConnection.current?.supportsMixedAudio && nativeConnection.current.health.nativeMedia.systemAudio ? (
                 <div className="lr-door-group lr-source-audio-settings">
                   <SwitchItem checked={nativeSourceSelectionRef.current.audio}
                     label={t("host.sourcePicker.systemAudio")} hint={nativeSourceSelectionRef.current.audio ? "hint-stop-audio" : "hint-share-audio"}
                     disabled={switchingSource || changingQuality || sharingPaused}
                     onChange={audio => changeNativeSourceAudio(audio, nativeSourceSelectionRef.current?.excludeAudio)} />
-                  <LiveAudioExclusion load={loadAudioApplications} value={nativeSourceSelectionRef.current.excludeAudio}
+                  {nativeConnection.current.health.nativeMedia.processAudioExclusion && <LiveAudioExclusion load={loadAudioApplications} value={nativeSourceSelectionRef.current.excludeAudio}
                     disabled={!nativeSourceSelectionRef.current.audio || switchingSource || changingQuality || sharingPaused}
-                    onChange={target => changeNativeSourceAudio(true, target)} />
+                    onChange={target => changeNativeSourceAudio(true, target)} />}
                 </div>
               ) : null}
               <AudioBitrateControl value={screenAudioBitrate(advancedQuality.maxAudioBitrate)}
                 max={audioBitrateCeiling} disabled={phase === "starting" || switchingSource}
                 onChange={changeMaxAudioBitrate} />
             </>}
+            sendingCapacity={hostRelaySupported ? {
+              capacity: hostRelayCapacity,
+              minimum: 1,
+              maximum: MAX_VIEWERS_PER_ROOM_LIMIT,
+              available: true,
+              enabled: true,
+              pending: hostRelayPending,
+              disabled: signalStatus !== "connected" || hostRelayPending,
+              onChange: () => {},
+              onCapacityChange: capacity => updateHostRelayCapacity(capacity),
+            } : undefined}
             connection={
               <div className="lr-row-group" role="group" aria-label={t("host.advanced.route")}>
                 {sfuOnly ? <SwitchItem checked disabled locked
@@ -4348,6 +4548,7 @@ export function HostPage({
                     <Btn
                       icon="pencil"
                       cap="common.edit"
+                      collapsibleCaption
                       title="host.nameEdit"
                       hint="hint-rename"
                       onClick={() => {
@@ -4408,17 +4609,8 @@ export function HostPage({
           {room ? (
             <Row label={t("host.policy")}>
               <RowGroup actions>
-                <Btn
-                  icon={copied ? "check" : "link"}
-                  cap="common.copy"
-                  title={copied ? "common.copied" : roomLinkBlocked ? "host.invite.credentialRequired"
-                    : includeInviteCredential ? "host.invite.copy" : "host.invite.copyAddress"}
-                  hint={roomLinkBlocked ? "hint-policy-private" : "hint-copy-invite"}
-                  hintTone={copied ? "live" : roomLinkBlocked ? "warn" : undefined}
-                  hintMotion={copied ? "still" : undefined}
-                  disabled={!roomLink || roomMutating || roomLinkBlocked}
-                  onClick={() => void copyRoomLink()}
-                />
+                <CopyRoomInvite {...{ roomLink, roomLinkBlocked, roomMutating, includeInviteCredential, copied }}
+                  onCopy={() => void copyRoomLink()} />
                 <Btn
                   icon="refresh"
                   cap="host.invite.rotateShort"
@@ -4437,33 +4629,12 @@ export function HostPage({
                   onClick={() => void changeViewerGrant("revoke")}
                 />
               </RowGroup>
-              <div className="lr-invite-field">
-                {roomLink ? (
-                  <Tooltip kind="hint-invite-link" text={roomLink} className="lr-invite-hint">
-                    <input
-                      className="lr-invite-url"
-                      type="text"
-                      dir="ltr"
-                      value={roomLink}
-                      readOnly
-                      spellCheck={false}
-                      aria-label={t(includeInviteCredential ? "host.invite" : "host.invite.address")}
-                      onFocus={(event) => event.currentTarget.select()}
-                    />
-                  </Tooltip>
-                ) : null}
-                <span className="lr-row-group">
-                  <Glyph name="key" size={17} />
-                  <SwitchItem checked={includeInviteCredential} disabled={roomMutating}
-                    label={t("host.invite.includeCredential")} hint="hint-invite-link"
-                    note={t("host.invite.credentialHint")}
-                    onChange={checked => {
-                      copyRoomLinkRequestRef.current = null;
-                      setCopiedRoomLink(null);
-                      setIncludeInviteCredential(checked);
-                    }} />
-                </span>
-              </div>
+              <RoomInviteField {...{ roomLink, roomLinkBlocked, roomMutating, includeInviteCredential }}
+                onCredentialChange={checked => {
+                  copyRoomLinkRequestRef.current = null;
+                  setCopiedRoomLink(null);
+                  setIncludeInviteCredential(checked);
+                }} />
               {roomLinkBlocked ? <Pill icon="lock" tone="warn" comic="hint-policy-private"
                 label={t("host.invite.credentialRequired")} /> : null}
               <span className="lr-divider" aria-hidden="true" />

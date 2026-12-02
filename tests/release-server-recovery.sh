@@ -4,6 +4,24 @@ set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 release_script="$repo_root/deploy/release-server.sh"
 
+# Run the updater's argument parsing before it accesses the deployment filesystem.
+for mode in nginx caddy; do
+  (
+    export PIIK_PUBLIC_ORIGIN=https://release.example
+    if [ "$mode" = caddy ]; then
+      set -- --demo-caddy /descriptor
+      expected_origin=http://127.0.0.1:8787
+    else
+      set -- /descriptor
+      expected_origin=$PIIK_PUBLIC_ORIGIN
+    fi
+    source <(sed '/^upload_root=/,$d' "$release_script")
+    test "$1" = /descriptor
+    test "$proxy_service" = "$mode"
+    test "$old_asset_origin" = "$expected_origin"
+  )
+done
+
 extract_function() {
   awk -v name="$1" '
     $0 == name "() {" { capture = 1 }
@@ -89,7 +107,7 @@ readlink() {
   local path="${!#}"
   if [ "$path" = "$current" ] && [ -f "$current" ]; then
     cat "$current"
-    return
+    return "$?"
   fi
   command readlink "$@"
 }
@@ -97,7 +115,7 @@ readlink() {
 ln() {
   if [ "${1:-}" = '-s' ]; then
     printf '%s\n' "$2" > "$3"
-    return
+    return "$?"
   fi
   command ln "$@"
 }
@@ -105,7 +123,7 @@ ln() {
 mv() {
   if [ "${1:-}" = '-Tf' ]; then
     command mv -f -- "$2" "$3"
-    return
+    return "$?"
   fi
   command mv "$@"
 }
@@ -127,7 +145,7 @@ reset_release() {
 run_recover() {
   local expected="$1" code
   set +e
-  (recover 37) >/dev/null 2>&1
+  (trap 'recover $?' EXIT; exit 37) >/dev/null 2>&1
   code=$?
   set -e
   test "$code" -eq "$expected"
@@ -167,3 +185,71 @@ systemctl_start_fails=1
 set_current "$release"
 run_recover 90
 test -d "$release"
+
+reset_release
+release_owned=0
+stage="$old_release"
+run_recover 90
+test -d "$stage"
+
+
+# The runtime manifest inventories the archive. The verified binary owns the
+# embedded Web bytes, so a same-named response from the proxy must match it.
+manifest="$test_root/runtime.manifest.tsv"
+main_asset='assets/index-test.js'
+public_origin='https://release.example'
+revision='abcdef0123456789abcdef0123456789abcdef01'
+artifact_sha='test-archive'
+manifest_sha='test-manifest'
+health_ready=200
+cutover_start=100
+firewall_before='test-firewall'
+cutover_since='test-time'
+printf 'only package files are inventoried\n' > "$manifest"
+
+curl() {
+  case "$*" in
+    *"http://127.0.0.1:8787/$main_asset") printf 'verified embedded script\n' ;;
+    *"$public_origin/$main_asset") printf '%s\n' "$public_asset" ;;
+    *) return 22 ;;
+  esac
+}
+
+journalctl() { return 0; }
+
+run_asset_postflight() {
+  local code=0 log="$test_root/postflight.log"
+  set +e
+  (
+    set -Eeuo pipefail
+    source <(sed -n '/^trap .*recover/,/^$/p' "$release_script")
+    source <(sed -n '/^test -z.*journalctl/,$p' "$release_script")
+  ) > "$log" 2>&1
+  code=$?
+  set -e
+  cat "$log"
+  return "$code"
+}
+
+reset_release
+release_owned=1
+cutover_started=1
+set_current "$release"
+public_asset='verified embedded script'
+run_asset_postflight
+test "$(readlink -f -- "$current")" = "$release"
+test -d "$release"
+
+reset_release
+release_owned=1
+cutover_started=1
+set_current "$release"
+public_asset='stale public script with the same name'
+set +e
+(run_asset_postflight)
+postflight_status=$?
+set -e
+test "$postflight_status" -eq 1
+test "$(readlink -f -- "$current")" = "$old_release"
+test ! -e "$release"
+printf 'Embedded Web postflight success and rollback verified\n'

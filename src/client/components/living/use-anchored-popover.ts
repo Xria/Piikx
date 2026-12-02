@@ -5,9 +5,10 @@ import { useSurfaceDocument } from "../../ui/panel-window";
 // menu beside its anchor, within the document displaying it.
 export function useAnchoredPopover(
   trigger: RefObject<HTMLElement | null>, panel: RefObject<HTMLElement | null>,
-  { side = "below", align = "end", maxHeight = Infinity, minVisibleHeight = Infinity, enabled = true }: {
+  { side = "below", align = "end", maxHeight = Infinity, minVisibleHeight = Infinity, enabled = true,
+    closeWhenAnchorClipped = false }: {
     side?: "above" | "below"; align?: "end" | "center";
-    maxHeight?: number; minVisibleHeight?: number; enabled?: boolean;
+    maxHeight?: number; minVisibleHeight?: number; enabled?: boolean; closeWhenAnchorClipped?: boolean;
   } = {},
 ) {
   const ownerDocument = useSurfaceDocument();
@@ -31,21 +32,23 @@ export function useAnchoredPopover(
       const left = (viewport?.offsetLeft ?? 0) + 8, top = (viewport?.offsetTop ?? 0) + 8;
       const right = left + (viewport?.width ?? view.innerWidth) - 16;
       const bottom = top + (viewport?.height ?? view.innerHeight) - 16;
-      if (!anchor.getClientRects().length || rect.bottom < top || rect.top > bottom || rect.right < left || rect.left > right) {
+      const anchorOutside = rect.bottom < top || rect.top > bottom || rect.right < left || rect.left > right;
+      // A keyboard can cover the anchor while its popover still owns input.
+      // Keep that editing surface placed in view; a removed trigger still closes it.
+      if (!anchor.getClientRects().length || (anchorOutside && (closeWhenAnchorClipped || !menu.contains(menu.ownerDocument.activeElement)))) {
         menu.hidePopover();
         return;
       }
       const above = Math.max(0, rect.top - top - 8), below = Math.max(0, bottom - rect.bottom - 8);
-      // Measure against the viewport, not the previous side's constrained size.
+      // Expanding the live scrollport to measure content would clamp its scroll offset.
       menu.style.maxWidth = `${right - left}px`;
-      menu.style.maxHeight = `${Math.min(maxHeight, bottom - top)}px`;
       const height = Math.min(menu.scrollHeight, maxHeight);
       // Scrollable palettes can prefer their requested side without requiring
       // every row to fit; compact menus retain the full-content threshold.
       const preferredHeight = Math.min(height, minVisibleHeight);
       const openAbove = side === "above" ? above >= preferredHeight || above > below : below < preferredHeight && above > below;
       const beside = openAbove ? above : below;
-      menu.style.maxHeight = `${Math.min(maxHeight, beside >= preferredHeight ? beside : bottom - top)}px`;
+      menu.style.maxHeight = `${Math.min(maxHeight, bottom - top, beside >= preferredHeight ? beside : bottom - top)}px`;
       menu.classList.toggle("is-above", openAbove);
       const x = align === "center" ? rect.left + (rect.width - menu.offsetWidth) / 2 : rect.right - menu.offsetWidth;
       menu.style.left = `${Math.max(left, Math.min(x, right - menu.offsetWidth))}px`;
@@ -60,14 +63,22 @@ export function useAnchoredPopover(
       frame = view.requestAnimationFrame(place);
     };
     reposition.current = schedule;
-    const observer = new ResizeObserver(schedule);
+    const observer = new view.ResizeObserver(schedule);
+    // A scrollport can clip the trigger while it is still within the viewport.
+    const visibility = closeWhenAnchorClipped ? new view.IntersectionObserver(entries => {
+      if (entries.at(-1)?.isIntersecting === false && menu.matches(":popover-open")) menu.hidePopover();
+    }) : null;
     const toggled = () => {
       observer.disconnect();
+      visibility?.disconnect();
       view.cancelAnimationFrame(frame);
       if (!menu.matches(":popover-open")) return;
       place(); observer.observe(menu);
       const anchor = trigger.current;
-      if (anchor) observer.observe(anchor);
+      if (anchor) {
+        observer.observe(anchor);
+        visibility?.observe(anchor);
+      }
       const parentPopover = anchor?.closest("[popover]");
       if (parentPopover) observer.observe(parentPopover);
     };
@@ -82,6 +93,7 @@ export function useAnchoredPopover(
     return () => {
       reposition.current = null;
       observer.disconnect();
+      visibility?.disconnect();
       view.cancelAnimationFrame(frame);
       menu.removeEventListener("beforetoggle", schedule);
       menu.removeEventListener("toggle", toggled);
@@ -90,5 +102,5 @@ export function useAnchoredPopover(
       viewport?.removeEventListener("resize", schedule);
       viewport?.removeEventListener("scroll", schedule);
     };
-  }, [trigger, panel, side, align, maxHeight, minVisibleHeight, enabled, ownerDocument]);
+  }, [trigger, panel, side, align, maxHeight, minVisibleHeight, enabled, closeWhenAnchorClipped, ownerDocument]);
 }

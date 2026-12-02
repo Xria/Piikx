@@ -54,6 +54,7 @@ const REQUEST_TIMEOUT_MS = 8_000;
 interface NativeDiscoveryOptions {
   waitForPermission?: boolean;
   signal?: AbortSignal;
+  port?: number;
 }
 
 export function isLoopbackPage(): boolean {
@@ -79,7 +80,7 @@ interface PendingRequest<T = unknown> {
   schema: z.ZodType<T>;
   resolve: (value: T) => void;
   reject: (error: Error) => void;
-  timer: number | null;
+  retire: () => void;
 }
 
 export interface NativeShareInput {
@@ -132,22 +133,22 @@ export async function discoverNativeHealth(
 }
 
 /** A local approval address is not permission to use native media. */
-export async function discoverNativeConnect(signal?: AbortSignal): Promise<string | null> {
+export async function discoverNativeConnect(options: NativeDiscoveryOptions = {}): Promise<{ url: URL; port: number } | null> {
   return discoverNative("connect-discovery", body => {
-    const { connectURL } = nativeConnectSchema.parse(body);
+    const { connectURL, port } = nativeConnectSchema.parse(body);
     const url = new URL(connectURL);
     if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port ||
         url.username || url.password || url.pathname !== "/client" || url.search || url.hash) {
       throw new Error("Invalid local App approval address");
     }
     url.searchParams.set("site", window.location.origin);
-    return url.toString();
-  }, { signal });
+    return { url, port };
+  }, options);
 }
 
 async function discoverNative<T>(
   path: "health" | "connect-discovery", read: (body: unknown) => T,
-  { waitForPermission = true, signal }: NativeDiscoveryOptions,
+  { waitForPermission = true, signal, port }: NativeDiscoveryOptions,
 ): Promise<T | null> {
   if (signal?.aborted) return null;
   const permission = await localPermission();
@@ -168,7 +169,7 @@ async function discoverNative<T>(
     if (awaitingPermission) permission.addEventListener("change", permissionChanged);
     permissionChanged();
     // An explicit launch stays with its App even when another approved App is faster.
-    const selectedPort = clientRuntimePort();
+    const selectedPort = port ?? clientRuntimePort();
     const ports = selectedPort === null ? Array.from({
       length: NATIVE_CLIENT_PORT_END - NATIVE_CLIENT_PORT_START + 1,
     }, (_, index) => NATIVE_CLIENT_PORT_START + index) : [selectedPort];
@@ -242,8 +243,8 @@ export class NativeClient {
     socket.addEventListener("message", (event) =>
       this.handleMessage(event.data),
     );
-    socket.addEventListener("close", () => this.handleClose());
-    socket.addEventListener("error", () => this.handleClose());
+    socket.addEventListener("close", event => this.handleClose("socket-close", event));
+    socket.addEventListener("error", () => this.handleClose("socket-error"));
   }
 
   static async connect(options?: NativeDiscoveryOptions): Promise<NativeClient | null> {
@@ -311,20 +312,20 @@ export class NativeClient {
     await this.request("ping", {}, pongResponseSchema);
   }
 
-  async captureOptions(): Promise<NativeAdapter[]> {
+  async captureOptions(signal?: AbortSignal): Promise<NativeAdapter[]> {
     const response = await this.request(
       "capture-options",
       {},
-      captureOptionsResponseSchema,
+      captureOptionsResponseSchema, undefined, undefined, signal,
     );
     return response.adapters;
   }
 
-  async sources(): Promise<NativeCaptureTarget[]> {
+  async sources(signal?: AbortSignal): Promise<NativeCaptureTarget[]> {
     const response = await this.request(
       "list-sources",
       {},
-      sourceListResponseSchema,
+      sourceListResponseSchema, undefined, undefined, signal,
     );
     return response.sources;
   }
@@ -358,7 +359,7 @@ export class NativeClient {
         ...(singleOutput && this.health.nativeMedia.singleOutput ? { singleOutput } : {}),
         ...(excludeAudio ? { excludeAudio } : {}),
         // Keep a stable output for source-audio toggles during sharing.
-        ...(this.health.nativeMedia.microphone || this.health.nativeMedia.shareVolume ? { microphoneMixing: true } : {}),
+        ...(this.supportsMixedAudio ? { microphoneMixing: true } : {}),
         ...(this.health.nativeMedia.remoteInput ? { remoteInput: true } : {}),
         ...(this.health.nativeMedia.captureBorderControl ? { showCaptureBorder } : {}),
         ...(this.health.nativeMedia.sourceCancellation ? { reportSourceCancellation: true } : {}),
@@ -384,6 +385,10 @@ export class NativeClient {
     if (response.shareId !== shareId) {
       throw new Error("Native share identity changed");
     }
+  }
+
+  get supportsMixedAudio(): boolean {
+    return Boolean(this.health.nativeMedia.microphone || this.health.nativeMedia.shareVolume);
   }
 
   private validateAudioExclusion(target: NativeCaptureTarget | undefined): void {
@@ -697,9 +702,9 @@ export class NativeClient {
     );
   }
 
-  async microphones(): Promise<{ id: string; label: string }[]> {
+  async microphones(signal?: AbortSignal): Promise<{ id: string; label: string }[]> {
     if (!this.health.nativeMedia.microphone) throw new Error("Piik App microphone is unavailable");
-    return (await this.request("list-microphones", {}, microphoneListResponseSchema)).devices;
+    return (await this.request("list-microphones", {}, microphoneListResponseSchema, undefined, undefined, signal)).devices;
   }
 
   async setMicrophone(shareId: string, enabled: boolean, volume: number, deviceId = ""): Promise<void> {
@@ -788,7 +793,9 @@ export class NativeClient {
     schema: z.ZodType<T>,
     timeoutMs: number | null = REQUEST_TIMEOUT_MS,
     onRequested?: () => void,
+    signal?: AbortSignal,
   ): Promise<T> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
     if (this.closed || this.socket.readyState !== WebSocket.OPEN) {
       return Promise.reject(new NativeRequestError("unavailable", type));
     }
@@ -796,11 +803,20 @@ export class NativeClient {
     const began = performance.now();
     const details = { type, requestId: id };
     return new Promise<T>((resolveRequest, rejectRequest) => {
+      const retire = () => {
+        this.pending.delete(id);
+        if (timer !== null) window.clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+      };
+      const abort = () => {
+        retire();
+        rejectRequest(signal?.reason);
+      };
       const timer =
         timeoutMs === null
           ? null
           : window.setTimeout(() => {
-              this.pending.delete(id);
+              retire();
               debugEvent("native", "request-timeout", { ...details, durationMs: performance.now() - began });
               rejectRequest(new NativeRequestError("timeout", type));
             }, timeoutMs);
@@ -815,8 +831,9 @@ export class NativeClient {
           debugError("native", "request-failed", error, { ...details, durationMs: performance.now() - began });
           rejectRequest(error);
         },
-        timer,
+        retire,
       });
+      signal?.addEventListener("abort", abort, { once: true });
       try {
         debugEvent("native", "request", { ...details, requested: fields, timeoutMs });
         this.socket.send(
@@ -828,8 +845,7 @@ export class NativeClient {
           }),
         );
       } catch (error) {
-        if (timer !== null) window.clearTimeout(timer);
-        this.pending.delete(id);
+        retire();
         debugError("native", "request-failed", error, { ...details, durationMs: performance.now() - began });
         rejectRequest(new NativeRequestError("send-failed", type, { cause: error }));
         return;
@@ -851,8 +867,7 @@ export class NativeClient {
     if (id) {
       const pending = this.pending.get(id);
       if (!pending) return;
-      this.pending.delete(id);
-      if (pending.timer !== null) window.clearTimeout(pending.timer);
+      pending.retire();
       const failure = requestFailedResponseSchema.safeParse(value);
       if (failure.success) {
         if (failure.data.code === "source-canceled") {
@@ -889,9 +904,11 @@ export class NativeClient {
     }
   }
 
-  private handleClose(): void {
+  private handleClose(trigger: "socket-close" | "socket-error" | "protocol-failure", event?: CloseEvent): void {
     if (this.closed) return;
-    debugEvent("native", "closed");
+    debugEvent("native", "closed", { trigger, visibility: document.visibilityState,
+      ...(event ? { code: event.code, wasClean: event.wasClean } : {}),
+    });
     this.closed = true;
     this.rejectPending();
     this.listeners.clear();
@@ -904,15 +921,14 @@ export class NativeClient {
     if (this.socket.readyState < WebSocket.CLOSING) {
       this.socket.close(1008, "invalid Client message");
     }
-    this.handleClose();
+    this.handleClose("protocol-failure");
   }
 
   private rejectPending(): void {
     for (const request of this.pending.values()) {
-      if (request.timer !== null) window.clearTimeout(request.timer);
+      request.retire();
       request.reject(new NativeRequestError("disconnected", request.operation));
     }
-    this.pending.clear();
   }
 }
 

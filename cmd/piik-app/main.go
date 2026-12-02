@@ -10,10 +10,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 
 	"github.com/TNTcraftHIM/Piik/internal/app"
+	"github.com/TNTcraftHIM/Piik/internal/processsignal"
 )
 
 func main() {
@@ -37,6 +36,7 @@ func run(args []string) int {
 	flags.BoolVar(&options.Debug, "debug", false, "save opt-in App diagnostics to rotated files")
 	flags.StringVar(&options.LogDir, "log-dir", "", "diagnostic directory (overrides PIIK_LOG_DIR)")
 	flags.StringVar(&options.CaptureProcess, "capture-process", "", "path to the platform native capture process")
+	flags.StringVar(&options.PublicOrigin, "public-origin", "", "fixed HTTPS origin for an externally forwarded --link")
 	flags.StringVar(&options.TunnelProcess, "tunnel-process", "", "path to the packaged public tunnel process")
 	flags.StringVar(&options.ConfigPath, "config", "", "path to the App configuration file")
 	flags.StringVar(&options.LANAddress, "lan-address", "", "LAN IPv4 address used in Local invitations")
@@ -49,7 +49,7 @@ func run(args []string) int {
 	}
 	options.DisableBrowser = os.Getenv("PIIK_CLIENT_GATE_NO_BROWSER") == "true"
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := processsignal.NotifyContext(context.Background())
 	defer stop()
 	if options.DisableBrowser {
 		go func() {

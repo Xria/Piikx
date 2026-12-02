@@ -72,6 +72,75 @@ describe("opt-in Browser diagnostics", () => {
     await vi.advanceTimersByTimeAsync(300_000);
     expect(requestTicket).not.toHaveBeenCalled();
   });
+
+  it("exports numeric long-frame attribution and only measures callback gaps within one visible interval", async () => {
+    const page = browser();
+    const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    vi.stubGlobal("document", doc);
+    const request = vi.fn<(callback: FrameRequestCallback) => number>(() => 1);
+    const cancel = vi.fn();
+    Object.assign(page, { requestAnimationFrame: request, cancelAnimationFrame: cancel });
+    const disconnect = vi.fn(), observe = vi.fn();
+    vi.stubGlobal("PerformanceObserver", class {
+      static supportedEntryTypes = ["long-animation-frame"];
+      observe = observe;
+      disconnect = disconnect;
+      takeRecords = () => [{ startTime: 25, duration: 85, styleAndLayoutStart: 99, layoutDuration: 0,
+        scripts: [{ duration: 60, sourceURL: "private-script-path" }] }];
+    });
+    const debug = await import("../src/client/lib/debug");
+    const release = debug.installBrowserDebug();
+    const tick = (time: number) => request.mock.calls.at(-1)![0](time);
+    tick(20);
+    tick(90);
+    doc.visibilityState = "hidden";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    doc.visibilityState = "visible";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    tick(700);
+    const report = JSON.parse(await debug.exportBrowserDebug());
+    const samples = report.events.filter((entry: { scope: string }) => entry.scope === "performance");
+    expect(samples.map((entry: { details: object }) => entry.details)).toEqual([
+      { startElapsedMs: expect.any(Number), durationMs: 70 },
+      { startElapsedMs: expect.any(Number), durationMs: 85, attributedScripts: 1, attributedScriptMs: 60,
+        styleAndLayoutStartElapsedMs: expect.any(Number), styleDurationMs: null, layoutDurationMs: 0 },
+    ]);
+    release?.();
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(observe).toHaveBeenCalledWith({ type: "long-animation-frame" });
+    expect(JSON.parse(await debug.exportBrowserDebug()).events).toHaveLength(report.events.length);
+  });
+
+  it("records native video frame counters while retaining track facts when statistics are unavailable", async () => {
+    browser();
+    const debug = await import("../src/client/lib/debug");
+    const { debugTrack } = await import("../src/client/lib/debug-webrtc");
+    const nativeStats = Object.create({
+      get deliveredFrames() { return 40; },
+      get discardedFrames() { return 2; },
+      get totalFrames() { return 42; },
+    });
+    for (const [id, stats] of [["source", nativeStats], ["unsupported", undefined], ["unavailable", null]] as const) {
+      const track = { id, kind: "video", readyState: "live", enabled: true, muted: false, contentHint: "motion",
+        getSettings: () => ({ width: 1920, height: 1080, frameRate: 30 }), getConstraints: () => ({}) };
+      if (stats !== undefined) Object.defineProperty(track, "stats", { get: () => stats });
+      debugTrack(track as unknown as MediaStreamTrack, { senderTrackId: "generated-track" });
+    }
+    const exported = await debug.exportBrowserDebug();
+    const tracks = JSON.parse(exported).events.map((event: { details: object }) => event.details);
+    expect(tracks).toEqual([
+      expect.objectContaining({ trackId: "source", senderTrackId: "generated-track",
+        videoFrameStats: { deliveredFrames: 40, discardedFrames: 2, totalFrames: 42 } }),
+      expect.objectContaining({ trackId: "unsupported", senderTrackId: "generated-track", enabled: true,
+        settings: { width: 1920, height: 1080, frameRate: 30 } }),
+      expect.objectContaining({ trackId: "unavailable", senderTrackId: "generated-track", enabled: true,
+        settings: { width: 1920, height: 1080, frameRate: 30 } }),
+    ]);
+    expect(tracks[1]).not.toHaveProperty("videoFrameStats");
+    expect(tracks[2]).not.toHaveProperty("videoFrameStats");
+  });
+
   it("exports validated Native capture failure codes through the existing event recorder", async () => {
     browser();
     const debug = await import("../src/client/lib/debug");

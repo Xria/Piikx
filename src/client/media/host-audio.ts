@@ -1,6 +1,7 @@
 import type { BrowserCaptureSource } from "./quality";
 import { audioInputConstraints } from "./audio-capture";
 import { MicrophoneInput } from "./microphone-input";
+import { acquireMediaStream } from "./capture-stream";
 
 export interface CommentaryInput { deviceId: string; volume: number; voiceProcessing: boolean }
 
@@ -14,7 +15,7 @@ export class HostAudio {
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private microphone: MicrophoneInput | null = null;
   private microphoneNode: MediaStreamAudioSourceNode | null = null;
-  private microphoneRequest = 0;
+  private microphoneRequest: AbortController | null = null;
   private closed = false;
   constructor(private source: MediaStream, private kind: BrowserCaptureSource = "browser",
     private availabilityChanged: (available: boolean) => void = () => {},
@@ -31,7 +32,9 @@ export class HostAudio {
   }
   // Install one audio track before publishing, even when the selected picture
   // has no sound. Input changes never replace the transport's output track.
-  async start(): Promise<MediaStream> {
+  async start(signal?: AbortSignal): Promise<MediaStream> {
+    signal?.throwIfAborted();
+    let abort: (() => void) | undefined;
     try {
       const context = this.context = new AudioContext();
       this.destination = context.createMediaStreamDestination();
@@ -40,11 +43,20 @@ export class HostAudio {
       this.gain.gain.value = this.volume;
       this.gain.connect(this.destination);
       this.connectSource();
-      await context.resume();
+      const resumed = context.resume();
+      if (signal) await Promise.race([resumed, new Promise<never>((_, reject) => {
+        abort = () => reject(signal.reason);
+        signal.addEventListener("abort", abort, { once: true });
+        if (signal.aborted) abort();
+      })]);
+      else await resumed;
     } catch {
       // Commentary is optional. A failed graph must not retire a valid picture
       // or source sound; this share continues with its original audio track.
       this.closeGraph();
+      signal?.throwIfAborted();
+    } finally {
+      if (abort) signal?.removeEventListener("abort", abort);
     }
     if (this.closed) throw new Error("Shared audio has stopped");
     return this.output();
@@ -63,21 +75,22 @@ export class HostAudio {
     }
   }
   async setMicrophone(enabled: boolean, settings: CommentaryInput): Promise<void> {
-    const request = ++this.microphoneRequest;
+    this.microphoneRequest?.abort();
+    this.microphoneRequest = null;
     if (!enabled) { this.clearMicrophone(); return; }
     if (!this.context || !this.destination || this.closed) throw new Error("Shared audio is unavailable");
+    const request = this.microphoneRequest = new AbortController();
     const context = new AudioContext();
     let stream: MediaStream | undefined, input: MicrophoneInput | undefined;
     try {
-      const resumed = context.resume().then(() => true, () => false);
-      await this.context.resume();
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { ...audioInputConstraints(settings.voiceProcessing),
-        ...(settings.deviceId ? { deviceId: { exact: settings.deviceId } } : {}) }, video: false });
+      const resumed = Promise.all([context.resume(), this.context.resume()]).then(() => true, () => false);
+      stream = await acquireMediaStream(() => navigator.mediaDevices.getUserMedia({ audio: { ...audioInputConstraints(settings.voiceProcessing),
+        ...(settings.deviceId ? { deviceId: { exact: settings.deviceId } } : {}) }, video: false }), request.signal);
       if (!await resumed) throw new Error("Microphone audio could not start");
-      if (this.closed || request !== this.microphoneRequest) return;
+      request.signal.throwIfAborted();
       if (!stream.getAudioTracks().some(track => track.readyState === "live")) throw new Error("No live microphone");
       input = new MicrophoneInput(stream, context, settings.volume, () => {
-        if (this.microphone === input) { ++this.microphoneRequest; this.clearMicrophone(); }
+        if (this.microphone === input) { this.microphoneRequest?.abort(); this.clearMicrophone(); }
       });
       const node = this.context.createMediaStreamSource(input.stream);
       node.connect(this.gain!);
@@ -87,8 +100,10 @@ export class HostAudio {
       previousNode?.disconnect(); previousInput?.close();
       this.microphoneChanged(true); this.reportAvailability();
     } catch (error) {
-      input?.close(); throw error;
+      input?.close();
+      if (!request.signal.aborted) throw error;
     } finally {
+      if (this.microphoneRequest === request) this.microphoneRequest = null;
       if (!input) { stream?.getTracks().forEach(track => track.stop()); void context.close().catch(() => {}); }
     }
   }
@@ -119,7 +134,7 @@ export class HostAudio {
   }
   dispose(): void {
     if (this.closed) return;
-    this.closed = true; ++this.microphoneRequest;
+    this.closed = true; this.microphoneRequest?.abort(); this.microphoneRequest = null;
     this.unwatchSource();
     this.clearMicrophone(); this.closeGraph();
     this.source.getAudioTracks().forEach(track => track.stop());

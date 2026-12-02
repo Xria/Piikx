@@ -15,6 +15,50 @@ import (
 
 const staticNotFoundBody = `{"error":"Not found"}`
 
+func TestViteBundleRevalidation(t *testing.T) {
+	for _, name := range []string{"assets/index-A_B-c012.js", "assets/index-X_1-2345.css"} {
+		handler := staticHandler(fstest.MapFS{name: {Data: bytes.Repeat([]byte("x"), 4096)}}, staticNotFound)
+		tag := `W/"` + strings.TrimPrefix(name, "assets/") + `"`
+		for _, test := range []struct {
+			name, encoding, ifNoneMatch, byteRange, ifRange string
+			status                                          int
+			contentEncoding, contentRange                   string
+			bodyLength                                      int
+		}{
+			{"gzip", "gzip", "", "", "", 200, "gzip", "", -1},
+			{"identity", "identity", "", "", "", 200, "", "", 4096},
+			{"gzip revalidation", "gzip", tag, "", "", 304, "", "", 0},
+			{"identity revalidation", "identity", tag, "", "", 304, "", "", 0},
+			{"range", "gzip", "", "bytes=0-9", "", 206, "", "bytes 0-9/4096", 10},
+			{"weak If-Range", "identity", "", "bytes=0-9", tag, 200, "", "", 4096},
+		} {
+			t.Run(name+"/"+test.name, func(t *testing.T) {
+				request := httptest.NewRequest("GET", "/"+name, nil)
+				request.Header.Set("Accept-Encoding", test.encoding)
+				request.Header.Set("If-None-Match", test.ifNoneMatch)
+				request.Header.Set("Range", test.byteRange)
+				request.Header.Set("If-Range", test.ifRange)
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, request)
+				if response.Code != test.status || (test.bodyLength >= 0 && response.Body.Len() != test.bodyLength) {
+					t.Fatalf("status %d, body length %d", response.Code, response.Body.Len())
+				}
+				for header, want := range map[string]string{
+					"Cache-Control":    "private, max-age=31536000, immutable",
+					"ETag":             tag,
+					"Vary":             "Accept-Encoding",
+					"Content-Encoding": test.contentEncoding,
+					"Content-Range":    test.contentRange,
+				} {
+					if got := response.Header().Get(header); got != want {
+						t.Errorf("%s = %q, want %q", header, got, want)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestStaticCompressionKeepsNegotiationAndServeContentSemantics(t *testing.T) {
 	body := strings.Repeat("const application = 'owned fixture';\n", 100)
 	assets := fstest.MapFS{}
@@ -30,6 +74,8 @@ func TestStaticCompressionKeepsNegotiationAndServeContentSemantics(t *testing.T)
 	}{
 		{"/", "GET", "gzip", "", 200, true, len(body)},
 		{"/app.js", "GET", "br, gzip", "", 200, true, len(body)},
+		{"/app.js", "GET", "*", "", 200, true, len(body)},
+		{"/app.js", "GET", "gzip;q=0, *", "", 200, false, len(body)},
 		{"/app.mjs", "GET", "zstd, gzip", "", 200, true, len(body)},
 		{"/app.css", "GET", "gzip", "", 200, true, len(body)},
 		{"/app.js", "GET", "gzip;q=0", "", 200, false, len(body)},
@@ -111,6 +157,7 @@ func staticFixture() fs.FS {
 		"index.html":               filled(100),
 		"assets/app.js":            filled(20),
 		"assets/app.css":           filled(15),
+		"app-AbCd1234.js":          filled(20),
 		"third-party-licenses.txt": filled(21),
 		"favicon.svg":              filled(41),
 		"fonts/inter.woff2":        filled(300),
@@ -147,6 +194,8 @@ func TestStaticHandlerMatchesSirv(t *testing.T) {
 		{method: "GET", path: "/room/1234", status: 200, contentType: html, contentLength: "100", bodyLength: 100},
 		{method: "GET", path: "/assets/app.js", status: 200, contentType: "text/javascript", contentLength: "20", bodyLength: 20},
 		{method: "GET", path: "/assets/app.css", status: 200, contentType: "text/css", contentLength: "15", bodyLength: 15},
+		{method: "GET", path: "/app-AbCd1234.js", status: 200, contentType: "text/javascript", contentLength: "20", bodyLength: 20},
+		{method: "GET", path: "/assets/missing-AbCd1234.js", status: 404, contentType: "application/json; charset=utf-8", bodyLength: len(staticNotFoundBody)},
 		{method: "GET", path: "/third-party-licenses.txt", status: 200, contentType: "text/plain", contentLength: "21", bodyLength: 21},
 		{method: "GET", path: "/favicon.svg", status: 200, contentType: "image/svg+xml", contentLength: "41", bodyLength: 41},
 		{method: "GET", path: "/fonts/inter.woff2", status: 200, contentType: "font/woff2", contentLength: "300", bodyLength: 300},
@@ -245,6 +294,59 @@ func TestStaticHandlerRefusesTraversal(t *testing.T) {
 		if recorder.Code != http.StatusNotFound {
 			t.Errorf("GET %s: status = %d, want 404", target, recorder.Code)
 		}
+	}
+}
+
+func TestMissingDocumentUsesAppShell(t *testing.T) {
+	const shell = `<html><script src="/assets/app.js"></script></html>`
+	handler := staticHandler(fstest.MapFS{"index.html": {Data: []byte(shell)}}, staticNotFound)
+	for _, tc := range []struct {
+		name, method, path, accept, mode string
+		wantDocument                     bool
+	}{
+		{"navigation", "GET", "/old.html", "text/html,application/xhtml+xml,*/*;q=0.8", "navigate", true},
+		{"older browser", "GET", "/old.html", "text/html", "", true},
+		{"head", "HEAD", "/old.html", "text/html", "navigate", true},
+		{"script", "GET", "/assets/old.js", "*/*", "cors", false},
+		{"fetch", "GET", "/old.html", "text/html", "cors", false},
+		{"html refused", "GET", "/old.html", "text/html;q=0,*/*", "navigate", false},
+		{"post", "POST", "/old.html", "text/html", "navigate", false},
+		{"well-known", "GET", "/.well-known/old.html", "text/html", "navigate", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(tc.method, tc.path, nil)
+			request.Header.Set("Accept", tc.accept)
+			if tc.mode != "" {
+				request.Header.Set("Sec-Fetch-Mode", tc.mode)
+			}
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404", recorder.Code)
+			}
+			if !tc.wantDocument {
+				if recorder.Body.String() != staticNotFoundBody {
+					t.Errorf("response body = %q, want JSON 404", recorder.Body.String())
+				}
+				return
+			}
+			wantBody := shell
+			if tc.method == "HEAD" {
+				wantBody = ""
+			}
+			if got := recorder.Body.String(); got != wantBody {
+				t.Errorf("response body = %q, want %q", got, wantBody)
+			}
+			for header, want := range map[string]string{
+				"Content-Type": "text/html;charset=utf-8", "Cache-Control": "no-store",
+				"Content-Length": strconv.Itoa(len(shell)), "X-Content-Type-Options": "nosniff",
+				"Referrer-Policy": "no-referrer",
+			} {
+				if got := recorder.Header().Get(header); got != want {
+					t.Errorf("%s = %q, want %q", header, got, want)
+				}
+			}
+		})
 	}
 }
 

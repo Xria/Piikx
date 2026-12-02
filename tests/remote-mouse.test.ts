@@ -5,6 +5,7 @@ import ts from "typescript";
 import { expect, it, vi } from "vitest";
 import { PLAYER_CONTROLS_IDLE_MS } from "../src/client/ui/control-timing";
 import { REMOTE_TOUCH_HOLD_MS } from "../src/client/remote-control/touchpad";
+import { RemoteDirectionPad } from "../src/client/components/living/RemoteDirectionPad";
 
 // Exercise the actual component callbacks without adding a DOM runtime. Native
 // click generation and pointer capture ordering still require Browser acceptance.
@@ -18,16 +19,17 @@ const executable = ts.transpileModule(`${component.getText(source)}\nRemoteMouse
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
 
-type Element = { props: Record<string, any> };
+type Element = { type: unknown; props: Record<string, any> };
 type Slot = { value?: any; deps?: readonly unknown[]; cleanup?: () => void };
 function mouse(left = 100, touchMode: "direct" | "trackpad" = "direct") {
+  let virtualSticksEnabled = true;
   const slots: Slot[] = [], effects: (() => void)[] = [];
   let index = 0, tree: Element;
   const listeners = new Map<string, () => void>();
   const owner = { hidden: false, activeElement: null,
     addEventListener: (type: string, callback: () => void) => listeners.set(type, callback),
     removeEventListener: (type: string) => listeners.delete(type),
-    defaultView: { addEventListener: vi.fn(), removeEventListener: vi.fn() } };
+    defaultView: new EventTarget() };
   const layer = { clientWidth: 400, clientHeight: 300 };
   const positionRef = { current: layer };
   const widget = { offsetLeft: left, offsetTop: 100, offsetWidth: 44, offsetHeight: 56,
@@ -58,14 +60,20 @@ function mouse(left = 100, touchMode: "direct" | "trackpad" = "direct") {
       if (changed(current.deps, deps)) { current.deps = deps; current.value = callback; }
       return current.value;
     },
-    useEffect: effect, useLayoutEffect: effect, Glyph: () => null,
+    useEffectEvent: (callback: () => void) => {
+      const current = slot();
+      current.value = callback;
+      return () => current.value();
+    },
+    useEffect: effect, useLayoutEffect: effect, Glyph: () => null, RemoteDirectionPad,
   });
   const nodes = (element: Element): Element[] => [element, ...[element.props.children].flat(Infinity)
     .filter((child): child is Element => Boolean(child && typeof child === "object" && "props" in child)).flatMap(nodes)];
   const find = (name: string) => nodes(tree).find(node => node.props.className?.split(" ").includes(name))!;
+  const onStickMouse = vi.fn();
   const render = () => {
     index = 0;
-    tree = renderComponent({ pointer, positionRef, touchMode, pointAt: () => ({ x: .25, y: .3 }) });
+    tree = renderComponent({ pointer, positionRef, touchMode, virtualSticksEnabled, onStickMouse, pointAt: () => ({ x: .25, y: .3 }) });
     find("lr-remote-mouse-widget").props.ref.current = widget;
     find("lr-remote-mouse-mini").props.ref.current = mini;
     effects.splice(0).forEach(callback => callback());
@@ -74,6 +82,8 @@ function mouse(left = 100, touchMode: "direct" | "trackpad" = "direct") {
   const event = (x = 0, y = 0) => ({ pointerId: 1, button: 0, clientX: x, clientY: y,
     currentTarget: { setPointerCapture: vi.fn() }, preventDefault() {}, stopPropagation() {} });
   return { pointer, widget, owner, listeners, find, render, event,
+    sticks: () => nodes(tree).filter(node => node.type === RemoteDirectionPad),
+    setVirtualSticksEnabled: (enabled: boolean) => { virtualSticksEnabled = enabled; render(); },
     setTouchMode: (next: typeof touchMode) => { touchMode = next; render(); },
     expanded: () => !find("lr-remote-mouse-shell").props.inert,
     docked: () => find("lr-remote-mouse-widget").props["data-docked"],
@@ -95,6 +105,18 @@ it("retains the compact trackpad option while the full mouse is minimized", () =
     view.setTouchMode("direct");
     expect(view.find("lr-remote-touch-cursor")).toBeUndefined();
     expect(view.pointer.setMode).toHaveBeenLastCalledWith("direct");
+  } finally { view.dispose(); }
+});
+
+it("removes both virtual sticks without changing the compact trackpad", () => {
+  const view = mouse(100, "trackpad");
+  try {
+    expect(view.sticks()).toHaveLength(2);
+    view.setVirtualSticksEnabled(false);
+    expect(view.sticks()).toHaveLength(0);
+    expect(view.find("lr-remote-touch-cursor")).toBeDefined();
+    view.setVirtualSticksEnabled(true);
+    expect(view.sticks()).toHaveLength(2);
   } finally { view.dispose(); }
 });
 
@@ -181,7 +203,7 @@ it("retains a shared button until its final contact ends and releases remaining 
   } finally { view.dispose(); }
 });
 
-it("tucks only an idle edge mini and cancels the timer on interaction, expansion, hiding and disposal", () => {
+it("parks the idle mini after blur or hiding and keeps the expanded touch mouse open", () => {
   vi.useFakeTimers();
   const view = mouse(0);
   try {
@@ -191,17 +213,40 @@ it("tucks only an idle edge mini and cancels the timer on interaction, expansion
     view.find("lr-remote-mouse").props.onPointerUp(view.event());
     view.find("lr-remote-mouse-mini").props.onClick({ detail: 1 }); view.render();
     expect(view.expanded()).toBe(true); expect(vi.getTimerCount()).toBe(0);
+    view.owner.defaultView.dispatchEvent(new Event("blur"));
+    vi.advanceTimersByTime(PLAYER_CONTROLS_IDLE_MS); view.render();
+    expect(view.expanded()).toBe(true);
     view.find("lr-remote-mouse-minimize").props.onClick(); view.render();
     vi.advanceTimersByTime(PLAYER_CONTROLS_IDLE_MS); view.render(); expect(view.docked()).toBe("left");
     view.find("lr-remote-mouse-mini").props.onPointerDown(view.event());
     view.find("lr-remote-mouse").props.onPointerMove(view.event(10, 0));
+    view.render();
+    view.widget.style.setProperty.mockClear();
+    view.find("lr-remote-mouse").props.onPointerMove(view.event(20, 0));
+    expect(view.widget.style.setProperty).toHaveBeenCalled();
     view.find("lr-remote-mouse").props.onPointerUp(view.event(10, 0)); view.render();
     expect(vi.getTimerCount()).toBe(1);
+    view.owner.defaultView.dispatchEvent(new Event("blur"));
+    expect(vi.getTimerCount()).toBe(1);
     view.owner.hidden = true; view.listeners.get("visibilitychange")?.();
-    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(PLAYER_CONTROLS_IDLE_MS); view.render();
+    expect(view.docked()).toBe("left");
     view.dispose();
     const pending = mouse(0);
     expect(vi.getTimerCount()).toBe(1); pending.dispose(); expect(vi.getTimerCount()).toBe(0);
+  } finally { view.dispose(); vi.useRealTimers(); }
+});
+
+it.each(["onPointerCancel", "onLostPointerCapture"])("tucks the idle mini after %s", end => {
+  vi.useFakeTimers();
+  const view = mouse(0);
+  try {
+    view.find("lr-remote-mouse-mini").props.onPointerDown(view.event());
+    view.find("lr-remote-mouse").props[end](view.event());
+    vi.advanceTimersByTime(PLAYER_CONTROLS_IDLE_MS);
+    view.render();
+    expect(view.docked()).toBe("left");
+    expect(view.pointer.button).not.toHaveBeenCalled();
   } finally { view.dispose(); vi.useRealTimers(); }
 });
 

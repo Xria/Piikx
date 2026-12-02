@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
+import { RemoteDirectionPad } from "./RemoteDirectionPad";
 import { REMOTE_TOUCH_HOLD_MS, type RemoteTouchpad } from "../../remote-control/touchpad";
 import type { PicturePoint } from "../../media/video-geometry";
 import type { RoomPreferences } from "../../lib/room-preferences";
@@ -26,12 +27,27 @@ type MouseMode = "mini" | "expanded" | "left" | "right" | "top" | "bottom";
 type MouseContact = { x: number; y: number; moved: boolean; kind: "widget" | "pointer"; button?: 0 | 2 };
 type MouseWheel = { id: number; x: number; y: number; phase: "pending" | "scroll" | "middle"; timer: ReturnType<typeof setTimeout> | null };
 
-export function RemoteMouse({ pointer, positionRef, pointAt, touchMode }: {
+export function RemoteMouse({ pointer, positionRef, pointAt, touchMode, mapping = "keyboard", virtualSticksEnabled, touchOnlySticks, onLeftStick, onRightStick, onStickMouse, readStickPositions, onStickPositionChange }: {
+  virtualSticksEnabled: boolean;
+  touchOnlySticks?: boolean;
+  readStickPositions?(): RoomPreferences["stickPositions"];
+  onStickPositionChange?(side: "left" | "right", position: { x: number; y: number }): void;
+  mapping?: "keyboard" | "gamepad";
+  onLeftStick?: (x: number, y: number) => void;
+  onRightStick?: (x: number, y: number) => void;
+  onStickMouse?: (x: number, y: number) => void;
   pointer: RemoteTouchpad; positionRef: RefObject<HTMLDivElement | null>;
   pointAt: (clientX: number, clientY: number) => PicturePoint | null;
   touchMode: RoomPreferences["remoteTouchMode"];
 }) {
   const { t } = useCopy();
+
+  const [leftOpen, setLeftOpen] = useState(false);
+  const [rightOpen, setRightOpen] = useState(false);
+
+  const useKeys = mapping === "keyboard" || !onLeftStick;
+  const direction = useCallback((x: number, y: number) => pointer.direction(x, y), [pointer]);
+  const rightStick = useKeys ? onStickMouse : onRightStick;
   const owner = useSurfaceDocument();
   const id = useId();
   const [mode, setMode] = useState<MouseMode>("mini");
@@ -41,9 +57,9 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode }: {
   const wheel = useRef<MouseWheel | null>(null);
   const widget = useRef<HTMLDivElement>(null);
   const mini = useRef<HTMLButtonElement>(null);
-  const focusMini = useRef(false);
+  const leftButton = useRef<HTMLButtonElement>(null);
+  const focusTarget = useRef<"mini" | "expanded" | null>(null);
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const suppressClick = useRef(false);
   const heldButtons = () => [...contacts.current.values()].flatMap(contact => contact.button === undefined ? [] : [contact.button]);
   const syncHeld = () => setHeld([...heldButtons(), ...(wheel.current?.phase === "middle" ? [1] : [])]);
   const finishWheel = useCallback((cancelled: boolean) => {
@@ -64,11 +80,11 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode }: {
     clearIdle();
     const layer = positionRef.current, element = widget.current;
     if (!layer || !element || contacts.current.size || mini.current?.matches(":focus-visible")) return;
-    const side = element.offsetLeft <= 14 ? "left"
-      : element.offsetLeft + element.offsetWidth >= layer.clientWidth - 14 ? "right"
-      : element.offsetTop <= 14 ? "top"
-      : element.offsetTop + element.offsetHeight >= layer.clientHeight - 14 ? "bottom" : null;
-    if (side) idle.current = setTimeout(() => {
+    const sides = [["left", element.offsetLeft], ["right", layer.clientWidth - element.offsetLeft - element.offsetWidth],
+      ["top", element.offsetTop], ["bottom", layer.clientHeight - element.offsetTop - element.offsetHeight]] as const;
+    const [side] = sides.reduce((nearest, edge) => edge[1] < nearest[1] ? edge : nearest);
+    idle.current = setTimeout(() => {
+      if (contacts.current.size || mini.current?.matches(":focus-visible")) return;
       idle.current = null;
       element.style.setProperty(side === "left" || side === "right" ? "--mouse-x" : "--mouse-y",
         side === "left" || side === "top" ? "0%" : "100%");
@@ -85,9 +101,6 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode }: {
   };
   const release = useCallback(() => {
     clearIdle();
-    for (const contact of contacts.current.values()) {
-      if (contact.kind === "widget" && contact.moved) suppressClick.current = true;
-    }
     for (const button of new Set(heldButtons())) pointer.button(button, false);
     finishWheel(true);
     widget.current?.removeAttribute("data-dragging");
@@ -99,25 +112,32 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode }: {
     pointer.refresh();
   }, [pointer, expanded, touchMode]);
   useLayoutEffect(() => {
-    if (mode === "mini") {
-      if (focusMini.current) { mini.current?.focus({ preventScroll: true }); focusMini.current = false; }
-      park();
+    if (focusTarget.current === mode) {
+      const target = mode === "expanded" ? leftButton.current : mini.current;
+      target?.focus({ preventScroll: true });
+      focusTarget.current = null;
     }
+    if (mode === "mini") park();
     return clearIdle;
   }, [mode, owner, park, clearIdle]);
+  const onInactive = useEffectEvent(() => {
+    release();
+    if (mode === "mini") park();
+  });
   useEffect(() => {
     if (!owner) return;
-    const hidden = () => { if (owner.hidden) release(); };
-    owner.defaultView?.addEventListener("blur", release);
+    const hidden = () => { if (owner.hidden) onInactive(); };
+    owner.defaultView?.addEventListener("blur", onInactive);
     owner.addEventListener("visibilitychange", hidden);
     return () => {
-      owner.defaultView?.removeEventListener("blur", release);
+      owner.defaultView?.removeEventListener("blur", onInactive);
       owner.removeEventListener("visibilitychange", hidden);
       release();
     };
   }, [release, owner]);
   const expand = () => {
     const bounds = widget.current?.getBoundingClientRect();
+    if (mini.current?.matches(":focus")) focusTarget.current = "expanded";
     release();
     pointer.setMode("mouse", bounds ? pointAt(bounds.left, bounds.top) : null);
     setMode("expanded");
@@ -128,7 +148,7 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode }: {
       element.style.setProperty("--mouse-x", `${element.offsetLeft / layer.clientWidth * 100}%`);
       element.style.setProperty("--mouse-y", `${element.offsetTop / layer.clientHeight * 100}%`);
     }
-    release(); pointer.setMode(touchMode); focusMini.current = true; setMode("mini");
+    release(); pointer.setMode(touchMode); focusTarget.current = "mini"; setMode("mini");
   };
   const finish = (id: number, cancelled = false) => {
     const current = contacts.current.get(id);
@@ -137,8 +157,8 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode }: {
       if (current.button !== undefined && !heldButtons().includes(current.button)) pointer.button(current.button, false);
       if (current.kind === "widget") {
         widget.current?.removeAttribute("data-dragging");
-        suppressClick.current = current.moved || cancelled;
-        if (current.moved && !cancelled) park();
+        if (!current.moved && !cancelled) expand();
+        else if (mode === "mini") park();
       }
     }
     if (wheel.current?.id === id) finishWheel(cancelled);
@@ -150,6 +170,7 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode }: {
     return true;
   };
   const button = (value: 0 | 2, className: string) => <button type="button" className={className}
+    ref={value === 0 ? leftButton : undefined}
     aria-label={t(value === 0 ? "remote.mouseLeft" : "remote.mouseRight")}
     aria-pressed={held.includes(value)}
     onPointerDown={event => {
@@ -173,8 +194,9 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode }: {
         const dx = event.clientX - current.x, dy = event.clientY - current.y;
         if (!current.moved && Math.hypot(dx, dy) <= 4) return;
         current.moved = true; current.x = event.clientX; current.y = event.clientY;
-        if (current.kind === "widget") moveWidget(dx, dy);
-        else pointer.moveBy(dx, dy);
+        if (current.kind === "widget") {
+          moveWidget(dx, dy); setMode("mini");
+        } else pointer.moveBy(dx, dy);
       } else if (wheel.current?.id === event.pointerId) {
         const current = wheel.current;
         const dx = event.clientX - current.x, dy = event.clientY - current.y;
@@ -187,7 +209,7 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode }: {
       }
     }}
     onPointerUp={event => { event.stopPropagation(); finish(event.pointerId); }}
-    onPointerCancel={event => { event.stopPropagation(); release(); }}
+    onPointerCancel={event => { event.stopPropagation(); finish(event.pointerId, true); }}
     onLostPointerCapture={event => { event.stopPropagation(); finish(event.pointerId, true); }}
     onMouseDown={event => event.stopPropagation()} onMouseUp={event => event.stopPropagation()}
     onMouseMove={event => event.stopPropagation()}
@@ -204,25 +226,33 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode }: {
     onFocus={event => event.stopPropagation()}
     onBlur={event => {
       event.stopPropagation();
-      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) release();
+      if (event.relatedTarget !== event.currentTarget.parentElement && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+        release();
+        if (mode === "mini") park();
+      }
     }}>
+    {virtualSticksEnabled && <RemoteDirectionPad touchOnly={touchOnlySticks} keyboard={useKeys} open={leftOpen} toggleOpen={() => setLeftOpen(!leftOpen)}
+      readPosition={() => readStickPositions?.().left} onPositionChange={position => onStickPositionChange?.("left", position)}
+      onMove={useKeys ? direction : onLeftStick} />}
+    {virtualSticksEnabled && rightStick && <RemoteDirectionPad right touchOnly={touchOnlySticks} keyboard={useKeys} open={rightOpen} toggleOpen={() => setRightOpen(!rightOpen)}
+      readPosition={() => readStickPositions?.().right} onPositionChange={position => onStickPositionChange?.("right", position)}
+      onMove={rightStick} />}
     {(expanded || touchMode === "trackpad") && <svg className="lr-remote-touch-cursor" viewBox="0 0 24 28" aria-hidden="true">
       <path d="M2 2v21l6-6 5 9 4-2-5-9h9Z" />
     </svg>}
     <div ref={widget} className={`lr-remote-mouse-widget${expanded ? " is-expanded" : ""}`}
       data-docked={mode !== "mini" && !expanded ? mode : undefined}>
-      <button ref={mini} type="button" className="lr-remote-mouse-mini" aria-expanded={expanded}
+      <button ref={mini} onFocus={clearIdle} type="button" className="lr-remote-mouse-mini" aria-expanded={expanded}
         aria-controls={id} aria-label={t("remote.mouseExpand")} aria-description={t("remote.mouseReposition")}
         inert={expanded} aria-hidden={expanded}
         onPointerDown={event => {
           if (contacts.current.size || !capture(event)) return;
-          clearIdle(); suppressClick.current = false; setMode("mini");
+          clearIdle();
           contacts.current.set(event.pointerId, { x: event.clientX, y: event.clientY, moved: false, kind: "widget" });
           widget.current?.setAttribute("data-dragging", "");
         }}
         onClick={event => {
-          if (suppressClick.current && event.detail > 0) { suppressClick.current = false; return; }
-          expand();
+          if (event.detail === 0) expand();
         }}
         onKeyDown={event => {
           const dx = event.key === "ArrowLeft" ? -10 : event.key === "ArrowRight" ? 10 : 0;

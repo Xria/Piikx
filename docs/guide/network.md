@@ -2,36 +2,37 @@
 
 English · [简体中文](./network.zh-CN.md) · [Troubleshooting](./troubleshooting.md)
 
-Use this page when **the page opens, but picture or voice will not connect**.
-Choose the relevant check:
+If you can open the room but can’t see your friend’s stream, see [No picture after joining a room](./no-media-route.md). If you have already tried another browser or network, choose the situation that matches yours.
 
-- **Campus/work network, or the same invite works on a hotspot:** [connection options](#campus-networks-and-strict-nat).
-- If Windows native sharing cannot reach an outside Viewer with Clash TUN enabled, [choose a native P2P interface](#windows-app-and-clash-tun).
 - **The same invite works in another browser:** [browser restrictions](#browser-webrtc-restrictions).
+- **The same invitation works on a hotspot.** [What to do when your usual network blocks the stream](#campus-networks-and-strict-nat)
+- **Native Windows sharing cannot reach an outside Viewer with Clash TUN on:** [choose a native P2P interface](#windows-app-and-clash-tun).
+- **Friends in another location cannot reach your local invitation:** [connect through a virtual LAN](#optional-a-virtual-lan).
 - **Logs mention STUN, or you manage the router:** [discovery and router checks](#stun-ipv6-and-router-checks).
-- **Using Tailscale, ZeroTier or UU:** [virtual LAN steps](#optional-a-virtual-lan).
 
-Web pages and chat use a separate connection from picture and sound.
-For media failures, check WebRTC UDP and the route options below.
+If a [public-invitation page will not open](./troubleshooting.md#public-invitation-fails-or-shows-1033)
+or [video plays but blurs or stutters](./troubleshooting.md#the-picture-is-blurry-or-keeps-freezing), follow that symptom instead.
+
+Web pages and chat use a separate connection from picture and sound:
 
 ![The Host and friend access the site for web and chat; picture and sound use a separate direct or forwarded media connection.](../assets/guide/network-paths.en.svg)
 
-If the [invitation page will not open](./troubleshooting.md#public-invitation-fails-or-shows-1033),
-or [video already plays but blurs or stutters](./troubleshooting.md#picture-blurs-stutters-or-stops), start with that symptom instead.
-
 ## Campus networks and strict NAT
 
-**Open the same invitation on a phone hotspot first.** If it works there but not
-on the original network, investigate that network's shared gateway or firewall.
+**For a public invitation, try opening the same link on a phone hotspot.** If you can watch there, keep using the hotspot or ask the person who manages your usual network for help.
 
 For regular use, choose an option that fits your group:
 
-- **You have a Piik site:** ask its operator to [enable server media forwarding (SFU)](../operations/self-hosting.md#optional-media-fallback). The Host turns off **Privacy mode** so forwarding can be tried if direct connections fail. For App capture, [approve the new site](./getting-started.md#use-app-with-an-existing-site), then send its invitation.
-- **Everyone can install a networking tool:** use the [virtual LAN steps](#optional-a-virtual-lan) below with the App's **Local room**.
-- **The required connections are blocked:** use an available network or ask its administrator to review access.
+- **You have a Piik site:** ask its operator to confirm that picture and sound forwarding is enabled. The Host turns off **Privacy mode** on that site, starts sharing, and sends the new room invitation. Piik can try forwarding through the site if a direct connection fails. [Site setup](../operations/self-hosting.md#optional-media-fallback) · [Use the App with an existing site](./getting-started.md#use-app-with-an-existing-site)
+- **No usable forwarding site, and direct media still will not connect:** a [virtual LAN](#optional-a-virtual-lan) offers another path. Everyone joins the same virtual network, then uses the App's **Local room**.
 
-> **Media requires UDP.** `demo.piik.tv` and App **Public invite** use P2P-only media.
-> SFU forwarding requires a site with that feature enabled and a reachable UDP endpoint.
+<details>
+<summary>For site administrators · Media forwarding</summary>
+
+**Media requires UDP.** `demo.piik.tv` and App **Public invite** use P2P-only media.
+SFU forwarding requires a site with that feature enabled and a reachable UDP endpoint.
+
+</details>
 
 ## Windows App and Clash TUN
 
@@ -47,15 +48,13 @@ If the connection still fails, [collect the App, Host browser and Viewer browser
 
 ## Browser WebRTC restrictions
 
-Browser WebRTC settings, VPNs and privacy extensions can block media UDP,
-including the browser-to-App connection on the same computer.
-
-1. Open the same invitation in a browser profile with default settings and no relevant privacy extensions.
-2. If it works, check **WebRTC** or **IP-leak protection** in the original browser and restore a policy that allows WebRTC UDP.
-3. Reload Piik and retry sharing or viewing. School/company-managed settings need an administrator's review.
+1. Open the same invitation in another browser. If the picture appears, you can keep watching there.
+2. To keep using your original browser, try a fresh profile with default settings. If that works, check the privacy extensions in your original profile. If neither browser shows the picture, try a public invitation on a phone hotspot. For a local invitation, keep both devices on the same LAN or virtual LAN.
 
 <details>
-<summary>Chrome / Vivaldi settings</summary>
+<summary>Advanced · Chrome and Vivaldi privacy settings</summary>
+
+Browser or VPN policies can block picture connections, including capture through App on the same computer. Check **WebRTC** or **IP-leak protection** in the original profile. For a school or work device, ask the administrator.
 
 `disable_non_proxied_udp` restricts UDP that does not use a proxy. Compare with
 the browser default. Chrome extensions may control this policy without a visible
@@ -115,37 +114,32 @@ and [double NAT](https://www.tp-link.com/us/support/faq/3113/).
 
 ## Optional: a virtual LAN
 
-A virtual LAN connects devices in different places, so you can share through
-Piik App's **Local room**. The tool must provide reachable virtual IPv4 addresses
-and carry both web traffic and WebRTC UDP; acceleration limited to one game does
-not suffice. Choose a tool available to everyone in your group:
+Friends in different places can use a virtual LAN to connect their devices and share with Piik App’s **Local room**. Choose a tool with a LAN networking mode that everyone can join.
 
 - **[Tailscale](https://tailscale.com/docs/how-to/quickstart):** install it on each device and invite friends to the same private network (*tailnet*). In Piik, select the Host's Tailscale IPv4 address (`100.x.y.z`).
 - **[ZeroTier](https://docs.zerotier.com/quickstart/):** join the same network ID on each device, then authorize those devices in its management console. In Piik, select the Host's assigned virtual IPv4 address.
 - **[UU (Chinese guide)](https://uu.163.com/blog/lan-multiplayer-guide-net.html):** use the general-purpose LAN option and join the same room. In Piik, select the Host's UU virtual IPv4 address.
+- **[Oray 蒲公英 (Chinese guide)](https://service.oray.com/question/10258.html):** install the client on the computer and phone, then join the same peer network. Allow the phone's VPN request; friends can join with their own [member credentials](https://service.oray.com/question/36199.html). In Piik, select the Host computer's virtual IPv4 address from the member list.
 
 ![Virtual LAN in three steps: join the same virtual network, choose its address in Local room, then send the complete invitation and confirm the certificate.](../assets/guide/virtual-lan.en.svg)
 
 1. **Join the same network.** The Host and friends run the tool and join the same virtual LAN.
-2. **Host selects its address.** In the updated Piik App, choose **Local room**, expand **Local invitation address**, select the tool's virtual IP, then enter the room and share.
-3. **Send the complete invitation.** Friends open the HTTPS invitation on that virtual IP. On first access, [confirm the local certificate](./troubleshooting.md#local-https-certificate-warning) with the Host before entering. Do not send `localhost` or only a room code.
-4. **Check picture and sound.** Everyone keeps the networking tool running; the Host also keeps Piik App running. If the virtual IP changes, the Host selects the new address and sends a new invitation.
+2. **The Host chooses an address in Piik.** Find your own device’s IPv4 address in the networking tool. Open Piik App, choose **Local room**, expand **Local invitation address**, and select the matching address. Enter the room and start sharing. The example below uses `192.0.2.30`.
+
+   ![The Local invitation address field shows the selected example virtual adapter and its IPv4 address.](../assets/guide/virtual-lan-address.en.png#gh-light-mode-only)
+   ![The Local invitation address field shows the selected example virtual adapter and its IPv4 address.](../assets/guide/virtual-lan-address.en.dark.png#gh-dark-mode-only)
+
+3. **Send the complete invitation.** The Host copies the full HTTPS invitation from Piik and sends it to friends. The link should contain the virtual IPv4 address just selected. Friends open the link and confirm the certificate with the Host before entering for the first time. [Confirm the local certificate](./troubleshooting.md#local-https-certificate-warning)
+4. **Ask a friend to try it.** They should see the shared picture and hear any sound the Host chose to share. Everyone keeps the networking tool running, and the Host keeps Piik App open. If the virtual IP changes, the Host selects the new address and sends a new invitation.
 
 If something fails, start with the first failing step:
 
 - **Page will not open:** check [local invitations and firewall permissions](./troubleshooting.md#local-invitation-will-not-open) for that virtual network.
-- **Page opens, media will not connect:** check that the tool carries media UDP and review [browser WebRTC settings](#browser-webrtc-restrictions).
+- **The page opens but the picture won’t play.** Ask the Host to [allow Piik’s UDP media through their firewall](./troubleshooting.md#local-invitation-will-not-open). Check that everyone joined using the tool’s general LAN mode and that it carries UDP between devices. If the picture still won’t play, check [WebRTC settings in the browser](#browser-webrtc-restrictions).
 - **Microphone or remote control is unavailable:** use the App-generated HTTPS invitation, confirm its certificate, then check [browser permissions](./troubleshooting.md#microphone-or-remote-controls-are-unavailable). Supporting browsers can use these features without a public tunnel, just as on an ordinary LAN.
 
 Join only with trusted friends.
 
-<details>
-<summary>Use frp with an existing server</summary>
-
-For administrators with a public server, the [frp recipe](../operations/self-hosting.md#optional-forward-an-existing-server-with-frp)
-forwards an existing site's web and SFU endpoints through frps. Configure both
-web and media forwarding.
-
-</details>
+To give an App or Server a fixed public invitation address, use a managed or self-hosted tunnel. [frp and SakuraFrp guide](./frp.md)
 
 If the issue persists, [collect reports](./troubleshooting.md#reporting-a-problem) from the same attempt.

@@ -169,8 +169,11 @@ void ValidateCodecReadback(ICodecAPI* codec,
                            const VideoProfile& profile = kDefaultVideoProfile);
 void ForceKeyFrame(ICodecAPI* codec);
 ComPtr<IMFSample> CreateCallerOutputSample(const MFT_OUTPUT_STREAM_INFO& info);
-ComPtr<IMFSample> PullOutput(IMFTransform* transform,
-                            const MFT_OUTPUT_STREAM_INFO& info);
+// h264_profile is the value SetOutputType accepted; output changes keep it.
+ComPtr<IMFSample> PullOutput(const SelectedTransform& selected,
+                             MFT_OUTPUT_STREAM_INFO& info,
+                             const VideoProfile& profile,
+                             UINT32 h264_profile);
 ComPtr<IMFSample> CreateSurfaceSample(ID3D11Texture2D* texture,
                                       LONGLONG timestamp100ns,
                                       LONGLONG duration100ns);
@@ -224,6 +227,7 @@ class LiveEncoder final : public VideoEncoder {
   SelectedTransform selected_;
   MftEventReader events_;
   VideoProfile profile_;
+  UINT32 h264_profile_ = eAVEncH264VProfile_High;
   MFT_OUTPUT_STREAM_INFO output_info_ = {};
   UINT32 input_requests_ = 0;
   std::optional<std::string> profile_level_id_;

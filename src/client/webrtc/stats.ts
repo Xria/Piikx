@@ -21,6 +21,7 @@ type QualityLimitationDurations = Record<
 
 export interface StatsAccumulator {
   mediaId: string | null;
+  codecId: string | null;
   ssrc: number | null;
   trackIdentifier: string | null;
   lossSourceId: string | null;
@@ -44,9 +45,11 @@ export interface StatsAccumulator {
   previousVideoJitterBufferEmittedCount: number | null;
   previousQualityLimitationDurations: QualityLimitationDurations | null;
   audioMediaId: string | null;
+  audioCodecId: string | null;
   audioSsrc: number | null;
   audioTrackIdentifier: string | null;
   audioLossSourceId: string | null;
+  audioLossReportTimestamp: number | null;
   audioBytes: number | null;
   audioTimestamp: number | null;
   previousAudioPacketsReceived: number | null;
@@ -230,6 +233,7 @@ export function captureMetrics(
 export function createStatsAccumulator(): StatsAccumulator {
   return {
     mediaId: null,
+    codecId: null,
     ssrc: null,
     trackIdentifier: null,
     lossSourceId: null,
@@ -253,9 +257,11 @@ export function createStatsAccumulator(): StatsAccumulator {
     previousVideoJitterBufferEmittedCount: null,
     previousQualityLimitationDurations: null,
     audioMediaId: null,
+    audioCodecId: null,
     audioSsrc: null,
     audioTrackIdentifier: null,
     audioLossSourceId: null,
+    audioLossReportTimestamp: null,
     audioBytes: null,
     audioTimestamp: null,
     previousAudioPacketsReceived: null,
@@ -266,6 +272,20 @@ export function createStatsAccumulator(): StatsAccumulator {
     previousAudioConcealedSamples: null,
     previousAudioConcealmentEvents: null,
   };
+}
+
+// RTCP defines fractionLost over its own report interval. Consume each report
+// once, independently of local RTP sampling and the companion media's feedback.
+function remotePacketLossPercent(
+  report: StatsRecord | null,
+  previousTimestamp: number | null,
+  sameSource: boolean,
+): number | null {
+  const timestamp = numberValue(report, "timestamp");
+  const fraction = numberValue(report, "fractionLost");
+  return sameSource && timestamp !== null && previousTimestamp !== null &&
+    timestamp > previousTimestamp && fraction !== null && fraction >= 0 && fraction <= 1
+    ? fraction * 100 : null;
 }
 
 function intervalDelta(
@@ -470,11 +490,19 @@ function mediaRecord(
   return narrowed.length === 1 ? narrowed[0]! : null;
 }
 
-export function decodedVideoFrames(
+export function decodedVideoFrameSamples(
   report: RTCStatsReport,
   selector: StatsMediaSelector | null = null,
-): number | null {
-  return numberValue(mediaRecord(report, "receive", selector), "framesDecoded");
+): Array<{ id: string; framesDecoded: number | null }> {
+  const samples: Array<{ id: string; framesDecoded: number | null }> = [];
+  report.forEach((raw) => {
+    const record = raw as StatsRecord;
+    if (record.type !== "inbound-rtp" || record.kind !== "video" || record.isRemote === true) return;
+    if (selector?.trackIdentifier != null && stringValue(record, "trackIdentifier") !== selector.trackIdentifier) return;
+    if (selector?.rid != null && stringValue(record, "rid") !== selector.rid) return;
+    samples.push({ id: record.id, framesDecoded: numberValue(record, "framesDecoded") });
+  });
+  return samples;
 }
 
 export function maxEncodedVideoFrames(
@@ -706,6 +734,7 @@ export function collectConnectionMetricsFromReport(
         : "unknown";
 
   const mediaId = media?.id ?? null;
+  const codecId = stringValue(media, "codecId");
   const ssrc = numberValue(media, "ssrc");
   const trackIdentifier = media
     ? mediaTrackIdentifier(report, media, direction)
@@ -718,6 +747,7 @@ export function collectConnectionMetricsFromReport(
   const sameMedia =
     mediaId !== null &&
     mediaId === previous.mediaId &&
+    codecId === previous.codecId &&
     ssrc === previous.ssrc &&
     trackIdentifier === previous.trackIdentifier;
   const sameLossSource =
@@ -734,7 +764,6 @@ export function collectConnectionMetricsFromReport(
   const packetsSent = numberValue(media, "packetsSent");
   const packetsReceived = numberValue(lossSource, "packetsReceived");
   const packetsLost = numberValue(lossSource, "packetsLost");
-  const fractionLost = numberValue(remoteInbound, "fractionLost");
   const totalEncodeTime = numberValue(media, "totalEncodeTime");
   const totalDecodeTime = numberValue(media, "totalDecodeTime");
   const framesDropped = numberValue(media, "framesDropped");
@@ -837,19 +866,9 @@ export function collectConnectionMetricsFromReport(
     previous.previousPacketsLost,
     sampleWindowMs !== null && sameLossSource,
   );
-  // RTCP already defines fractionLost over its own report interval. Consume a
-  // report once instead of mixing that remote interval with local send deltas.
-  const senderPacketLossPercent =
-    direction === "send" &&
-    sameLossSource &&
-    lossReportTimestamp !== null &&
-    previous.lossReportTimestamp !== null &&
-    lossReportTimestamp > previous.lossReportTimestamp &&
-    fractionLost !== null &&
-    fractionLost >= 0 &&
-    fractionLost <= 1
-      ? fractionLost * 100
-      : null;
+  const senderPacketLossPercent = direction === "send"
+    ? remotePacketLossPercent(remoteInbound, previous.lossReportTimestamp, sameLossSource)
+    : null;
   const intervalFramesDecoded =
     direction === "receive"
       ? intervalDelta(
@@ -915,6 +934,7 @@ export function collectConnectionMetricsFromReport(
     sampleWindowMs !== null,
   );
   previous.mediaId = mediaId;
+  previous.codecId = codecId;
   previous.ssrc = ssrc;
   previous.trackIdentifier = trackIdentifier;
   previous.lossSourceId = lossSourceId;
@@ -961,14 +981,17 @@ export function collectConnectionMetricsFromReport(
       : null;
   const audioLossSource = direction === "send" ? audioRemoteInbound : audio;
   const audioMediaId = audio?.id ?? null;
+  const audioCodecId = stringValue(audio, "codecId");
   const audioSsrc = numberValue(audio, "ssrc");
   const audioTrackIdentifier = audio
     ? mediaTrackIdentifier(report, audio, direction)
     : null;
   const audioLossSourceId = audioLossSource?.id ?? null;
+  const audioLossReportTimestamp = numberValue(audioLossSource, "timestamp");
   const sameAudio =
     audioMediaId !== null &&
     audioMediaId === previous.audioMediaId &&
+    audioCodecId === previous.audioCodecId &&
     audioSsrc === previous.audioSsrc &&
     audioTrackIdentifier === previous.audioTrackIdentifier;
   const sameAudioLossSource =
@@ -987,6 +1010,9 @@ export function collectConnectionMetricsFromReport(
     audioTimestamp > previous.audioTimestamp
       ? audioTimestamp - previous.audioTimestamp
       : null;
+  const audioSenderPacketLossPercent = direction === "send"
+    ? remotePacketLossPercent(audioRemoteInbound, previous.audioLossReportTimestamp, sameAudioLossSource)
+    : null;
   const audioPacketsReceived = numberValue(audioLossSource, "packetsReceived");
   const audioPacketsLost = numberValue(audioLossSource, "packetsLost");
   const audioJitterBufferDelay = numberValue(audio, "jitterBufferDelay");
@@ -1053,9 +1079,11 @@ export function collectConnectionMetricsFromReport(
       ? audioEstimatedPlayoutTimestamp - videoEstimatedPlayoutTimestamp
       : null;
   previous.audioMediaId = audioMediaId;
+  previous.audioCodecId = audioCodecId;
   previous.audioSsrc = audioSsrc;
   previous.audioTrackIdentifier = audioTrackIdentifier;
   previous.audioLossSourceId = audioLossSourceId;
+  previous.audioLossReportTimestamp = audioLossReportTimestamp;
   previous.audioBytes = audioBytes;
   previous.audioTimestamp = audioTimestamp;
   previous.previousAudioPacketsReceived = audioPacketsReceived;
@@ -1143,10 +1171,8 @@ export function collectConnectionMetricsFromReport(
     codecProfile: codecEvidence.profile,
     codecParameters: codecEvidence.parameters,
     audioBitrateKbps,
-    audioPacketLossPercent: packetLossPercentFromDeltas(
-      audioPacketsReceivedDelta,
-      audioPacketsLostDelta,
-    ),
+    audioPacketLossPercent: direction === "send" ? audioSenderPacketLossPercent
+      : packetLossPercentFromDeltas(audioPacketsReceivedDelta, audioPacketsLostDelta),
     audioJitterMs:
       numberValue(audioLossSource, "jitter") !== null
         ? numberValue(audioLossSource, "jitter")! * 1_000

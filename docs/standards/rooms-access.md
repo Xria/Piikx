@@ -104,6 +104,10 @@ existing invitations or clear a recipient's valid authorization. The ordinary
 room address retains the server-provided site and room path; it follows site
 access and code-entry rules. An invite-only room has no ordinary-address entry.
 
+The invitation QR code is generated locally from the same selected link,
+including its fragment. Credential choice, rotation and revocation update it
+with the copied link; no external QR service receives the invitation.
+
 Code-only admission is independent of invitations:
 
 - `open` admits a site-authorized Viewer by room code;
@@ -204,6 +208,10 @@ Changing the source, stopping sharing, authorization loss or route retirement
 releases the corresponding grants and held input. Reconnection requires a new grant.
 Preparing a source replacement preserves the current source's authorization;
 failed preparation or cancellation does not retire a still-active source.
+Viewers apply valid control-state transitions even with unfamiliar platform,
+reason or additional status descriptions. An unavailable update retires local
+input and request intent. State, mode and request/grant identifiers keep their
+validation.
 An individual input execution failure drops that operation and preserves the
 grant. Failed key/button releases remain owned cleanup; only releases are retried,
 never presses, movement or text. Missing current target geometry suspends input

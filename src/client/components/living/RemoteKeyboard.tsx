@@ -1,14 +1,14 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { RemoteInputEvent } from "../../remote-control/input-session";
-import { REMOTE_TEXT_BYTES, type RemoteInputPlatform } from "../../remote-control/protocol";
+import { REMOTE_TEXT_BYTES, type RemoteInputState } from "../../remote-control/protocol";
 import { RemoteKeyboardPresses } from "../../remote-control/keyboard";
 import { readRoomPreferences, saveRoomPreferences, REMOTE_KEYBOARD_PAGES, type RoomPreferences } from "../../lib/room-preferences";
 import { isCopyKey, useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { panelWindowAPI, SurfaceDocument, usePanelWindow } from "../../ui/panel-window";
 import { navigateTabs } from "../../ui/tab-navigation";
-import { Btn, Chip } from "./primitives";
+import { Btn, Chip, SegmentedChoice, SwitchItem } from "./primitives";
 import { Tooltip } from "./Tooltip";
 import { RemoteShortcutSelect } from "./RemoteShortcutSelect";
 import "./floating-panel.css";
@@ -33,10 +33,14 @@ const PAGES = REMOTE_KEYBOARD_PAGES;
 
 // The local input owns IME composition. Committed text and physical keys use
 // their existing input operations, without clipboard access or another channel.
-export function RemoteKeyboard({ input, close, mouseControl, touch, platform, onSurfaceChange, releaseKey, onReleaseKeyChange, allowText = true }: {
+export function RemoteKeyboard({ input, close, mouseControl, inputSurface, touch, platform, onSurfaceChange, releaseKey, onReleaseKeyChange, allowText = true, virtualSticks, stickMode, stickVisibility }: {
+  virtualSticks?: { checked: boolean; onChange(checked: boolean): void };
+  stickVisibility?: { checked: boolean; onChange(checked: boolean): void };
+  stickMode?: { value: "keyboard" | "gamepad"; onChange(value: "keyboard" | "gamepad"): void };
   input: (event: RemoteInputEvent) => void; close: () => void;
   mouseControl?: ReactNode; touch: boolean;
-  platform: RemoteInputPlatform;
+  inputSurface?: RefObject<HTMLElement | null>;
+  platform: RemoteInputState["platform"];
   onSurfaceChange?: (owner: Document) => void;
   releaseKey: number; onReleaseKeyChange: (key: number) => void;
   allowText?: boolean;
@@ -68,19 +72,25 @@ export function RemoteKeyboard({ input, close, mouseControl, touch, platform, on
   const panelWindow = usePanelWindow(true, onSurfaceChange);
   const owner = panelWindow.surfaceDocument ?? document;
   const presses = useMemo(() => new RemoteKeyboardPresses(input), [input]);
+  const reset = useCallback(() => {
+    presses.reset();
+    setModifiers([]);
+  }, [presses]);
   useEffect(() => {
     panel.current?.focus({ preventScroll: true });
-    const reset = () => { presses.reset(); setModifiers([]); };
+    const picture = inputSurface?.current;
     const hidden = () => { if (owner.hidden) reset(); };
     reset();
     owner.defaultView?.addEventListener("blur", reset);
+    if (picture?.ownerDocument === owner) picture.addEventListener("focusout", reset);
     owner.addEventListener("visibilitychange", hidden);
     return () => {
       owner.defaultView?.removeEventListener("blur", reset);
+      picture?.removeEventListener("focusout", reset);
       owner.removeEventListener("visibilitychange", hidden);
       presses.reset();
     };
-  }, [presses, owner]);
+  }, [presses, owner, inputSurface, reset]);
   useEffect(() => {
     if (owner !== document) owner.title = `${t("remote.keyboard")} · Piik`;
   }, [owner, t]);
@@ -104,7 +114,7 @@ export function RemoteKeyboard({ input, close, mouseControl, touch, platform, on
         presses.down(event.pointerId, [...modifiers, code], !modifiersKeys.some(([, value]) => value === code));
       }}
       onPointerUp={event => { presses.up(event.pointerId); releaseModifiers(); }}
-      onPointerCancel={() => { presses.reset(); setModifiers([]); }}
+      onPointerCancel={reset}
       onLostPointerCapture={event => { presses.up(event.pointerId); releaseModifiers(); }}
       onClick={event => {
         if (event.detail === 0) { presses.tap([...modifiers, code]); releaseModifiers(); }
@@ -131,6 +141,10 @@ export function RemoteKeyboard({ input, close, mouseControl, touch, platform, on
   </div>;
 
   const keyboard = <SurfaceDocument.Provider value={owner}><section ref={panel} tabIndex={-1} className="lr-remote-keyboard" aria-label={t("remote.keyboard")}
+    onBlur={event => {
+      if (event.currentTarget.contains(event.relatedTarget) || inputSurface?.current?.contains(event.relatedTarget)) return;
+      reset();
+    }}
     onContextMenu={event => { if ((event.target as Element).closest("button")) event.preventDefault(); }}
     onKeyDown={event => {
       event.stopPropagation();
@@ -144,7 +158,7 @@ export function RemoteKeyboard({ input, close, mouseControl, touch, platform, on
       {!panelWindow.detached && <>
         {panelWindowAPI(window) && <Tooltip kind="hint-window-detach" place="below" text={vis ? undefined : t("floating.detach")}>
           <button type="button" className="lr-btn is-dense is-quiet lr-popover-close" aria-label={t("floating.detach")} disabled={panelWindow.opening}
-            onClick={() => { presses.reset(); setModifiers([]); void panelWindow.open(); }}><Glyph name="pip" size={18} /></button>
+            onClick={() => { reset(); void panelWindow.open(); }}><Glyph name="pip" size={18} /></button>
         </Tooltip>}
         <button type="button" className="lr-btn is-dense is-quiet lr-popover-close" aria-label={t("common.close")} onClick={close}><Glyph name="x" size={17} /></button>
       </>}
@@ -157,7 +171,7 @@ export function RemoteKeyboard({ input, close, mouseControl, touch, platform, on
         className={page === value ? "is-selected" : undefined} aria-selected={page === value}
         aria-controls={`${id}-panel`} tabIndex={page === value ? 0 : -1}
         aria-label={t(`remote.keys.${value}`)} onClick={() => {
-          presses.reset(); setModifiers([]); setPage(value); saveRoomPreferences({ keyboardPage: value });
+          reset(); setPage(value); saveRoomPreferences({ keyboardPage: value });
         }}>
         {value === "letters" ? "ABC" : value === "symbols" ? "123" : value === "functions" ? "Fn" : vis ? <Glyph name="pencil" size={16} /> : t("remote.keys.text")}
       </button>)}
@@ -174,15 +188,11 @@ export function RemoteKeyboard({ input, close, mouseControl, touch, platform, on
         {modifiersKeys.slice(0, 3).map(modifier)}{key(["␣", "Space"])}{key(["↵", "Enter"])}
       </div>
       {navigation}
-      <Tooltip kind="hint-key-combination" className="lr-remote-combine-hint" text={vis ? undefined : t("remote.combinationHelp")}>
-      <label className="lr-remote-combine-keys"><input type="checkbox" checked={combineKeys}
-        aria-label={t("remote.combinationMode")}
-        onChange={event => {
-          presses.reset(); setModifiers([]); setCombineKeys(event.target.checked);
-          saveRoomPreferences({ combineKeys: event.target.checked });
+      <SwitchItem label={t("remote.combinationMode")} checked={combineKeys} icon="keyboard"
+        note={t("remote.combinationHelp")} hint="hint-key-combination" onChange={checked => {
+          reset(); setCombineKeys(checked);
+          saveRoomPreferences({ combineKeys: checked });
         }} />
-        {vis ? <span aria-hidden="true"><kbd>⇧</kbd><span>+</span><kbd>…</kbd></span> : t("remote.combinationMode")}</label>
-      </Tooltip>
       {!vis && <p>{t(combineKeys ? "remote.combinationHelp" : "remote.keyboardHelp")}</p>}
     </> : <>
       <form className="lr-remote-text-entry" onSubmit={event => {
@@ -212,8 +222,24 @@ export function RemoteKeyboard({ input, close, mouseControl, touch, platform, on
       </div>
     </>}
     </div>
-    <RemoteShortcutSelect value={releaseKey} onChange={onReleaseKeyChange} mac={navigator.platform.startsWith("Mac")} />
-    {!panelWindow.detached && mouseControl}
+    <details className="lr-settings-disclosure lr-remote-keyboard-settings" onFocusCapture={reset}>
+      <summary aria-label={t("remote.localSettings")}>
+        <span><Glyph name="sliders" size={17} />{vis ? null : t("remote.localSettings")}</span>
+        <Glyph name="chevron" size={16} className="lr-sharing-chevron" />
+      </summary>
+      <div className="lr-remote-settings-fields">
+        <RemoteShortcutSelect value={releaseKey} onChange={onReleaseKeyChange} mac={navigator.platform.startsWith("Mac")} />
+        {virtualSticks && <SwitchItem label={t("remote.virtualSticks")} icon="gamepad"
+          checked={virtualSticks.checked} onChange={virtualSticks.onChange} />}
+        {virtualSticks?.checked && stickMode && <SegmentedChoice label={t("remote.stickMode")} value={stickMode.value} onChange={stickMode.onChange} options={[
+          { value: "keyboard", label: t("remote.keyboardMouseMode"), icon: "keyboard" },
+          { value: "gamepad", label: t("remote.gamepadMode"), icon: "gamepad" },
+        ]} />}
+        {virtualSticks?.checked && stickVisibility && <SwitchItem label={t("remote.stickShowOnTouch")} icon="eye"
+          checked={stickVisibility.checked} onChange={stickVisibility.onChange} />}
+        {!panelWindow.detached && mouseControl}
+      </div>
+    </details>
     {!vis && touch && <p>{t("remote.touchHelp")}</p>}
   </section></SurfaceDocument.Provider>;
   return <span ref={panelWindow.slot} style={{ display: "contents" }}>

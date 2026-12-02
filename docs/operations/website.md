@@ -78,9 +78,13 @@ and WebSocket signaling passes through to the room service. Media remains P2P.
 
 For updates, follow the [application release boundary](../deployment.md#release-boundary)
 and its artifact verification, health checks and recovery rules. Routine application
-rollback restores the previous executable while keeping current room data. This
-Caddy installation needs a scoped updater; the nginx-specific maintainer wrapper
-does not manage it.
+rollback restores the previous executable while keeping current room data. On the Demo host, set `RELEASE_DESCRIPTOR` to the uploaded descriptor's absolute path and run from the release checkout:
+
+```sh
+sudo env PIIK_PUBLIC_ORIGIN=https://demo.piik.tv bash deploy/release-server.sh --demo-caddy "$RELEASE_DESCRIPTOR"
+```
+
+The updater checks Caddy and verifies removal of the previous bundle directly at the origin.
 
 ## Maintenance
 
@@ -104,6 +108,8 @@ node --env-file=.env.maintenance.local scripts/release-maintenance.mjs server-ch
 root/index asset references. `website-purge` clears those entry points from
 Cloudflare; visitors' Browser caches remain separate. `server-check` is a read-only
 SSH check of the Linux `piik` service, running package and public health.
+After deployment, pass `--revision FULL_SOURCE_SHA` from the release descriptor;
+an older healthy service then fails the check.
 Keep separate ignored env files or SSH aliases for different Server targets;
 keep private connection details out of scripts. For package upload, cutover
 and recovery, follow [Server deployment](../deployment.md).
@@ -168,8 +174,10 @@ routes and sidebar labels. `build.mjs` stages only those files under ignored
 `build/docs-source/`, then emits `build/site/docs/` as part of `build:website`.
 Edit the original Markdown, never a staged copy. Relative links between published
 pages become local web links; references outside the list continue to GitHub.
-Heading IDs reuse the repository checker's GitHub-style slug rule, so section
-links work in both views without a second set of anchors.
+Published section links share the existing English heading IDs across languages.
+Pair each English ID with its Chinese heading slug in `site/docs/section-anchors.mjs`.
+The build rewrites links between published sections and retains the original Chinese
+IDs as static anchor targets.
 The page edit link targets its original source. Developer context, TODO, research
 and operational release records are not automatically published as reader pages.
 
@@ -195,11 +203,7 @@ node scripts/update-guide-images.mjs http://127.0.0.1:8787
 npm run build:website
 ```
 
-The script regenerates the audio and network diagrams from shared icons and
-palette, then captures `/__tooltip-preview` production components using sample data,
-both languages, light/dark themes and reduced motion. It closes its own session.
-Captures cover the mode selector, source picker, sharing settings, voice panel
-and sample sharing-failure dialog. Place each beside the task it explains. Markdown uses GitHub's
+The script opens the guide scenes at `/__guide-preview` and captures the production controls with sample room data. For a changed control, update its scene to show the action readers take, then rerun the command above. Each scene produces English and Simplified Chinese PNGs in light and dark themes. Markdown uses GitHub's
 `#gh-light-mode-only` / `#gh-dark-mode-only` image hints, which the documentation
 theme also follows when its appearance control changes. Do not invert or tint
 screenshots: capture the actual theme. SVG explanations inherit the page's

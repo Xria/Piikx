@@ -248,6 +248,47 @@ function feedVideoStats(
 }
 
 describe("embedded SFU browser transport", () => {
+  it.each([undefined, "q"])("declares the sender's single encoding RID (%s)", async (rid) => {
+    const video = new FakeTrack("video");
+    video.getSettings.mockReturnValue({ width: 320, height: 180, frameRate: 30 });
+    const clone = new FakeTrack("video");
+    clone.getSettings.mockReturnValue(video.getSettings());
+    video.clone.mockReturnValue(clone);
+    const addTransceiver = FakePc.prototype.addTransceiver;
+    vi.spyOn(FakePc.prototype, "addTransceiver").mockImplementation(function (this: FakePc, ...args) {
+      const transceiver = addTransceiver.apply(this, args);
+      if (args[0] !== "audio" && transceiver.sender.parameters.encodings.length === 1) {
+        if (rid === undefined) delete transceiver.sender.parameters.encodings[0]!.rid;
+        else transceiver.sender.parameters.encodings[0]!.rid = rid;
+      }
+      return transceiver;
+    });
+    const send = vi.fn(() => true);
+    const host = new SfuPublisher({ send });
+    cleanups.push(() => host.disconnect());
+    await host.connect(config);
+
+    await expect(host.activate(stream(video), QUALITY_PROFILES["720p30"], "h264")).resolves.toBe(true);
+    const sender = FakePc.instances[0]!.transceivers[0]!.sender;
+    expect(sender.parameters.encodings).toHaveLength(1);
+    expect(sender.parameters.encodings[0]!.rid).toBe(rid);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "description",
+      media: expect.objectContaining({ layers: [expect.objectContaining({ rid: rid ?? "" })] }),
+    }));
+  });
+
+  it("rejects publication without a real Browser source", async () => {
+    const send = vi.fn(() => true);
+    const host = new SfuPublisher({ send, onDisconnected: vi.fn() });
+    cleanups.push(() => host.disconnect());
+    await host.connect(config);
+    await expect(host.activate(null, QUALITY_PROFILES["720p30"], "h264")).rejects.toThrow("SFU source has no stream");
+    expect(host.getFailureStage()).toBe("source");
+    expect(FakePc.instances[0]!.transceivers).toHaveLength(0);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it.each([100_000, 200_000, 50_000_000])("keeps every simulcast output within the %i bps source ceiling", async (maxBitrate) => {
     const send = vi.fn(() => true);
     const host = new SfuPublisher({ send, onDisconnected: vi.fn() });
@@ -629,6 +670,7 @@ describe("embedded SFU browser transport", () => {
                 framesDecoded,
               },
             ],
+            ["other-ssrc", { id: "other-ssrc", type: "inbound-rtp", kind: "video", framesDecoded: 0 }],
           ]),
       },
     });
@@ -660,6 +702,7 @@ describe("embedded SFU browser transport", () => {
       send: message => { messages.push(message); return true; },
     });
     cleanups.push(() => route.disconnect());
+    route.setPlaybackBufferTarget(350);
     route.accept({ revision: 3, phase: "active", assignment: {
       upstream: { kind: "peer", peerId: "healthy_parent" }, childPeerIds: [], sfuPublicationGeneration: null,
     } });
@@ -673,7 +716,12 @@ describe("embedded SFU browser transport", () => {
     await route.acceptSignal(signal({ description: { type: "offer", sdp: "offer" } }));
     let completeStats!: (report: Map<string, object>) => void;
     const report = new Promise<Map<string, object>>(resolve => { completeStats = resolve; });
-    pc.ontrack?.({ track: new FakeTrack("video"), receiver: { getStats: () => report } });
+    const bufferedReceiver = { getStats: () => report, jitterBufferTarget: null as number | null };
+    pc.ontrack?.({ track: new FakeTrack("video"), receiver: bufferedReceiver });
+    expect(bufferedReceiver.jitterBufferTarget).toBe(350);
+    expect(route.getPlaybackBufferStatus()).toBeNull();
+    route.setPlaybackBufferTarget(500);
+    expect(bufferedReceiver.jitterBufferTarget).toBe(500);
     pc.state("connected");
     pc.state("disconnected");
     completeStats(new Map([["video", { id: "video", type: "inbound-rtp", kind: "video", framesDecoded: 1 }]]));
@@ -693,6 +741,9 @@ describe("embedded SFU browser transport", () => {
     pc.state("connected");
     await vi.advanceTimersByTimeAsync(0);
     expect(onSfuStream).toHaveBeenCalledOnce();
+    expect(route.getPlaybackBufferStatus()).toBe("supported");
+    route.setPlaybackBufferTarget(null);
+    expect(bufferedReceiver.jitterBufferTarget).toBeNull();
     expect(FakePc.instances).toHaveLength(1);
     expect(pc.close).not.toHaveBeenCalled();
   });
@@ -925,4 +976,30 @@ describe("embedded SFU browser transport", () => {
     expect(pc.close).not.toHaveBeenCalled();
     expect(onDisconnected).not.toHaveBeenCalled();
   });
+});
+
+it("keeps a buffer target on SFU tracks, late audio and replacement while resetting automatic", async () => {
+  const changed=vi.fn();
+  const subscriber=new SfuSubscriber({send:()=>true,onStream:()=>{},onPlaybackBufferStatus:changed});
+  cleanups.push(()=>subscriber.disconnect());
+  subscriber.setPlaybackBufferTarget(300);
+  await subscriber.connect(config);
+  const pc=FakePc.instances.at(-1)!;
+  const video=new FakeTrack("video");
+  const first={track:video,jitterBufferTarget:null as number|null,getStats:async()=>new Map()};
+  pc.ontrack?.({track:video,receiver:first});
+  expect(first.jitterBufferTarget).toBe(300);
+  const audio=new FakeTrack("audio");
+  const second={track:audio,jitterBufferTarget:null as number|null,getStats:async()=>new Map()};
+  pc.ontrack?.({track:audio,receiver:second});
+  expect(second.jitterBufferTarget).toBe(300);
+  subscriber.setPlaybackBufferTarget(600);
+  const replaced=new FakeTrack("video");
+  const third={track:replaced,jitterBufferTarget:null as number|null,getStats:async()=>new Map()};
+  pc.ontrack?.({track:replaced,receiver:third});
+  expect(third.jitterBufferTarget).toBe(600);
+  subscriber.setPlaybackBufferTarget(null);
+  expect(third.jitterBufferTarget).toBeNull();expect(second.jitterBufferTarget).toBeNull();
+  expect(first.jitterBufferTarget).toBe(600);
+  await subscriber.disconnect();expect(changed).toHaveBeenLastCalledWith(null);
 });

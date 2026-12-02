@@ -35,6 +35,28 @@ export function Cap({ k }: { k: CopyKey }) {
   return vis ? null : <span className="lr-cap">{t(k)}</span>;
 }
 
+export function SegmentedChoice<T extends string>({ label, describedBy, options, value, onChange }: {
+  label: string;
+  describedBy?: string;
+  options: readonly { value: T; label: string; icon?: GlyphName }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  const name = useId();
+  const { vis } = useCopy();
+  return <div className="lr-choice-field">
+    <span id={name + "-label"} className={vis ? "visually-hidden" : "lr-field-cap"}>{label}</span>
+    <div className="lr-toggle" role="radiogroup" aria-labelledby={name + "-label"} aria-describedby={describedBy}
+      style={{ "--lr-segments": options.length, "--lr-selected-index": options.findIndex(option => option.value === value) } as CSSProperties}>
+      {options.map(option => <label key={option.value}>
+        <input type="radio" name={name} value={option.value} aria-label={option.label}
+          checked={value === option.value} onChange={() => onChange(option.value)} />
+        <span>{option.icon && <Glyph name={option.icon} size={17} />}{(!vis || !option.icon) && option.label}</span>
+      </label>)}
+    </div>
+  </div>;
+}
+
 export function BackButton({ onClick }: { onClick: () => void }) {
   return <Btn icon="arrowLeft" title="common.back" cap="common.back" size="dense" quiet hint="hint-collapse" onClick={onClick} />;
 }
@@ -43,6 +65,7 @@ export function Btn({
   id,
   icon,
   cap,
+  collapsibleCaption = false,
   tone,
   size,
   quiet = false,
@@ -60,12 +83,15 @@ export function Btn({
   hintVars,
   hintTone,
   hintMotion,
+  hintDisabled,
   draw,
   iconOverlay,
 }: {
   id?: string;
   icon: GlyphName;
   cap?: CopyKey;
+  /** Auxiliary caption may yield space while its icon, label and hint remain. */
+  collapsibleCaption?: boolean;
   tone?: "primary" | "danger" | "on";
   size?: "compact" | "dense";
   quiet?: boolean;
@@ -85,6 +111,7 @@ export function Btn({
   hintVars?: Record<string, string>;
   hintTone?: ComicTone;
   hintMotion?: ComicMotion;
+  hintDisabled?: boolean;
   /** Draw-in spot id for state-beat toggle icons (see Glyph). */
   draw?: string;
   /** Noninteractive artwork that moves with the icon, such as its input meter. */
@@ -92,7 +119,7 @@ export function Btn({
 }) {
   const { t, vis } = useCopy();
   const label = t(title);
-  const wrapped = Boolean(hint);
+  const wrapped = Boolean(hint) && !hintDisabled;
   const softDisabled = Boolean(wrapped && disabled);
   const activeTone = tone ?? (pressed ? "on" : undefined);
   const button = (
@@ -100,6 +127,7 @@ export function Btn({
       id={id}
       type={type}
       className={`lr-btn${size ? ` is-${size}` : ""}${quiet ? " is-quiet" : ""}${activeTone ? ` is-${activeTone}` : ""}`}
+      data-caption={collapsibleCaption ? "collapsible" : undefined}
       aria-label={label}
       disabled={disabled && !softDisabled}
       aria-disabled={softDisabled || undefined}
@@ -115,7 +143,7 @@ export function Btn({
           : wrapped
             ? (event) => {
                 onClick?.();
-                blurAfterPointerClick(event);
+                if (!popoverTarget) blurAfterPointerClick(event);
               }
             : onClick
       }
@@ -132,7 +160,7 @@ export function Btn({
     </button>
   );
   return hint ? (
-    <Tooltip kind={hint} disabled={expanded} tone={hintTone} motion={hintMotion} text={vis ? undefined : hintText ? t(hintText, hintVars) : label}>{button}</Tooltip>
+    <Tooltip kind={hint} disabled={expanded || hintDisabled} tone={hintTone} motion={hintMotion} text={vis ? undefined : hintText ? t(hintText, hintVars) : label}>{button}</Tooltip>
   ) : (
     button
   );
@@ -229,6 +257,7 @@ export function Pill({
   icon,
   tone,
   label,
+  detail,
   alert,
   comic,
   motion = "still",
@@ -237,6 +266,7 @@ export function Pill({
   icon: GlyphName;
   tone?: ComicTone;
   label: string;
+  detail?: string;
   alert?: boolean;
   comic: ComicKind | HintKind;
   motion?: ComicMotion;
@@ -248,6 +278,7 @@ export function Pill({
     <button
       type="button"
       className="lr-pill"
+      aria-description={detail}
     >
       <Glyph name={icon} size={16} />
       {vis ? <span className="visually-hidden">{label}</span> : <span>{label}</span>}
@@ -256,7 +287,7 @@ export function Pill({
   return (
     <span className={`lr-notice is-${resolvedTone === "live" ? "good" : resolvedTone}${onDismiss ? " is-dismissible" : ""}`} role={alert ? "alert" : "status"}>
       <Tooltip toggleOnClick kind={comic} tone={resolvedTone} motion={motion}
-        text={vis ? undefined : label}>{body}</Tooltip>
+        text={vis ? undefined : detail ?? label}>{body}</Tooltip>
       {onDismiss && <span className="lr-notice-dismiss"><Btn icon="x" size="dense" quiet
         title="notice.dismiss" hint="hint-close" onClick={onDismiss} /></span>}
     </span>

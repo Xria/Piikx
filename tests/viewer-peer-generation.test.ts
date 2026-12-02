@@ -41,6 +41,15 @@ interface ConnectionPlan {
   statsGate?: Promise<RTCStatsReport>;
 }
 
+function receivedTrack(id: string, kind = "video"): MediaStreamTrack {
+  return Object.assign(new EventTarget(), { id, kind, readyState: "live", stop: vi.fn() }) as unknown as MediaStreamTrack;
+}
+
+function endTrack(track: MediaStreamTrack): void {
+  Object.defineProperty(track, "readyState", { value: "ended", configurable: true });
+  track.dispatchEvent(new Event("ended"));
+}
+
 class FakeMediaStream {
   private readonly tracks: MediaStreamTrack[] = [];
 
@@ -62,6 +71,8 @@ class FakeMediaStream {
 }
 
 class FakePeerConnection extends EventTarget {
+  receivers: RTCRtpReceiver[] = [];
+  getReceivers() { return this.receivers; }
   static readonly instances: FakePeerConnection[] = [];
   static readonly plans: ConnectionPlan[] = [];
 
@@ -395,8 +406,8 @@ describe("ViewerPeer connection generations", () => {
     );
     await peer.acceptSignal("host", offer("separate-tracks"));
     const connection = FakePeerConnection.instances[0]!;
-    const video = { id: "remote-video", kind: "video" } as MediaStreamTrack;
-    const audio = { id: "remote-audio", kind: "audio" } as MediaStreamTrack;
+    const video = receivedTrack("remote-video");
+    const audio = receivedTrack("remote-audio", "audio");
     connection.emitTrack(video, [{} as MediaStream]);
     connection.emitTrack(audio, [{} as MediaStream]);
 
@@ -405,6 +416,74 @@ describe("ViewerPeer connection generations", () => {
     expect(streams[1]!.getVideoTracks()).toEqual([video]);
     expect(streams[1]!.getAudioTracks()).toEqual([audio]);
     peer.dispose();
+  });
+
+  it("reports video ending before its first frame while retaining source audio", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const failed = vi.fn(() => true), decoded = vi.fn(() => true), streams: MediaStream[] = [];
+    const peer = new ViewerPeer({ iceServers: [] }, {
+      sendSignal: () => true, sendRestartRequest: () => true, onUpdate: () => {},
+      onStream: stream => streams.push(stream), onRecoveryExhausted: failed, onFirstDecodedFrame: decoded,
+    }, { recoveryOwner: "route" });
+    try {
+      await peer.acceptSignal("host", offer("ended-before-frame"));
+      const connection = FakePeerConnection.instances[0]!;
+      connection.connectionState = "connected";
+      connection.dispatchEvent(new Event("connectionstatechange"));
+      const audio = receivedTrack("source-audio", "audio"), video = receivedTrack("source-video");
+      connection.emitTrack(audio);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(failed).not.toHaveBeenCalled();
+      connection.emitTrack(video);
+      connection.emitTrack(video);
+      endTrack(video);
+      video.dispatchEvent(new Event("ended"));
+      expect(failed).toHaveBeenCalledExactlyOnceWith("host", "ended-before-frame");
+      expect(connection.connectionState).toBe("connected");
+      expect(audio.readyState).toBe("live");
+      expect(audio.stop).not.toHaveBeenCalled();
+      expect(streams.at(-1)!.getAudioTracks()).toEqual([audio]);
+      connection.getStats.mockResolvedValue(decodedReport(1));
+      await vi.advanceTimersByTimeAsync(100);
+      expect(decoded).not.toHaveBeenCalled();
+    } finally { peer.dispose(); vi.useRealTimers(); }
+  });
+
+  it.each(["replace", "dispose"])("ignores an old video ending after connection %s", async retirement => {
+    const failed = vi.fn(() => true);
+    const peer = new ViewerPeer({ iceServers: [] }, {
+      sendSignal: () => true, sendRestartRequest: () => true, onUpdate: () => {}, onStream: () => {},
+      onRecoveryExhausted: failed,
+    }, { recoveryOwner: "route" });
+    try {
+      await peer.acceptSignal("host", offer("retired-video"));
+      const video = receivedTrack("old-video");
+      FakePeerConnection.instances[0]!.emitTrack(video);
+      if (retirement === "replace") await peer.acceptSignal("host", offer("current-video"));
+      else peer.dispose();
+      endTrack(video);
+      expect(failed).not.toHaveBeenCalled();
+    } finally { peer.dispose(); }
+  });
+
+  it("keeps a live replacement video when an older video or optional audio ends", async () => {
+    const failed = vi.fn(() => true);
+    const peer = new ViewerPeer({ iceServers: [] }, {
+      sendSignal: () => true, sendRestartRequest: () => true, onUpdate: () => {}, onStream: () => {},
+      onRecoveryExhausted: failed,
+    }, { recoveryOwner: "route" });
+    try {
+      await peer.acceptSignal("host", offer("same-connection"));
+      const connection = FakePeerConnection.instances[0]!;
+      const previous = receivedTrack("old-video"), replacement = receivedTrack("new-video"), audio = receivedTrack("audio", "audio");
+      for (const track of [previous, replacement, audio]) connection.emitTrack(track);
+      endTrack(previous);
+      endTrack(audio);
+      expect(failed).not.toHaveBeenCalled();
+      expect(replacement.stop).not.toHaveBeenCalled();
+      endTrack(replacement);
+      expect(failed).toHaveBeenCalledExactlyOnceWith("host", "same-connection");
+    } finally { peer.dispose(); }
   });
 
   it("proves a fresh exact connection from its first cumulative decoded frame", async () => {
@@ -431,6 +510,36 @@ describe("ViewerPeer connection generations", () => {
     expect(decoded).toHaveBeenCalledOnce();
     expect(decoded).toHaveBeenCalledWith("fresh-exact");
     peer.dispose();
+  });
+
+  it("proves the prepared video when its receiver reports several inbound RTP streams", async () => {
+    vi.useFakeTimers();
+    const stats = createDeferred<RTCStatsReport>();
+    FakePeerConnection.plans.push({ statsGate: stats.promise });
+    const decoded = vi.fn(() => true);
+    const peer = new ViewerPeer({ iceServers: [] }, {
+      sendSignal: () => true, sendRestartRequest: () => true,
+      onStream: () => {}, onUpdate: () => {}, onFirstDecodedFrame: decoded,
+    }, { recoveryOwner: "route" });
+    try {
+      await peer.acceptSignal("host", offer("prepared-multi-ssrc"));
+      const connection = FakePeerConnection.instances[0]!;
+      connection.connectionState = "connected";
+      connection.emitTrack(receivedTrack("prepared-video"));
+      stats.resolve(new Map([
+        ["old", { id: "old", type: "inbound-rtp", kind: "video", trackIdentifier: "prepared-video", framesDecoded: 0 }],
+        ["new", { id: "new", type: "inbound-rtp", kind: "video", trackIdentifier: "prepared-video", framesDecoded: 0 }],
+        ["unrelated", { id: "unrelated", type: "inbound-rtp", kind: "video", trackIdentifier: "other-video", framesDecoded: 8 }],
+      ]) as unknown as RTCStatsReport);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(decoded).not.toHaveBeenCalled();
+      connection.statsGate = Promise.resolve(new Map([
+        ["old", { id: "old", type: "inbound-rtp", kind: "video", trackIdentifier: "prepared-video", framesDecoded: 0 }],
+        ["new", { id: "new", type: "inbound-rtp", kind: "video", trackIdentifier: "prepared-video", framesDecoded: 1 }],
+      ]) as unknown as RTCStatsReport);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(decoded).toHaveBeenCalledExactlyOnceWith("prepared-multi-ssrc");
+    } finally { peer.dispose(); vi.useRealTimers(); }
   });
 
   it("defers an in-flight decoded proof until the same prepared transport reconnects", async () => {
@@ -1167,4 +1276,27 @@ describe("ViewerPeer connection generations", () => {
       expect(connection.getStats).toHaveBeenCalledTimes(2),
     );
   });
+});
+
+it("keeps personal buffer target across late audio and replacement without writing retired receivers", async () => {
+  const status = vi.fn();
+  const peer = new ViewerPeer({ iceServers: [] }, { sendSignal: () => true, sendRestartRequest: () => true, onStream: () => {}, onUpdate: () => {}, onPlaybackBufferStatus: status }, { playbackBufferTargetMs: 300 });
+  const receiver = (kind: string) => ({ track: receivedTrack(crypto.randomUUID(), kind), jitterBufferTarget: null }) as unknown as RTCRtpReceiver & { jitterBufferTarget: number | null };
+  try {
+    await peer.acceptSignal("parent", offer("buffer-one"));
+    const first = FakePeerConnection.instances.at(-1)!;
+    const video = receiver("video"); first.receivers.push(video); first.emitTrack(video.track);
+    expect(video.jitterBufferTarget).toBe(300);
+    const audio = receiver("audio"); first.receivers.push(audio); first.emitTrack(audio.track);
+    expect(audio.jitterBufferTarget).toBe(300);
+    expect(peer.setPlaybackBufferTarget(700)).toBe("supported");
+    expect([video.jitterBufferTarget, audio.jitterBufferTarget]).toEqual([700, 700]);
+    await peer.acceptSignal("parent", offer("buffer-two"));
+    const next = FakePeerConnection.instances.at(-1)!;
+    const replacement = receiver("video"); next.receivers.push(replacement); next.emitTrack(replacement.track);
+    expect(replacement.jitterBufferTarget).toBe(700);
+    peer.setPlaybackBufferTarget(null);
+    expect(replacement.jitterBufferTarget).toBeNull(); expect(video.jitterBufferTarget).toBe(700);
+  } finally { peer.dispose(); }
+  expect(status).toHaveBeenLastCalledWith(null);
 });

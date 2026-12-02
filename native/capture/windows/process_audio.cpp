@@ -5,10 +5,12 @@
 #include <audioclientactivationparams.h>
 #include <fcntl.h>
 #include <io.h>
+#include <initguid.h>
 #include <mmdeviceapi.h>
 #include <wrl.h>
 #include <wrl/implements.h>
 
+#include "audio_chunks.h"
 #include "capture_target.h"
 #include "process_audio.h"
 
@@ -16,8 +18,8 @@
 #include <cstdint>
 #include <iostream>
 #include <limits>
+#include <sstream>
 #include <string>
-#include <vector>
 
 using Microsoft::WRL::ComPtr;
 using Microsoft::WRL::FtmBase;
@@ -28,6 +30,44 @@ using Microsoft::WRL::ClassicCom;
 
 namespace piik::capture {
 namespace {
+// Opt-in observation only; capture and delivery retain their existing owners.
+struct AudioCaptureCounts {
+  AudioCaptureCounts(const char* capture_mode, const HRESULT& capture_result)
+      : mode(capture_mode), result(capture_result) {
+    wchar_t value[2]{};
+    enabled = GetEnvironmentVariableW(L"PIIK_CAPTURE_DEBUG", value, 2) == 1 && value[0] == L'1';
+  }
+  ~AudioCaptureCounts() {
+    if (!enabled) return;
+    std::ostringstream line;
+    line << "wasapi-capture-summary mode=" << mode
+              << " started=" << started << " result=" << static_cast<std::uint32_t>(result)
+              << " packets=" << packets << " input_frames=" << input_frames
+              << " silent_packets=" << silent_packets
+              << " discontinuity_packets=" << discontinuity_packets
+              << " timestamp_error_packets=" << timestamp_error_packets
+              << " assembled_chunks=" << assembled_chunks
+              << " written_chunks=" << written_chunks << " primed=" << primed << '\n';
+    std::cerr << line.str();
+  }
+  void Packet(UINT32 frames, DWORD flags) {
+    if (!enabled) return;
+    ++packets;
+    input_frames += frames;
+    silent_packets += (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0;
+    discontinuity_packets += (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0;
+    timestamp_error_packets += (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) != 0;
+  }
+  void Assembled() { if (enabled) ++assembled_chunks; }
+  void Delivered(HRESULT delivery) { if (enabled && SUCCEEDED(delivery)) ++written_chunks; }
+  const char* mode;
+  const HRESULT& result;
+  bool enabled = false, started = false, primed = false;
+  std::uint64_t packets = 0, input_frames = 0, silent_packets = 0;
+  std::uint64_t discontinuity_packets = 0, timestamp_error_packets = 0;
+  std::uint64_t assembled_chunks = 0, written_chunks = 0;
+};
+
 class ActivationHandler final : public RuntimeClass<
     RuntimeClassFlags<ClassicCom>, FtmBase, IActivateAudioInterfaceCompletionHandler> {
  public:
@@ -54,6 +94,22 @@ class ActivationHandler final : public RuntimeClass<
   ComPtr<IAudioClient> client_;
 };
 
+HRESULT ActivateAudioClient(PCWSTR path, PROPVARIANT* parameters,
+                            ComPtr<IAudioClient>* client) {
+  // The completion can outlive a timed-out caller; it owns its event handle.
+  auto handler = Make<ActivationHandler>();
+  if (!handler) return E_OUTOFMEMORY;
+  if (!handler->Completed()) return HRESULT_FROM_WIN32(GetLastError());
+  ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
+  HRESULT result = ActivateAudioInterfaceAsync(path, __uuidof(IAudioClient),
+                                               parameters, handler.Get(), &operation);
+  if (FAILED(result)) return result;
+  if (WaitForSingleObject(handler->Completed(), 10'000) != WAIT_OBJECT_0) return HRESULT_FROM_WIN32(WAIT_TIMEOUT);
+  result = handler->Result();
+  if (SUCCEEDED(result)) *client = handler->Client();
+  return result;
+}
+
 HRESULT ActivateProcessLoopback(DWORD pid, bool exclude,
                                 ComPtr<IAudioClient>* client) {
   AUDIOCLIENT_ACTIVATION_PARAMS parameters{};
@@ -67,31 +123,29 @@ HRESULT ActivateProcessLoopback(DWORD pid, bool exclude,
   variant.blob.cbSize = sizeof(parameters);
   variant.blob.pBlobData = reinterpret_cast<BYTE*>(&parameters);
 
-  // The completion can outlive a timed-out caller; it owns its event handle.
-  auto handler = Make<ActivationHandler>();
-  if (!handler) return E_OUTOFMEMORY;
-  if (!handler->Completed()) return HRESULT_FROM_WIN32(GetLastError());
-  ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
-  HRESULT result = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-                                                __uuidof(IAudioClient), &variant,
-                                                handler.Get(), &operation);
-  if (FAILED(result)) return result;
-  if (WaitForSingleObject(handler->Completed(), 10'000) != WAIT_OBJECT_0) return HRESULT_FROM_WIN32(WAIT_TIMEOUT);
-  result = handler->Result();
-  if (SUCCEEDED(result)) *client = handler->Client();
-  return result;
+  return ActivateAudioClient(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &variant,
+                             client);
 }
 
-HRESULT ActivateEndpoint(ComPtr<IAudioClient>* client, bool microphone = false, const std::wstring& device_id = L"") {
+HRESULT ActivateDefaultRender(ComPtr<IAudioClient>* client) {
+  // Opt into Windows' routing for the default render interface.
+  WCHAR path[39];
+  if (!StringFromGUID2(DEVINTERFACE_AUDIO_RENDER, path, ARRAYSIZE(path))) {
+    return E_UNEXPECTED;
+  }
+  return ActivateAudioClient(path, nullptr, client);
+}
+
+HRESULT ActivateMicrophone(const std::wstring& device_id, ComPtr<IAudioClient>* client) {
   ComPtr<IMMDeviceEnumerator> enumerator;
   HRESULT result = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
                                     CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
   ComPtr<IMMDevice> device;
   if (SUCCEEDED(result)) {
     result = device_id.empty()
-        ? enumerator->GetDefaultAudioEndpoint(microphone ? eCapture : eRender, microphone ? eCommunications : eConsole, &device)
+        ? enumerator->GetDefaultAudioEndpoint(eCapture, eCommunications, &device)
         : enumerator->GetDevice(device_id.c_str(), &device);
-    if (SUCCEEDED(result) && microphone) {
+    if (SUCCEEDED(result)) {
       ComPtr<IMMEndpoint> endpoint;
       EDataFlow flow = eAll;
       result = device.As(&endpoint);
@@ -107,6 +161,7 @@ HRESULT ActivateEndpoint(ComPtr<IAudioClient>* client, bool microphone = false, 
 }
 
 HRESULT CaptureAudioFrames(ComPtr<IAudioClient> client, HANDLE process, bool loopback,
+                             AudioCaptureCounts& counts,
                              HANDLE stop_event, const StopProbe& stop_probe,
                              const ReadyWriter& ready_writer,
                              const PCMWriter& writer) {
@@ -143,17 +198,19 @@ HRESULT CaptureAudioFrames(ComPtr<IAudioClient> client, HANDLE process, bool loo
   }
   if (SUCCEEDED(result)) result = client->GetService(IID_PPV_ARGS(&capture));
   if (SUCCEEDED(result)) result = client->SetEventHandle(sampleReady);
-  if (SUCCEEDED(result)) result = client->Start();
+  if (SUCCEEDED(result)) {
+    result = client->Start();
+    if (counts.enabled) counts.started = SUCCEEDED(result);
+  }
   if (SUCCEEDED(result)) result = processAlive();
   if (SUCCEEDED(result)) result = ready_writer();
   if (SUCCEEDED(result)) {
     std::array<BYTE, kAudioBytesPerChunk> silence{};
     result = writer(0, silence.data(), static_cast<DWORD>(silence.size()));
+    if (counts.enabled) counts.primed = SUCCEEDED(result);
   }
 
-  std::vector<BYTE> pending;
-  size_t consumed = 0;
-  UINT64 nextTimestamp = 0;
+  AudioChunks chunks;
   const HANDLE process_waits[] = {process, sampleReady, stop_event};
   const HANDLE system_waits[] = {sampleReady, stop_event};
   while (SUCCEEDED(result)) {
@@ -188,43 +245,24 @@ HRESULT CaptureAudioFrames(ComPtr<IAudioClient> client, HANDLE process, bool loo
       if (FAILED(result = processAlive())) break;
       BYTE* data = nullptr;
       DWORD flags = 0;
-      UINT64 devicePosition = 0;
       UINT64 qpcPosition = 0;
-      result = capture->GetBuffer(&data, &frames, &flags, &devicePosition, &qpcPosition);
+      result = capture->GetBuffer(&data, &frames, &flags, nullptr, &qpcPosition);
       if (FAILED(result)) break;
-      const size_t bytes = static_cast<size_t>(frames) * format.nBlockAlign;
-      if ((flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) != 0) {
-        capture->ReleaseBuffer(frames);
-        continue;
-      }
-      if ((flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0) {
-        pending.clear();
-        consumed = 0;
-      }
-      if (pending.size() == consumed) {
-        pending.clear();
-        consumed = 0;
-        nextTimestamp = qpcPosition;
-      }
-      if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0) {
-        pending.insert(pending.end(), bytes, 0);
-      } else {
-        pending.insert(pending.end(), data, data + bytes);
-      }
+      // GetBuffer returns AUDCLNT_S_BUFFER_EMPTY with zero frames and no buffer.
+      if (frames == 0) break;
+      counts.Packet(frames, flags);
+      chunks.Append(data, frames, flags, qpcPosition);
       capture->ReleaseBuffer(frames);
-      while (pending.size() - consumed >= kAudioBytesPerChunk) {
+      while (const auto* chunk = chunks.Next()) {
         if (FAILED(result = processAlive())) break;
-        result = writer(nextTimestamp, pending.data() + consumed,
-                        kAudioBytesPerChunk);
+        counts.Assembled();
+        result = writer(chunks.Timestamp(), chunk, kAudioBytesPerChunk);
+        counts.Delivered(result);
         if (FAILED(result)) break;
-        consumed += kAudioBytesPerChunk;
-        nextTimestamp += kAudioChunkDuration100ns;
+        chunks.Consume();
       }
       if (FAILED(result)) break;
-      if (consumed > kAudioBytesPerChunk * 4) {
-        pending.erase(pending.begin(), pending.begin() + static_cast<ptrdiff_t>(consumed));
-        consumed = 0;
-      }
+      chunks.Compact();
     }
   }
   if (client) client->Stop();
@@ -243,25 +281,26 @@ bool ProcessAudioAvailable(bool exclude) {
 
 bool SystemAudioAvailable() {
   ComPtr<IAudioClient> client;
-  return SUCCEEDED(ActivateEndpoint(&client)) && client != nullptr;
+  return SUCCEEDED(ActivateDefaultRender(&client)) && client != nullptr;
 }
 
 HRESULT CaptureProcessAudio(DWORD pid, UINT64 expectedCreationTime, bool exclude,
                             HANDLE stop_event, const StopProbe& stop_probe,
                             const ReadyWriter& ready_writer,
                             const PCMWriter& writer) {
-  HRESULT com_result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-  if (FAILED(com_result)) return com_result;
+  HRESULT result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  AudioCaptureCounts counts(exclude ? "process-exclude" : "process-include", result);
+  if (FAILED(result)) return result;
   // Validate and watch the same handle so PID reuse cannot change the target.
   HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
-  HRESULT result = process ? ValidateProcessTarget(process, expectedCreationTime)
+  result = process ? ValidateProcessTarget(process, expectedCreationTime)
                            : HRESULT_FROM_WIN32(GetLastError());
   ComPtr<IAudioClient> client;
   if (SUCCEEDED(result)) {
     result = ActivateProcessLoopback(pid, exclude, &client);
   }
   if (SUCCEEDED(result)) {
-    result = CaptureAudioFrames(client, process, true, stop_event, stop_probe,
+    result = CaptureAudioFrames(client, process, true, counts, stop_event, stop_probe,
                                   ready_writer, writer);
   }
   if (process != nullptr) CloseHandle(process);
@@ -273,12 +312,13 @@ HRESULT CaptureProcessAudio(DWORD pid, UINT64 expectedCreationTime, bool exclude
 HRESULT CaptureSystemAudio(HANDLE stop_event, const StopProbe& stop_probe,
                            const ReadyWriter& ready_writer,
                            const PCMWriter& writer) {
-  HRESULT com_result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-  if (FAILED(com_result)) return com_result;
+  HRESULT result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  AudioCaptureCounts counts("default-endpoint", result);
+  if (FAILED(result)) return result;
   ComPtr<IAudioClient> client;
-  HRESULT result = ActivateEndpoint(&client);
+  result = ActivateDefaultRender(&client);
   if (SUCCEEDED(result)) {
-    result = CaptureAudioFrames(client, nullptr, true, stop_event, stop_probe,
+    result = CaptureAudioFrames(client, nullptr, true, counts, stop_event, stop_probe,
                                   ready_writer, writer);
   }
   client.Reset();
@@ -289,11 +329,12 @@ HRESULT CaptureSystemAudio(HANDLE stop_event, const StopProbe& stop_probe,
 HRESULT CaptureMicrophone(const std::wstring& device_id, HANDLE stop_event, const StopProbe& stop_probe,
                            const ReadyWriter& ready_writer, const PCMWriter& writer) {
   HRESULT result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  AudioCaptureCounts counts("microphone", result);
   if (FAILED(result)) return result;
   ComPtr<IAudioClient> client;
-  result = ActivateEndpoint(&client, true, device_id);
+  result = ActivateMicrophone(device_id, &client);
   if (SUCCEEDED(result)) {
-    result = CaptureAudioFrames(client, nullptr, false, stop_event, stop_probe, ready_writer, writer);
+    result = CaptureAudioFrames(client, nullptr, false, counts, stop_event, stop_probe, ready_writer, writer);
   }
   client.Reset();
   CoUninitialize();

@@ -34,7 +34,7 @@ export class RemoteTouchpad {
 
   setMode(mode: PointerMode, position?: Point | null): void {
     if (this.mode === mode && (mode === "direct" || !position)) return;
-    this.reset();
+    this.cancelGesture();
     this.mode = mode;
     if (mode !== "direct") {
       const next = position ?? this.position;
@@ -42,6 +42,28 @@ export class RemoteTouchpad {
       this.input({ type: "move", ...this.position });
       this.changed(this.position);
     }
+  }
+
+  private directionKeys = new Set<string>();
+  private readonly directionSource = Symbol();
+
+  direction(x: number, y: number): void {
+    const keys = new Set<string>();
+    // Ignore small thumb movements within the central quarter of the radius.
+    const deadZoneRadius = 0.25;
+    if (Math.hypot(x, y) > deadZoneRadius) {
+      // Eight equal sectors overlap adjacent keys in the diagonal directions.
+      const threshold = Math.max(Math.abs(x), Math.abs(y)) * Math.tan(Math.PI / 8);
+      if (Math.abs(x) > threshold) keys.add(x < 0 ? "KeyA" : "KeyD");
+      if (Math.abs(y) > threshold) keys.add(y < 0 ? "KeyW" : "KeyS");
+    }
+    for (const code of this.directionKeys) {
+      if (!keys.has(code)) this.input({ type: "key", code, down: false, source: this.directionSource });
+    }
+    for (const code of keys) {
+      if (!this.directionKeys.has(code)) this.input({ type: "key", code, down: true, source: this.directionSource });
+    }
+    this.directionKeys = keys;
   }
 
   refresh(): void {
@@ -188,16 +210,21 @@ export class RemoteTouchpad {
   }
 
   cancel(id: number): void {
-    if (this.contacts.has(id)) this.reset();
+    if (this.contacts.has(id)) this.cancelGesture();
   }
 
-  reset(): void {
+  private cancelGesture(): void {
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
     this.pair = null;
     this.clearHold();
     this.endDrag();
     this.contacts.clear();
+  }
+
+  reset(): void {
+    this.direction(0, 0);
+    this.cancelGesture();
     for (const button of [...this.held]) this.button(button, false);
   }
 }

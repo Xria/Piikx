@@ -53,22 +53,25 @@ function collect(node: ts.Node): void {
 }
 collect(source);
 if (!connect || !effects.length) throw new Error("Missing App connection operation or cleanup");
-const executable = ts.transpileModule(`${rememberBuild}\n${connect}\nconst cleanups = [${effects.map(effect => `(${effect})()`).join(",")}];
-  ({ connect, cleanup: () => cleanups.reverse().forEach(fn => fn?.()) });`, {
+const executable = ts.transpileModule(`${rememberBuild}\n${connect}\nconst cleanups = [${effects.map(effect => effect.includes("connect(false, true)") ? `(automatic ? (${effect})() : undefined)` : `(${effect})()`).join(",")}];
+  ({ connect, cleanup: () => { cleanups.reverse().forEach(fn => fn?.()); pending.current?.controller.abort(); pending.current?.popup?.close(); } });`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 const site = "https://site.example";
 const approval = `http://127.0.0.1:39721/client?site=${encodeURIComponent(site)}`;
+const controlPort = 39722;
+const selectedApp = { url: new URL(approval), port: controlPort };
 
-function mount(activated = false, state: "idle" | "ready" = "idle", android = false) {
+function mount(activated = false, state: "idle" | "ready" = "idle", android = false, automatic = false) {
   const popup = { closed: false, close: vi.fn(() => { popup.closed = true; }) };
   const window = Object.assign(new EventTarget(), { open: vi.fn((): typeof popup | null => popup), location: { origin: site, assign: vi.fn() } });
   const document = Object.assign(new EventTarget(), { visibilityState: "visible" });
   const native = {
-    discoverNativeConnect: vi.fn(async (_signal: AbortSignal): Promise<string | null> => approval),
-    discoverNativeHealth: vi.fn(async (options: { signal: AbortSignal; waitForPermission?: boolean }): Promise<object | null> =>
-      options.waitForPermission === false && !activated ? null : {}),
+    discoverNativeConnect: vi.fn(async (_options: { signal: AbortSignal; waitForPermission?: boolean }): Promise<{ url: URL; port: number } | null> =>
+      selectedApp),
+    discoverNativeHealth: vi.fn(async (options: { signal: AbortSignal; waitForPermission?: boolean; port?: number }): Promise<object | null> =>
+      options.waitForPermission === false && !activated ? null : { port: controlPort }),
     NativeCompatibilityError: class extends Error {},
   };
   const pending = { current: null as { controller: AbortController; cancel?: () => void } | null };
@@ -80,7 +83,7 @@ function mount(activated = false, state: "idle" | "ready" = "idle", android = fa
   const activateClient = vi.fn();
   const onConnected = vi.fn();
   const operation = runInNewContext(executable, {
-    window, document, pending, healthCheck, help, showHelp, setState, setVersion, activateClient, onConnected, AbortController, URL,
+    automatic, automaticFailed: { current: false }, window, document, pending, healthCheck, help, showHelp, setState, setAutomaticHint: vi.fn(), setVersion, activateClient, onConnected, AbortController, URL,
     wakeURL: android ? "intent://app#Intent;scheme=piik;package=tv.piik.android;end" : null,
     state, isClientActivated: () => activated,
     watchClientActivation: (changed: () => void) => {
@@ -164,14 +167,14 @@ describe("App connection approval", () => {
 
   it("keeps permission discovery in the original tab and opens only on a later click", async () => {
     const page = mount();
-    let complete!: (url: string) => void;
+    let complete!: (selection: typeof selectedApp) => void;
     page.native.discoverNativeConnect.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
     const connecting = page.connect();
     await settle();
     expect(page.setState).toHaveBeenLastCalledWith("busy");
     expect(page.showHelp).toHaveBeenCalledOnce();
     expect(page.window.open).not.toHaveBeenCalled();
-    complete(approval);
+    complete(selectedApp);
     await connecting;
     expect(page.setState).toHaveBeenLastCalledWith("approval");
     expect(page.window.open).not.toHaveBeenCalled();
@@ -185,7 +188,7 @@ describe("App connection approval", () => {
 
   it("cancels dismissed discovery and ignores its late result before a retry", async () => {
     const page = mount();
-    let complete!: (url: string) => void;
+    let complete!: (selection: typeof selectedApp) => void;
     page.native.discoverNativeConnect.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
     const connecting = page.connect();
     await settle();
@@ -195,7 +198,7 @@ describe("App connection approval", () => {
     expect(page.pending.current).toBeNull();
     expect(page.setState).toHaveBeenLastCalledWith("idle");
     await page.connect();
-    complete(approval);
+    complete(selectedApp);
     await connecting;
     expect(page.setState).toHaveBeenLastCalledWith("approval");
     expect(page.pending.current).not.toBe(first);
@@ -227,7 +230,7 @@ describe("App connection approval", () => {
     page.native.discoverNativeHealth.mockResolvedValue(build);
     page.window.dispatchEvent(new Event("focus"));
     await settle();
-    expect(page.native.discoverNativeHealth).toHaveBeenLastCalledWith({ signal: expect.any(AbortSignal), waitForPermission: false });
+    expect(page.native.discoverNativeHealth).toHaveBeenLastCalledWith({ signal: expect.any(AbortSignal), waitForPermission: false, port: controlPort });
     expect(page.setVersion).toHaveBeenLastCalledWith(build.version);
     expect(page.pending.current).not.toBeNull();
     expect(page.onConnected).not.toHaveBeenCalled();
@@ -290,21 +293,22 @@ describe("App connection approval", () => {
     expect(page.setState).toHaveBeenLastCalledWith("ready");
     expect(page.popup.closed).toBe(true);
     expect(page.pending.current).toBeNull();
-    expect(page.native.discoverNativeConnect.mock.calls[0]![0].aborted).toBe(true);
+    expect(page.native.discoverNativeConnect.mock.calls[0]![0].signal.aborted).toBe(true);
     page.message();
     expect(page.native.discoverNativeHealth).toHaveBeenCalledOnce();
   });
 
-  it.each(["absent", "failed"])("does not activate from an approval message when health is %s", async result => {
+  it.each(["absent", "failed", "incompatible"])("does not activate from an approval message when health is %s", async result => {
     const page = mount();
     await page.openApproval();
     if (result === "absent") page.native.discoverNativeHealth.mockResolvedValue(null);
+    else if (result === "incompatible") page.native.discoverNativeHealth.mockRejectedValue(new page.native.NativeCompatibilityError("incompatible"));
     else page.native.discoverNativeHealth.mockRejectedValue(new Error("network unavailable"));
     page.message();
     await settle();
     expect(page.activateClient).not.toHaveBeenCalled();
     expect(page.onConnected).not.toHaveBeenCalled();
-    expect(page.setState).toHaveBeenLastCalledWith("unavailable");
+    expect(page.setState).toHaveBeenLastCalledWith(result === "incompatible" ? "incompatible" : "unavailable");
     expect(page.popup.closed).toBe(true);
     expect(page.pending.current).toBeNull();
     page.native.discoverNativeHealth.mockResolvedValue(null);
@@ -334,12 +338,12 @@ describe("App connection approval", () => {
 
   it("never opens an approval page when discovery completes after unmount", async () => {
     const page = mount();
-    let complete!: (url: string) => void;
+    let complete!: (selection: typeof selectedApp) => void;
     page.native.discoverNativeConnect.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
     const connecting = page.connect();
     await settle();
     page.cleanup();
-    complete(approval);
+    complete(selectedApp);
     await connecting;
     expect(page.window.open).not.toHaveBeenCalled();
     expect(page.activateClient).not.toHaveBeenCalled();
@@ -417,5 +421,141 @@ describe("App connection approval", () => {
     await settle();
     expect(page.setState).toHaveBeenLastCalledWith("ready");
     page.cleanup();
+  });
+});
+
+
+describe("initial App discovery", () => {
+  it("replaces a pending passive discovery with the explicit permission request", async () => {
+    const page = mount(false, "idle", false, true);
+    let finishPassive!: (value: null) => void;
+    page.native.discoverNativeConnect.mockImplementationOnce(() => new Promise(resolve => { finishPassive = resolve; }));
+    try {
+      await settle();
+      const passive = page.native.discoverNativeConnect.mock.calls[0]![0];
+      await page.connect();
+      expect(passive.signal.aborted).toBe(true);
+      expect(page.native.discoverNativeConnect.mock.calls.map(([options]) => options.waitForPermission)).toEqual([false, true]);
+      finishPassive(null);
+      await settle();
+      expect(page.setState).toHaveBeenLastCalledWith("approval");
+    } finally { page.cleanup(); }
+  });
+
+  it("checks and activates the discovered control port across launcher approval", async () => {
+    const page = mount();
+    page.native.discoverNativeHealth.mockImplementation(async options => {
+      if (options.port !== controlPort) return { port: 39723 };
+      return options.waitForPermission === false ? null : { port: controlPort };
+    });
+    try {
+      await page.openApproval();
+      expect(page.window.open).toHaveBeenCalledWith(approval, "_blank");
+      expect(page.onConnected).not.toHaveBeenCalled();
+      page.message();
+      await settle();
+      expect(page.native.discoverNativeHealth.mock.calls.map(([options]) => options.port)).toEqual([controlPort, controlPort]);
+      expect(page.activateClient).toHaveBeenCalledWith(controlPort);
+      expect(page.onConnected).toHaveBeenCalledOnce();
+    } finally { page.cleanup(); }
+  });
+
+  it("keeps automatic permission passive and waits only for an explicit connection", async () => {
+    const page = mount(false, "idle", false, true);
+    page.native.discoverNativeConnect.mockResolvedValue(null);
+    try {
+      await settle();
+      expect(page.native.discoverNativeConnect).toHaveBeenLastCalledWith(expect.objectContaining({ waitForPermission: false }));
+      await page.connect();
+      expect(page.native.discoverNativeConnect).toHaveBeenLastCalledWith(expect.objectContaining({ waitForPermission: true }));
+    } finally { page.cleanup(); }
+  });
+
+  it("keeps passive focus incompatibility idle while explicit connection shows recovery", async () => {
+    const page = mount(true);
+    const incompatible = new page.native.NativeCompatibilityError("incompatible");
+    page.native.discoverNativeHealth.mockRejectedValue(incompatible);
+    page.native.discoverNativeConnect.mockRejectedValue(incompatible);
+    try {
+      await settle();
+      page.window.dispatchEvent(new Event("focus"));
+      await settle();
+      expect(page.setState).toHaveBeenLastCalledWith("idle");
+      expect(page.showHelp).not.toHaveBeenCalled();
+      await page.connect();
+      expect(page.setState).toHaveBeenLastCalledWith("incompatible");
+      expect(page.showHelp).toHaveBeenCalled();
+    } finally { page.cleanup(); }
+  });
+
+  it("automatically verifies an approved App without opening another page", async () => {
+    const page = mount(true, "idle", false, true);
+    await settle();
+    expect(page.native.discoverNativeConnect).toHaveBeenCalledOnce();
+    expect(page.onConnected).toHaveBeenCalledOnce();
+    expect(page.window.open).not.toHaveBeenCalled();
+    expect(page.showHelp).not.toHaveBeenCalled();
+    page.cleanup();
+  });
+
+  it("keeps unapproved discovery pending for the real approval click", async () => {
+    const page = mount(false, "idle", false, true);
+    await settle();
+    expect(page.setState).toHaveBeenLastCalledWith("approval");
+    expect(page.onConnected).not.toHaveBeenCalled();
+    expect(page.window.open).not.toHaveBeenCalled();
+    await page.connect();
+    expect(page.window.open).toHaveBeenCalledOnce();
+    page.cleanup();
+  });
+
+  it("does not repeat failed discovery on focus and aborts a manual retry on unmount", async () => {
+    const page = mount(true, "idle", false, true);
+    page.native.discoverNativeConnect.mockResolvedValue(null);
+    await settle();
+    expect(page.setState).toHaveBeenLastCalledWith("idle");
+    page.window.dispatchEvent(new Event("focus"));
+    page.activateElsewhere();
+    await settle();
+    expect(page.native.discoverNativeConnect).toHaveBeenCalledOnce();
+    expect(page.native.discoverNativeHealth).not.toHaveBeenCalled();
+    let signal: AbortSignal | undefined;
+    page.native.discoverNativeConnect.mockImplementationOnce(value => {
+      signal = value.signal;
+      return new Promise(() => {});
+    });
+    void page.connect();
+    await settle();
+    expect(page.native.discoverNativeConnect).toHaveBeenCalledTimes(2);
+    page.cleanup();
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it.each([false, true])("automatic discovery stays idle; explicit failure keeps recovery guidance (incompatible: %s)", async incompatible => {
+    const page = mount(false, "idle", false, true);
+    page.native.discoverNativeConnect.mockImplementation(async () => {
+      if (incompatible) throw new page.native.NativeCompatibilityError("incompatible");
+      return null;
+    });
+    try {
+      await settle();
+      expect(page.setState).toHaveBeenLastCalledWith("idle");
+      expect(page.showHelp).not.toHaveBeenCalled();
+      await page.connect();
+      expect(page.setState).toHaveBeenLastCalledWith(incompatible ? "incompatible" : "unavailable");
+      expect(page.showHelp).toHaveBeenCalled();
+    } finally { page.cleanup(); }
+  });
+
+  it("an explicit approval click takes over the automatic attempt's failure feedback", async () => {
+    const page = mount(false, "idle", false, true);
+    try {
+      await settle();
+      expect(page.setState).toHaveBeenLastCalledWith("approval");
+      page.window.open.mockReturnValue(null);
+      await page.connect();
+      expect(page.setState).toHaveBeenLastCalledWith("unavailable");
+      expect(page.showHelp).toHaveBeenCalled();
+    } finally { page.cleanup(); }
   });
 });

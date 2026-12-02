@@ -8,6 +8,17 @@
 
 ## Windows Audio Exclusion
 
+Default display capture reads the current default render endpoint; process
+inclusion/exclusion uses Windows'
+[endpoint-independent loopback](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/).
+For [#534](https://github.com/TNTcraftHIM/Piik/issues/534), an isolated API control
+sent two tones only to an existing virtual endpoint without changing the default
+headset. Default capture returned no packets; excluding a silent test process
+received both tones. The real Go session also retained video and audio-output
+ownership through repeated exclusion/clear/off/on changes. The reporter's actual
+playback endpoint and first failing transition remain the next discriminator;
+these controls do not identify an exclusion-state leak.
+
 A Windows 11 build 26200 check used two independent WinMM processes emitting
 500 Hz and 1500 Hz tones, through the production capture helper and Go PCM
 reader. Default-device loopback captured both at approximately 1799 amplitude;
@@ -531,11 +542,19 @@ The reporter retracted the initial CBR bitrate-ceiling diagnosis after finding
 that the experimental fixture changed bitrate during the measured interval.
 That switching belongs to `PIIK_H264_FIXTURE` in `windows/main.cpp`, not live
 capture. The corrected experiment reports CBR reaching its requested bitrate.
-Production `h264_encoder.cpp` explicitly requests and validates Baseline; the
+Production `h264_encoder.cpp` explicitly requests and validates Constrained Baseline; the
 Browser's negotiated `profile-level-id` alone is not an inspection of emitted
 SPS. The later experimental CABAC result cannot establish the production
 Baseline bitstream's behavior. Microsoft's [encoder reference](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-encoder)
 distinguishes profile, rate control and optional quality/speed settings.
+
+When the MFT rejects High, the fallback request uses
+`eAVEncH264VProfile_ConstrainedBase` (256), matching the negotiated coding-tool subset. Microsoft's [profile enumeration](https://learn.microsoft.com/en-us/windows/win32/api/codecapi/ne-codecapi-eavench264vprofile)
+distinguishes it from ordinary Baseline (66). In [#538](https://github.com/TNTcraftHIM/Piik/issues/538),
+an AMD encoder produced `420420` for 66 and `424020` for 256; only the latter
+passes the unchanged Constrained Baseline bitstream check. Request and readback
+must use the same profile; relaxing the emitted-SPS check would change the
+negotiated contract.
 
 The original 720p comparison remains unresolved. An equal-content comparison
 must preserve actual bitrate, frame rate, latency and production codec settings,

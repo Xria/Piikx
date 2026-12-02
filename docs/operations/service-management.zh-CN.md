@@ -2,41 +2,39 @@
 
 [English](./service-management.md) · 简体中文 · [文档导航](../guide/README.zh-CN.md)
 
-首次安装请从[部署指南](./self-hosting.zh-CN.md)开始。本页介绍 Linux 常驻服务与容器维护。
+更新或备份 Piik Server，设置 Linux 开机启动，或检查站点是否正常。首次安装请看[部署指南](./self-hosting.zh-CN.md)。
 
-## systemd
-
-[服务模板](../../deploy/systemd/piik.service.example)使用 `piik` 用户运行，
-读取 `/etc/piik/piik.env`，启动 `/opt/piik/current/piik-server`。
-请创建服务账号，将解压后的发布产物放在该路径，或让 `current` 指向对应发布目录。
-将配置复制到 `/etc/piik/piik.env`，并设置 `ROOM_DATABASE_PATH=/var/lib/piik/rooms.sqlite`；
-服务单元会创建这个状态目录。环境文件只应允许运维人员读取。
-
-将模板安装为 `/etc/systemd/system/piik.service`，然后执行：
-
-```sh
-sudo systemctl daemon-reload
-sudo systemctl enable --now piik
-sudo systemctl status piik
-```
-
-HTTPS 代理与 Piik 在同一主机时，让 HTTP 继续绑定回环地址。
-STUN 和可选的 SFU 使用各自的公网 UDP 监听器。已有 nginx 时，可修改
-[代理示例](../../deploy/nginx/piik.conf.example)中的域名与证书路径后使用。
+- [使用 systemd 启用后台服务](#systemd)
+- [备份并更新容器](#备份并更新容器)
+- [检查运行状态](#运行验证)
 
 ## 容器
 
-安装步骤见 [Docker Compose 配置](./self-hosting.zh-CN.md#使用-docker-compose)。
-镜像为 `ghcr.io/tntcrafthim/piik`，提供 `latest` 和对应产品版本标签（`vMAJOR.MINOR.PATCH`），
-Docker 会按主机架构选择 **linux/amd64** 或 **linux/arm64**。
-在 `.env` 中设置 `PIIK_IMAGE` 可固定版本或镜像摘要。
-更新需要手动执行；仅拉取镜像不会替换正在运行的容器。
+首次安装见 [Docker Compose 配置](./self-hosting.zh-CN.md#使用-docker-compose)。
 
-[运行时 Dockerfile](../../deploy/container/Dockerfile)封装已验证的 Server 压缩包，
-包括网页界面、许可证声明和 `REVISION`。固定版本的
-[Distroless 非 root 基础镜像](https://github.com/GoogleContainerTools/distroless)
-包含 CA 证书，没有 shell 或包管理器。镜像的构建、检查和发布由
-[发布流程](../standards/versioning.md#container-distribution)管理。
+### 备份并更新容器
+
+1. 单独备份 `.env`，记下当前镜像标签或摘要。将 `.env` 中的 `PIIK_IMAGE` 设为要安装的 2.x 镜像标签或摘要。
+2. 在原部署目录执行下方命令。请使用新的备份目录。复制 SQLite 前先停止 Piik，确保数据库和日志文件一致。
+
+```sh
+docker compose pull
+docker compose stop
+docker compose cp piik:/home/nonroot ./piik-data-backup
+docker compose up -d
+docker compose logs --tail=50 piik
+```
+
+配置和数据备份包含房间凭据，请妥善保存。继续使用原 Compose 项目与目录，保留命名数据卷。`docker compose down --volumes` 会删除该卷。
+
+启动后检查 [运行验证](#运行验证) 中的健康状态和分享步骤。
+
+### 回滚容器
+
+将 `PIIK_IMAGE` 和配置恢复到之前的兼容版本，然后在部署目录运行 `docker compose up -d`。涉及存储格式变化时，先查看发布说明。重新执行[运行验证](#运行验证)。
+
+<details>
+<summary>修改容器的端口、数据卷或诊断设置</summary>
 
 使用既有的[生产配置](../standards/configuration.md)。容器内保留 `LISTEN_HOST=0.0.0.0`，
 并继续使用主机已有的 HTTPS/WebSocket 代理。使用 Docker 端口映射且启用 SFU 时，
@@ -57,36 +55,36 @@ Docker 会按主机架构选择 **linux/amd64** 或 **linux/arm64**。
 启用诊断后，`docker compose kill --signal=SIGUSR1 piik` 会请求本地导出，不会停止容器；
 ZIP 保存在挂载的日志目录中。
 
-从主机与公网代理检查 `/healthz`，再按[运行验证](#运行验证)检查已配置的 STUN/SFU UDP，
-以及房间和媒体行为。镜像内没有基于 shell 的健康检查。
-替换前保留旧镜像、环境配置与数据卷备份。在部署目录执行：
+</details>
+
+[镜像版本与发布](../standards/versioning.md#container-distribution)
+
+## systemd
+
+[服务模板](../../deploy/systemd/piik.service.example)使用 `piik` 用户运行，
+读取 `/etc/piik/piik.env`，启动 `/opt/piik/current/piik-server`。
+请创建服务账号，将解压后的发布产物放在该路径，或让 `current` 指向对应发布目录。
+将配置复制到 `/etc/piik/piik.env`，并设置 `ROOM_DATABASE_PATH=/var/lib/piik/rooms.sqlite`；
+服务单元会创建这个状态目录。环境文件只应允许运维人员读取。
+
+将模板安装为 `/etc/systemd/system/piik.service`，然后执行：
 
 ```sh
-docker compose pull
-docker compose stop
-docker compose cp piik:/home/nonroot ./piik-data-backup
-docker compose up -d
-docker compose logs --tail=50 piik
+sudo systemctl daemon-reload
+sudo systemctl enable --now piik
+sudo systemctl status piik
 ```
 
-每次使用新的备份目录。复制 SQLite 前先停止 Piik，确保数据库和日志文件一致。
-单独保存 `.env`，并将配置和数据备份视为房间凭据加以保护。
-保留同一个 Compose 项目与目录，以便继续使用原命名数据卷；
-`docker compose down --volumes` 会删除这些数据。
-回滚时，恢复之前的镜像设置与兼容配置，再重新创建服务。
-跨越存储格式边界前，先阅读发布说明。裸机部署脚本 `release-server.sh` 不管理容器。
+状态输出应显示 `Active: active (running)`。使用默认地址和端口时，在服务器上访问 `http://127.0.0.1:8787/healthz`，应看到 `{"status":"ok"}`。
+
+HTTPS 代理与 Piik 在同一主机时，让 HTTP 继续绑定回环地址。
+STUN 和可选的 SFU 使用各自的公网 UDP 监听器。已有 nginx 时，可修改
+[代理示例](../../deploy/nginx/piik.conf.example)中的域名与证书路径后使用。
 
 ## 运行验证
 
-- 本地和公网来源的 `/healthz` 都返回 `{"status":"ok"}`。
-- Piik 与 HTTPS 代理处于运行状态，重启次数符合预期，日志和资源使用有界；
-  Piik 占有配置中的 STUN/SFU UDP 监听器。
-- 官方 Trickle ICE 示例能从配置的 STUN 服务取得普通 UDP `srflx` 候选，不出现 relay 候选。
-- Peer ICE 成功时，两个网络上的设备能在直连房间中显示媒体。
-- 启用 SFU 时，受限路由通过内嵌 SFU UDP 创建一个受管理的房主发布，且只接纳已授权订阅；
-  Peer 后代节点继续使用普通 P2P。
-- 阻断全部 UDP 后，在有限时间内进入明确的失败状态。
-- 使用持久化模式时，重启 Piik 保留房间权威状态；浏览器会话和媒体从新进程状态重新连接。
-
-代表性网络、移动端、音频、20 位观众和长时间运行的证据由
-[验证状态](../verification-status.md)跟踪，不记录在本操作手册中。
+1. 在服务器本机和公网 HTTPS 地址分别打开 `/healthz`，两处都应返回 `{"status":"ok"}`。
+2. 开始分享，将邀请发给另一网络上的朋友。请对方发一条聊天消息、看画面，并听一段你开启分享的声音。
+3. 检查 STUN 时，在 [Trickle ICE 示例](https://webrtc.github.io/samples/src/content/peerconnection/trickle-ice/)中只保留你配置的 STUN 地址，再点 **Gather candidates**。结果中应出现类型为 `srflx` 的 UDP 候选。
+4. 启用了 SFU 时，用无法直连但能通过 UDP 访问服务器的网络测试。房主在开播前关闭 **隐私模式**。确认观众能看到画面，并在连接详情里检查是否经过服务器转发。
+5. 使用 SQLite 时，在一次计划内的重启后重新打开原房间。检查原邀请仍能使用，再发起分享，确认观众能重新看到画面。

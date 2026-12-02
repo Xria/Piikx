@@ -2,10 +2,13 @@ import type { InputTransport } from "./input-route";
 import { debugError, debugEvent } from "../lib/debug";
 import { remoteInputStateSchema, remoteTextAvailable, remoteGamepadAvailable, type RemoteInputState, type RemoteGamepadReport } from "./protocol";
 export type { RemoteInputState } from "./protocol";
+// Each virtual contact has its own source. Physical keys use the default source.
+type KeyInput = { type: "key"; code: string; down: boolean; source?: symbol; repeat?: boolean };
+
 export type RemoteInputEvent =
   | { type: "move"; x: number; y: number }
   | { type: "relative"; dx: number; dy: number }
-  | { type: "key"; code: string; down: boolean }
+  | KeyInput
   | { type: "text"; text: string }
   | { type: "button"; button: number; down: boolean }
   | { type: "wheel"; delta: number }
@@ -28,8 +31,10 @@ export class RemoteInputSession {
   private pointerTimer: ReturnType<typeof setTimeout> | null = null;
   private nextPointerAt = 0;
   private wheelFraction = 0;
+  private readonly heldKeys = new Map<string, Set<KeyInput["source"]>>();
 
-  constructor(private readonly channel: InputTransport, private readonly changed: (state: RemoteInputState | null) => void) {
+  constructor(private readonly channel: InputTransport, private readonly changed: (state: RemoteInputState | null) => void,
+    private readonly interrupted?: () => void) {
     channel.addEventListener("message", this.message);
     channel.addEventListener("close", this.closed);
     this.send({ type: "sync" });
@@ -42,6 +47,7 @@ export class RemoteInputSession {
       this.clearPointer();
       this.nextPointerAt = 0;
       this.wheelFraction = 0;
+      this.heldKeys.clear();
     }
     this.state = state;
     this.changed(state);
@@ -81,18 +87,26 @@ export class RemoteInputSession {
     }
     // Source availability is authoritative for every request. Pause/off may
     // reach us before the Host receives our new intent; it still ends it.
+    const requested = this.intent !== null;
     if (state.state === "unavailable") this.intent = null;
     if (this.intent !== null && state.intent !== this.intent) return;
     if (this.intent === null && (state.state === "active" || state.state === "suspended" || state.state === "pending")) {
       this.send({ type: "release", intent: state.intent });
       return;
     }
-    if (state.state !== "pending" && state.state !== "active" && state.state !== "suspended") this.intent = null;
+    if (state.state !== "pending" && state.state !== "active" && state.state !== "suspended") {
+      this.intent = null;
+      if (requested && !state.reason && state.state !== "failed") this.interrupted?.();
+    }
     if (state.state === "failed") debugEvent("remote-input", "host-failed", { previousState: this.state?.state, mode: state.mode });
     this.set(state);
   };
 
-  private readonly closed = (): void => { this.intent = null; this.set(null); };
+  private readonly closed = (): void => {
+    if (this.intent !== null) this.interrupted?.();
+    this.intent = null;
+    this.set(null);
+  };
 
   private send(event: object): boolean {
     if (this.disposed || this.channel.readyState !== "open") return false;
@@ -103,7 +117,6 @@ export class RemoteInputSession {
       return true;
     } catch (error) {
       debugError("remote-input", "send-failed", error, { state: this.state?.state, readyState: this.channel.readyState, bufferedAmount: this.channel.bufferedAmount });
-      this.intent = null;
       this.set(this.state && { ...this.state, state: "failed", grant: undefined });
       this.channel.close();
       return false;
@@ -150,8 +163,11 @@ export class RemoteInputSession {
       }
       return;
     }
-    if (event.type === "reset") { this.clearPointer(); this.wheelFraction = 0; }
-    else this.flushPointer();
+    if (event.type === "reset") {
+      this.clearPointer();
+      this.wheelFraction = 0;
+      this.heldKeys.clear();
+    } else this.flushPointer();
     this.sendInput(event);
   }
 
@@ -169,7 +185,26 @@ export class RemoteInputSession {
     const state = this.state;
     if (!this.intent || !state?.grant || state.intent !== this.intent ||
         (state.state !== "active" && !((event.type === "reset" || event.type === "gamepad-reset" || event.type === "gamepad-stop") && state.state === "suspended"))) return;
-    this.send({ ...event, grant: state.grant });
+    if (event.type === "key") {
+      const { type, code, down } = event;
+      if (this.keyTransition(event)) this.send({ type, code, down, grant: state.grant });
+    } else this.send({ ...event, grant: state.grant });
+  }
+
+  private keyTransition({ code, down, source, repeat }: KeyInput): boolean {
+    const holders = this.heldKeys.get(code);
+    if (repeat) return down && holders?.has(source) === true;
+    if (down) {
+      if (holders) {
+        holders.add(source);
+        return false;
+      }
+      this.heldKeys.set(code, new Set([source]));
+      return true;
+    }
+    if (!holders?.delete(source) || holders.size) return false;
+    this.heldKeys.delete(code);
+    return true;
   }
 
   dispose(): void {

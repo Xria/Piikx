@@ -11,6 +11,7 @@ import { applyTheme, currentTheme, subscribeTheme } from "../../ui/theme";
 import { Glyph } from "../../ui/icons";
 import { AppConnectionButton } from "./AppConnectionButton";
 import { useAnchoredPopover } from "./use-anchored-popover";
+import { guideLink } from "../../lib/guide-link";
 import { Btn } from "./primitives";
 
 export type LedState = "live" | "busy" | "warn" | "bad" | "off";
@@ -84,9 +85,9 @@ const webVersion = import.meta.env.VITE_PIIK_VERSION ?? "development";
 const webRelease = /^v\d+\.\d+\.\d+$/.test(webVersion)
   ? `https://github.com/TNTcraftHIM/Piik/releases/tag/${webVersion}` : null;
 
-function BrowserHelpContent({ active }: { active: boolean }) {
+function BrowserHelpContent({ active, diagnosticControl }: { active: boolean; diagnosticControl?: React.ReactNode }) {
   const { lang, vis, t } = useCopy();
-  const guide = `https://github.com/TNTcraftHIM/Piik/blob/main/docs/guide/troubleshooting${lang === "zh" ? ".zh-CN" : ""}.md`;
+  const guide = guideLink(lang, "troubleshooting");
   return <div className={`lr-help-content${vis ? " is-visual" : ""}`}>
     <header><strong>Piik Web</strong>
       {webRelease ? <a href={webRelease} target="_blank" rel="noopener noreferrer"
@@ -99,13 +100,13 @@ function BrowserHelpContent({ active }: { active: boolean }) {
             <Glyph name="book" size={16} />{!vis && <span className="lr-cap">{t("help.troubleshooting")}</span>}
           </a>
         </Tooltip>
-        <BrowserDiagnosticsButton size="compact" quiet />
+        {diagnosticControl === undefined ? <BrowserDiagnosticsButton size="compact" quiet /> : diagnosticControl}
       </>}
     </nav>
   </div>;
 }
 
-function BrowserHelpMenu() {
+function BrowserHelpMenu({ diagnosticControl }: { diagnosticControl?: React.ReactNode }) {
   const { vis, t } = useCopy();
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -123,7 +124,7 @@ function BrowserHelpMenu() {
       className="lr-anchored-card lr-help-menu" onToggle={event => {
         if (event.target === event.currentTarget) setOpen(event.newState === "open");
       }}>
-      <BrowserHelpContent active={open} />
+      <BrowserHelpContent active={open} diagnosticControl={diagnosticControl} />
     </div>, document.body)}
   </>;
 }
@@ -196,7 +197,7 @@ export function HeaderControls({ diagnosticControl, appControl }: { diagnosticCo
             {themeButton}
           </Tooltip>
         </div>
-        {diagnosticControl === undefined ? compact ? <BrowserHelpContent active={open} /> : <BrowserHelpMenu /> : diagnosticControl}
+        {compact ? <BrowserHelpContent active={open} diagnosticControl={diagnosticControl} /> : <BrowserHelpMenu diagnosticControl={diagnosticControl} />}
       </div>
     </div>
   );

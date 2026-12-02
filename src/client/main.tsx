@@ -28,4 +28,6 @@ async function main() {
   );
 }
 
-void main();
+void main().catch((error: unknown) => {
+  console.error("Could not start Piik", error);
+});

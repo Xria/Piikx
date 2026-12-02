@@ -1,6 +1,6 @@
 // Command piik-server is the Hosted Piik entry point: it loads the
 // environment, serves the embedded Browser UI together with the signaling and
-// room API, and stops on SIGINT or SIGTERM.
+// room API, and performs ordered process shutdown.
 //
 // The --check-config maintenance mode validates the environment without serving
 // (the release wrapper runs it as the service user before cutover).
@@ -15,13 +15,12 @@ import (
 	"log"
 	"log/slog"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/TNTcraftHIM/Piik/internal/diagnostics"
+	"github.com/TNTcraftHIM/Piik/internal/processsignal"
 	"github.com/TNTcraftHIM/Piik/internal/server/app"
 	"github.com/TNTcraftHIM/Piik/internal/server/config"
 	"github.com/TNTcraftHIM/Piik/internal/server/webassets"
@@ -136,7 +135,7 @@ func serve(debug bool) (returnedErr error) {
 		logger.Info("HTTPS certificate", "sha256", tlsconfig.Fingerprint(configuration.TLS))
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := processsignal.NotifyContext(context.Background())
 	defer stop()
 	var serveErr error
 	select {

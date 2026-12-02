@@ -17,6 +17,7 @@ interface AppConnectionProps {
 interface ConnectionAttempt {
   controller: AbortController;
   popup: Window | null;
+  automatic: boolean;
   open?: () => void;
   cancel?: () => void;
 }
@@ -33,13 +34,19 @@ export function AppConnectionButton({ onConnected }: AppConnectionProps) {
   useAnchoredPopover(trigger, help);
   const pending = useRef<ConnectionAttempt | null>(null);
   const healthCheck = useRef<AbortController | null>(null);
+  const automaticFailed = useRef(false);
+  const [automaticHint, setAutomaticHint] = useState(false);
   const [version, setVersion] = useState<string>();
   function rememberBuild(health: Partial<NativeHealth> | null) {
     setVersion(health?.version);
   }
   useEffect(() => {
+    void connect(false, true);
+    return () => { pending.current?.controller.abort(); pending.current?.popup?.close(); pending.current = null; };
+  }, []);
+  useEffect(() => {
     const refresh = async () => {
-      if (pending.current || help.current?.matches(":popover-open") || !isClientActivated()) return;
+      if (automaticFailed.current || pending.current || help.current?.matches(":popover-open") || !isClientActivated()) return;
       healthCheck.current?.abort();
       const current = healthCheck.current = new AbortController();
       const native = await import("../../native/client");
@@ -50,10 +57,10 @@ export function AppConnectionButton({ onConnected }: AppConnectionProps) {
           rememberBuild(health);
           setState(health ? "ready" : "idle");
         }
-      } catch (error) {
+      } catch {
         if (!current.signal.aborted && !pending.current) {
           rememberBuild(null);
-          setState(error instanceof native.NativeCompatibilityError ? "incompatible" : "idle");
+          setState("idle");
         }
       }
     };
@@ -65,29 +72,43 @@ export function AppConnectionButton({ onConnected }: AppConnectionProps) {
     const unwatch = watchClientActivation(onFocus);
     return () => { healthCheck.current?.abort(); window.removeEventListener("focus", onFocus); unwatch(); };
   }, []);
-  useEffect(() => () => { pending.current?.controller.abort(); pending.current?.popup?.close(); }, []);
 
   function showHelp(): void {
     if (trigger.current) help.current?.showPopover({ source: trigger.current });
   }
 
-  async function connect(wake = false): Promise<void> {
-    if (pending.current) { pending.current.open?.(); return; }
+  async function connect(wake = false, automatic = false): Promise<void> {
+    if (!automatic) {
+      setAutomaticHint(false);
+      if (pending.current?.automatic && !pending.current.open) {
+        // A passive discovery cannot start the browser permission prompt.
+        pending.current.controller.abort();
+        pending.current = null;
+      }
+    }
+    if (pending.current) {
+      if (!automatic) pending.current.automatic = false;
+      pending.current.open?.(); return;
+    }
     let manage = state === "ready";
     healthCheck.current?.abort();
     // Discovery and its browser permission prompt stay in the current tab.
     // A fresh click opens the real approval page without reserving a blank tab.
-    const attempt: ConnectionAttempt = { controller: new AbortController(), popup: null };
+    const attempt: ConnectionAttempt = { controller: new AbortController(), popup: null, automatic };
     pending.current = attempt;
-    showHelp();
+    if (!automatic) showHelp();
     const signal = attempt.controller.signal;
     let native: typeof import("../../native/client") | undefined;
     let approving = false;
     let waking = false;
+    let approval: { url: URL; port: number } | undefined;
     const verifyApproval = async (reported = false) => {
-      if (approving || signal.aborted) return;
+      if (!approval || approving || signal.aborted) return;
       approving = true;
-      const health = await native?.discoverNativeHealth({ signal, ...(manage ? { waitForPermission: false } : {}) }).catch(() => null);
+      const health = await native?.discoverNativeHealth({ signal, port: approval.port, waitForPermission: !manage }).catch(error => {
+        if (!signal.aborted && native && error instanceof native.NativeCompatibilityError) finish("incompatible");
+        return null;
+      });
       if (signal.aborted) return;
       approving = false;
       if (manage) {
@@ -98,18 +119,17 @@ export function AppConnectionButton({ onConnected }: AppConnectionProps) {
       if (health) {
         rememberBuild(health);
         finish("ready");
-        activateClient();
+        activateClient(health.port);
         onConnected?.();
       } else if (reported) finish("unavailable");
       else if (attempt.popup?.closed) finish("idle");
     };
     const onMessage = (event: MessageEvent) => {
-      if (!attempt.popup || event.source !== attempt.popup || !approvalOrigin || event.origin !== approvalOrigin ||
+      if (!attempt.popup || event.source !== attempt.popup || event.origin !== approval?.url.origin ||
           event.data?.type !== "piik-app-approved" || event.data.site !== window.location.origin) return;
       // A message or browser return asks us to verify App-owned permission.
       void verifyApproval(true);
     };
-    let approvalOrigin = "";
     const finish = (result: typeof state, keepPage = false) => {
       window.removeEventListener("message", onMessage);
       window.removeEventListener("focus", onFocus);
@@ -118,8 +138,11 @@ export function AppConnectionButton({ onConnected }: AppConnectionProps) {
       if (!keepPage) attempt.popup?.close();
       if (pending.current === attempt) {
         pending.current = null;
-        setState(result);
-        if (result === "unavailable" || result === "incompatible") showHelp();
+        automaticFailed.current = result !== "ready";
+        const failed = result === "unavailable" || result === "incompatible";
+        setAutomaticHint(false);
+        setState(attempt.automatic && failed ? "idle" : result);
+        if (!attempt.automatic && failed) showHelp();
         else help.current?.hidePopover();
       }
     };
@@ -142,23 +165,23 @@ export function AppConnectionButton({ onConnected }: AppConnectionProps) {
       try {
         native = await import("../../native/client");
         if (signal.aborted) return;
-        const url = await native.discoverNativeConnect(signal);
+        const selected = await native.discoverNativeConnect({ signal, waitForPermission: !attempt.automatic });
         if (signal.aborted) return;
-        if (!url) { finish("unavailable"); return; }
-        const health = await native.discoverNativeHealth({ signal, waitForPermission: false });
+        if (!selected) { finish("unavailable"); return; }
+        const health = await native.discoverNativeHealth({ signal, port: selected.port, waitForPermission: false });
         if (signal.aborted) return;
         rememberBuild(health);
         manage = manage && health !== null;
         if (health && !manage) {
           finish("ready");
-          activateClient();
+          activateClient(health.port);
           onConnected?.();
           return;
         }
-        approvalOrigin = new URL(url).origin;
+        approval = selected;
         attempt.open = () => {
           if (signal.aborted || attempt.popup) return;
-          const destination = new URL(url);
+          const destination = new URL(selected.url);
           if (manage) destination.searchParams.delete("site");
           attempt.popup = window.open(destination.href, "_blank");
           if (!attempt.popup) { finish("unavailable"); return; }
@@ -166,6 +189,7 @@ export function AppConnectionButton({ onConnected }: AppConnectionProps) {
           if (manage) finish("ready", true);
           else { setState("approving"); help.current?.hidePopover(); }
         };
+        setAutomaticHint(automatic && !manage);
         setState(manage ? "ready" : "approval");
       } catch (error) {
         if (!signal.aborted) finish(native && error instanceof native.NativeCompatibilityError ? "incompatible" : "unavailable");
@@ -185,13 +209,14 @@ export function AppConnectionButton({ onConnected }: AppConnectionProps) {
   }
 
   const busy = state === "busy" || state === "waking" || state === "approving";
+  const passiveDiscovery = state === "busy" && pending.current?.automatic;
   const label = t(state === "busy" ? "client.connect.discovering" : state === "approving" ? "client.connect.approving" : state === "approval" ? "client.connect.found" :
     state === "waking" ? "client.connect.returnToBrowser" : state === "ready" ? "client.connect.manage" : state === "incompatible" ? "native.incompatible" :
     state === "unavailable" ? "client.connect.unavailable" : "client.connect.action");
   const failed = state === "unavailable" || state === "incompatible";
   return <><Tooltip kind={state === "ready" ? "hint-app-ready" : state === "unavailable" ? "signal-failed" : state === "incompatible" ? "warning" : "hint-client-site"}
     text={vis ? undefined : state === "idle" ? t("client.connect.hint") : label} disabled={helpOpen}
-    place="below" align="end">
+    autoOpen={automaticHint} place="below" align="end">
     <button ref={trigger} type="button" className={`lr-btn is-compact lr-app-connect${state === "ready" ? " is-ready" : ""}`}
       aria-label={label} aria-busy={busy || undefined}
       popoverTarget={failed || state === "approval" ? helpId : undefined} aria-haspopup="dialog"
@@ -200,7 +225,7 @@ export function AppConnectionButton({ onConnected }: AppConnectionProps) {
         // recovery card closed immediately after opening it.
         event.preventDefault();
         void connect();
-      }} disabled={busy}>
+      }} disabled={busy && !passiveDiscovery}>
       <Glyph name={state === "ready" ? "check" : busy ? "loader" : state === "unavailable" || state === "incompatible" ? "alert" : "window"}
         size={16} className={busy ? "lr-spin" : undefined} />
       {vis ? null : <span className="lr-cap">App</span>}

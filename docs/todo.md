@@ -1,6 +1,6 @@
 # Current TODO Ledger
 
-Last reviewed: 2026-11-03
+Last reviewed: 2026-11-21
 
 This ledger contains unfinished work and explicit owner holds. Product modules
 own behavior; research and Git/PRs own evidence and completed history.
@@ -8,14 +8,42 @@ Private-branch work is tracked in the [Chinese private TODO](./private/todo.zh-C
 
 ## Now
 
-- [ ] **Public-invitation candidate retirement.** Capture the parent and server
-  reason when a candidate is retired before its first SDP offer. Keep this
-  separate from candidates that actually enter ICE and fail.
-- [ ] **Browser sharing falls to low source FPS during motion.** Trace raw
-  capture, sender-owned track input and encoding on Windows Chrome with mixed
-  direct/SFU delivery. The observed source fell to roughly 2 fps during video
-  or game playback; reproduce with real window/display capture. Keep the
-  separate SFU packet-loss stage distinct from source-frame production.
+- [ ] **Sharing-sound switch is disabled.** Trace the reported grey switch
+  through source selection, Browser/App capability and approval state. The
+  reporter's platform and capture source are unknown; distinguish unsupported
+  capture from a stale capability result.
+- [ ] **Mobile sharing stops unexpectedly.** The recording shows
+  `app/control/disconnected` on returning to Chrome, followed by App ready.
+  Capture the existing opt-in control-close diagnostic during a reproduction
+  to identify the failing transition before changing capture or service lifetime.
+- [ ] **Release mirror platform integration.** Verify a supported way to create
+  the platform's Release tag or trigger its immediate synchronization during
+  publication. [Mirror operations](./operations/github.md#atomgit-download-mirror) owns setup.
+- [ ] **Public invitation timeout feedback (#557).** Verify the App timeout
+  title and fixed public address guide link in the maintenance candidate, then
+  confirm both in the published build.
+  [#557](https://github.com/TNTcraftHIM/Piik/issues/557)
+- [ ] **Windows H.264 output negotiation (#452).** Verify the format-change
+  handling on the reporter's Intel device, including startup and bitrate changes.
+  The App diagnostic identifies `MF_E_TRANSFORM_STREAM_CHANGE`; preserve the
+  configured output and SPS requirements when accepting an updated media type.
+- [ ] **Windows sound only works with exclusion (#534).** Compare the affected
+  application's playback endpoint with Piik's default-endpoint capture. The
+  [audio scope control](./research/native-client-media.md#windows-audio-exclusion)
+  reproduces the contrast with another output device; locate the reporter's
+  first failing transition. Verify the default-output activation on Windows 10
+  and during an actual default-device change; keep this separate from identifying
+  the reporter's playback endpoint.
+- [ ] **Blue-tinted sharing (#529).** Identify the source and affected receive
+  path from [#529](https://github.com/TNTcraftHIM/Piik/issues/529): Piik version,
+  platform, capture choice and matching source/Viewer screenshots. Compare
+  those pixels with the existing colour controls; increased bitrate did not
+  resolve the reported tint.
+- [ ] **Browser sharing falls to low source FPS during motion.** Capture original
+  track, isolated capture-input and sender counters during the same low-FPS
+  episode on Windows Chrome with mixed direct/SFU delivery. The observed sender
+  input fell to roughly 2 fps during video or game playback. Keep source cadence
+  and the separate SFU packet-loss stage distinct.
 - [ ] **Unclassified capture termination in older Windows feedback.** Identify
   the Native failure stage and HRESULT in the original v2.4.1/v2.5.1 attempts.
   Their Browser reports show Native failure before page cleanup but do not
@@ -25,9 +53,15 @@ Private-branch work is tracked in the [Chinese private TODO](./private/todo.zh-C
   also removes its other audio. Browser own-document exclusion and Native
   process-tree exclusion are already implemented; acoustic echo and duplicate
   commentary retain their separate microphone owners.
-- [ ] **Virtual-LAN page loading.** Investigate the UU report where only the tab
-  title appears and the page never loads. Static compression reduces transfer
-  size; capture the stalled document/script response to locate this failure.
+- [ ] **iOS share and room-voice echo.** Confirm the reporting iOS/browser version,
+  display-capture audio track and share-microphone setting. The reported echo
+  returns through the shared picture. Compare with the share microphone disabled
+  while keeping room voice active before attributing it to source-audio capture.
+- [ ] **Virtual-LAN page loading.** Identify where the affected invitation stalls
+  by comparing document and script results on the affected path and a working
+  path. Controlled tests reproduce size-dependent HTTP stalls and fresh HTTPS
+  timeouts with path-MTU feedback blocked.
+  [Startup resource transfer](./research/nat-traversal.md#startup-resource-transfer).
 - [ ] **Native H264 scene-change latency.** Reduce large-AU send-queue delay
   while preserving bitrate restoration. The
   [end-to-end control](./research/webrtc-encoder-pool.md#h264-burst-and-recovery)
@@ -36,12 +70,20 @@ Private-branch work is tracked in the [Chinese private TODO](./private/todo.zh-C
   [#499](https://github.com/TNTcraftHIM/Piik/issues/499) on niri/Wayland with
   GStreamer NVENC. The Browser report records capture ending before connection
   cleanup; obtain the native capture failure to distinguish the encoder and Portal.
+- [ ] **Linux Cinnamon/X11 capture without a ScreenCast portal backend (#552).**
+  Verify the App source picker and Browser sharing on the affected setup before
+  deciding the native capture support scope.
+  [#552](https://github.com/TNTcraftHIM/Piik/issues/552)
 - [ ] **Mouse input stops when Host Chrome is minimized (#502).** Follow
   [#502](https://github.com/TNTcraftHIM/Piik/issues/502) on the original Windows
   host. The supplied v2.5.2 reports retain the grant and receive authorized mouse
   events, but Windows `SendInput` rejects a button event and subsequent release
-  attempts. Identify that OS refusal trigger and verify held-button recovery;
-  the local controlled Chrome trial did not reproduce it.
+  attempts. The reporter still loses control after returning to the desktop in
+  v2.8.0. The physical mouse still works, and returning to Chrome before
+  disconnection restores remote control under the same grant. Later same-process
+  reports clear the release backlog. Compare the first native rejection and
+  release counters across that transition on the original host. The local
+  controlled Chrome trial did not reproduce the failure.
 - [ ] **Return LiveKit to an upstream pin.** Follow
   [upstream #5016](https://github.com/livekit/livekit/pull/5016). Once upstream
   supplies the allocator input Piik needs, verify recovery and remove the
@@ -54,6 +96,9 @@ Private-branch work is tracked in the [Chinese private TODO](./private/todo.zh-C
   owns the patch and removal boundary.
 
 ## Next
+
+- [ ] **2.x optional SFU provider.** Implement and verify the
+  [deployment-owned Cloudflare SFU adapter](./research/embedded-media.md#cloudflare-realtime-sfu).
 
 - [ ] **Stronger microphone noise suppression (#518).** Assess the
   [requested speech-processing option](https://github.com/TNTcraftHIM/Piik/issues/518)
@@ -74,8 +119,6 @@ Private-branch work is tracked in the [Chinese private TODO](./private/todo.zh-C
 - [ ] **iOS native App.** Paused in favor of Browser use. Preserve the isolated
   implementation on `feat/ios-client`; native development and publication stay
   outside the current phase.
-- [ ] **QR invitations.** Deferred from the maintenance release on 2026-10-24.
-  Keep the local QR implementation on `archive/deferred-prototypes` for later acceptance.
 - [ ] **Additional collaboration cursors.** Deferred by the owner. Keep the
   shared system mouse; do not add multi-cursor or pointer-ownership visualization.
 - [ ] **Persistent-loss estimator replacement.** Deferred on 2026-10-18.

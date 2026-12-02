@@ -18,6 +18,7 @@ import (
 	"github.com/livekit/livekit-server/pkg/sfu/ccutils"
 	"github.com/livekit/livekit-server/pkg/sfu/streamallocator"
 	"github.com/livekit/protocol/livekit"
+	"github.com/livekit/protocol/utils/mono"
 	"github.com/pion/interceptor"
 	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
@@ -405,7 +406,7 @@ func (transport *Transport) driveProbeLocked() {
 		demand, _ := transport.Output.probeDemand()
 		if transport.probe.Result.EndTime == 0 && (!transport.paddingReady || demand <= 0 ||
 			transport.estimator.CongestionState() != bwe.CongestionStateNone || transport.estimator.ProbeClusterIsGoalReached() ||
-			time.Since(transport.probe.CreatedAt) >= transport.probe.Goal.Duration) {
+			mono.Now().Sub(transport.probe.CreatedAt) >= transport.probe.Goal.Duration) {
 			transport.stopProbeLocked()
 		}
 		if transport.probe.Result.EndTime != 0 {

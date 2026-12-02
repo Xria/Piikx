@@ -39,6 +39,7 @@ const PANEL_EXIT_MS = 160;
 export const HOVER_ENTER_MS = 500;
 // Minimum clearance the re-picked alignment keeps to each viewport edge.
 const EDGE_MARGIN = 8;
+const CONTROL_GROUP_SELECTOR = "[data-tooltip-controls]";
 export const HOVER_EXIT_GRACE_MS = 160;
 // Paper panel before its mounted content is measured.
 const FALLBACK_PANEL_HEIGHT = 96;
@@ -138,7 +139,7 @@ export function Tooltip({
     };
     measure();
     // A clipped label can change its focus wrapper; measure outside resize delivery.
-    const observer = new ResizeObserver(() => {
+    const observer = new view.ResizeObserver(() => {
       view.cancelAnimationFrame(frame);
       frame = view.requestAnimationFrame(measure);
     });
@@ -174,8 +175,8 @@ export function Tooltip({
   };
 
   // Re-pick alignment from the trigger's live geometry. The configured align
-  // wins whenever it fits; otherwise the first alignment that keeps the whole
-  // panel inside the viewport, then whichever clips least (panel wider than
+  // wins when it fits and clears neighbouring controls; otherwise prefer
+  // viewport fit and the least overlap (panel wider than
   // the viewport is impossible — CSS caps it — but stay total).
   const pickAlign = () => {
     const wrap = wrapRef.current;
@@ -188,8 +189,12 @@ export function Tooltip({
     const vh = viewport?.height ?? view.innerHeight;
     const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
     const right = x + vw, bottom = y + vh;
-    tipRef.current?.style.setProperty("--tooltip-max-width", `${Math.max(0, vw - EDGE_MARGIN * 2)}px`);
-    tipRef.current?.style.setProperty("--tooltip-max-height", `${Math.max(0, vh - EDGE_MARGIN * 2)}px`);
+    const tip = tipRef.current;
+    // Geometry is measured in viewport pixels; fixed CSS insets and panel
+    // dimensions still use the popover's inherited CSS zoom.
+    const zoom = tip?.currentCSSZoom || 1;
+    tip?.style.setProperty("--tooltip-max-width", `${Math.max(0, vw - EDGE_MARGIN * 2) / zoom}px`);
+    tip?.style.setProperty("--tooltip-max-height", `${Math.max(0, vh - EDGE_MARGIN * 2) / zoom}px`);
     // Grid/flex layouts may stretch the interaction wrapper beyond its control.
     // Aim at the visible trigger rather than the wrapper's unused space.
     const rect = (wrap.firstElementChild ?? wrap).getBoundingClientRect();
@@ -198,8 +203,8 @@ export function Tooltip({
     const surface = wrap.closest<HTMLElement>("[popover], :fullscreen");
     const insideSurface = (element: HTMLElement | null) => element && (!surface || surface.contains(element)) ? element : null;
     // A wrapped control row remains one working area, including on narrow screens.
-    const controlBar = insideSurface(wrap.closest<HTMLElement>(".lr-playback, .lr-source-picker-options, .lr-host-share-controls"));
-    const playback = Boolean(controlBar?.closest(".lr-playback"));
+    const controlBar = insideSurface(wrap.closest<HTMLElement>(CONTROL_GROUP_SELECTOR));
+    const playback = controlBar?.dataset.tooltipControls === "playback";
     const avoid = controlBar?.getBoundingClientRect() ?? rect;
     const screen = insideSurface(wrap.closest<HTMLElement>(".lr-tv-screen"));
     const player = screen?.getBoundingClientRect();
@@ -207,12 +212,12 @@ export function Tooltip({
     const below = playback
       ? mediaBoundary?.getBoundingClientRect().bottom ?? avoid.bottom
       : avoid.bottom;
-    const measured = panelMounted ? (tipRef.current?.offsetWidth ?? 0) : 0;
+    const measured = panelMounted ? (tip?.getBoundingClientRect().width ?? 0) : 0;
     const width = Math.max(0, Math.min(measured || 320, vw - EDGE_MARGIN * 2));
     // Same idea vertically: a control scrolled near the top has no room above,
     // and the panel would be cut off by the viewport edge.
     const panelHeight =
-      (panelMounted ? tipRef.current?.offsetHeight : 0) || FALLBACK_PANEL_HEIGHT;
+      (panelMounted ? tip?.getBoundingClientRect().height : 0) || FALLBACK_PANEL_HEIGHT;
     const fitsAbove = avoid.top - panelHeight - EDGE_MARGIN >= y + EDGE_MARGIN;
     const fitsBelow = !vh || below + panelHeight + EDGE_MARGIN <= bottom - EDGE_MARGIN;
     const preferredPlace = insideSurface(wrap.closest<HTMLElement>(".lr-tv-chin")) || controlBar?.classList.contains("lr-host-share-controls") ? "below" : place;
@@ -255,11 +260,40 @@ export function Tooltip({
       align,
       ...(["center", "start", "end"] as Align[]).filter((a) => a !== align),
     ];
-    const fits = order.find((a) => clipped(boxes[a]) === 0);
-    const selected = fits ?? order.reduce((a, b) => (clipped(boxes[a]) <= clipped(boxes[b]) ? a : b));
-    let left = Math.max(x + EDGE_MARGIN, Math.min(boxes[selected].left, right - width - EDGE_MARGIN));
     let top = livePlace === "below" ? below + EDGE_MARGIN : avoid.top - panelHeight - EDGE_MARGIN;
     top = Math.max(y + EDGE_MARGIN, Math.min(top, bottom - panelHeight - EDGE_MARGIN));
+    // Viewport fit comes first; within it, keep guidance off neighbouring
+    // media controls. Reserve auto-hidden bars too: entering the player can
+    // reveal them while this guidance is still open.
+    const controls = [...(surface ?? wrap.ownerDocument).querySelectorAll<HTMLElement>(CONTROL_GROUP_SELECTOR)]
+      .filter(element => !element.contains(wrap) && element.getClientRects().length)
+      .map(element => element.getBoundingClientRect());
+    const boundedLeft = (left: number) => Math.max(x + EDGE_MARGIN, Math.min(left, right - width - EDGE_MARGIN));
+    const overlap = (left: number) => controls.reduce((area, control) => area
+      + Math.max(0, Math.min(left + width, control.right) - Math.max(left, control.left))
+      * Math.max(0, Math.min(top + panelHeight + EDGE_MARGIN, control.bottom) - Math.max(top - EDGE_MARGIN, control.top)), 0);
+    const leastClipped = Math.min(...order.map(a => clipped(boxes[a])));
+    const candidates = order.filter(a => clipped(boxes[a]) === leastClipped);
+    const selected = candidates.reduce((a, b) => overlap(boundedLeft(boxes[a].left)) <= overlap(boundedLeft(boxes[b].left)) ? a : b);
+    let left = boundedLeft(boxes[selected].left);
+    const preferredLeft = left;
+    // A wide neighbouring bar can cover all trigger alignments. Use its
+    // nearest clear edge when that position still fits the viewport.
+    for (const control of controls) {
+      for (const candidate of [control.left - width - EDGE_MARGIN, control.right + EDGE_MARGIN]) {
+        if (candidate === boundedLeft(candidate) && (overlap(candidate) < overlap(left)
+          || overlap(candidate) === overlap(left) && Math.abs(candidate - preferredLeft) < Math.abs(left - preferredLeft))) left = candidate;
+      }
+    }
+    // At phone widths there may be no clear side. Keep the panel above its
+    // complete control bar when the preferred lower space covers another bar.
+    const above = avoid.top - panelHeight - EDGE_MARGIN;
+    if (livePlace === "below" && overlap(left) > 0 && above >= y + EDGE_MARGIN) {
+      const previousTop = top, previousOverlap = overlap(left);
+      top = above;
+      if (overlap(left) < previousOverlap) livePlace = "above";
+      else top = previousTop;
+    }
     let caret = Math.max(14, Math.min(center - left, width - 14));
     if (livePlace === "left") {
       left = (player ?? avoid).left - width - EDGE_MARGIN;
@@ -270,12 +304,12 @@ export function Tooltip({
       top = sideTop;
       caret = Math.max(14, Math.min(centerY - top, panelHeight - 14));
     }
-    const border = tipRef.current ? parseFloat(view.getComputedStyle(tipRef.current).borderLeftWidth) || 0 : 0;
+    const border = tip ? parseFloat(view.getComputedStyle(tip).borderLeftWidth) || 0 : 0;
     setPosition({
-      left,
-      top,
+      left: left / zoom,
+      top: top / zoom,
       // The caret's absolute position starts inside the panel's border.
-      caret: caret - border,
+      caret: caret / zoom - border,
       placement: livePlace,
     });
   };
@@ -296,8 +330,14 @@ export function Tooltip({
     if (panelMounted) {
       // Native top layer escapes couch, table and source-list overflow without
       // a portal or a second set of trigger/interaction owners.
-      tip?.showPopover?.();
-      pickAlignRef.current();
+      // Restoring focus during native popover dismissal can open this tip.
+      const view = tip?.ownerDocument.defaultView;
+      if (!tip || !view) return;
+      const frame = view.requestAnimationFrame(() => {
+        tip.showPopover?.();
+        pickAlignRef.current();
+      });
+      return () => view.cancelAnimationFrame(frame);
     } else {
       tip?.hidePopover?.();
     }
@@ -327,11 +367,20 @@ export function Tooltip({
     };
     // A parent popover places itself after opening, and movable panels update
     // their inset without scrolling the page. Follow that owner's final layout.
+    const trigger = wrapRef.current?.firstElementChild;
     const surface = wrapRef.current?.closest<HTMLElement>("[popover]");
-    const observer = new ResizeObserver(schedulePick);
+    // A pawn can move on focus or hover without changing its layout box.
+    trigger?.addEventListener("transitionend", schedulePick);
+    const observer = new view.ResizeObserver(schedulePick);
     for (const element of [wrapRef.current, wrapRef.current?.firstElementChild, tipRef.current, surface]) if (element) observer.observe(element);
     const movement = new MutationObserver(schedulePick);
     if (surface) movement.observe(surface, { attributes: true, attributeFilter: ["style"] });
+    const containsControls = (node: Node) => node instanceof view.Element
+      && (node.matches(CONTROL_GROUP_SELECTOR) || node.querySelector(CONTROL_GROUP_SELECTOR) !== null);
+    const controls = new MutationObserver(records => {
+      if (records.some(record => [...record.addedNodes, ...record.removedNodes].some(containsControls))) schedulePick();
+    });
+    controls.observe(surface ?? ownerDocument.body, { childList: true, subtree: true });
     schedulePick();
     const viewport = view.visualViewport;
     viewport?.addEventListener("resize", schedulePick);
@@ -341,7 +390,9 @@ export function Tooltip({
     return () => {
       view.cancelAnimationFrame(frame);
       observer.disconnect();
+      trigger?.removeEventListener("transitionend", schedulePick);
       movement.disconnect();
+      controls.disconnect();
       viewport?.removeEventListener("resize", schedulePick);
       viewport?.removeEventListener("scroll", schedulePick);
       view.removeEventListener("resize", schedulePick);

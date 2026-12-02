@@ -66,9 +66,16 @@ connection state. Android adds an explicit wake action. Browser and camera
 actions retain their own capability checks.
 A Site's explicit App action discovers the local approval
 page, where the user confirms its exact origin. The launcher lists approvals and
-revokes each independently. Starring one approved Site makes an ordinary App launch open it;
-without a star, the launcher opens. This preference grants no access and starts
-no room. Revoking that Site clears its star; other approvals leave it intact. Explicit CLI entry keeps
+revokes each independently. Starring an external Site makes an ordinary App launch
+open its fixed address without starting a room. Starring the current App-owned
+Site records its launch selection instead: the next App run starts that mode and
+enters its fresh ready address. The current runtime's exact origins determine
+ownership; a temporary invitation hostname alone does not. Without a startup
+choice, the launcher opens. This preference grants no access or capture permission.
+Its launcher checkbox can clear an App-owned choice; revoking its current origin
+also clears it. Other approvals leave the choice intact. Older saved temporary
+URLs have no ownership information: start the Site from the launcher and select
+the startup checkbox again on its current entry. Explicit CLI entry keeps
 precedence. The ready App button and terminal launcher address return to its
 management page in every mode. A pending or healthy Local/public room keeps its
 startup selection; reopening the launcher does not stop or replace that room.
@@ -162,10 +169,16 @@ a permission query retain bounded discovery.
 Chinese, English, and pure-visual modes are three expressions of the same typed
 state and command catalog. On first use, the App and Server UI match the
 Browser's primary system language against registered locales, using English
-when none matches. Current catalogs cover Simplified Chinese and English.
-Both Simplified and Traditional Chinese system locales select the current
-Chinese catalog across App, Server UI and website; this includes region and
-script tags such as `zh-CN`, `zh-TW`, `zh-HK`, `zh-Hans` and `zh-Hant`.
+when none matches. Simplified Chinese and English catalogs are complete;
+Traditional Chinese, Japanese and Korean UI catalogs provide partial translations
+with English fallback. System-language matching distinguishes Chinese scripts,
+including `zh-TW`, `zh-HK` and `zh-Hant` for Traditional Chinese. The website
+retains its separate bilingual presentation. Additional UI languages use the
+existing dropdown alongside pure-visual mode. Chinese and English remain direct
+controls; the third control retains the last extra language or visual choice
+for the current page. Selecting an inactive choice switches to it; selecting it
+again or using its adjacent arrow opens the menu. Language and visual mode keep
+their independent stored preferences.
 Pure-visual mode remains an explicit choice. An explicit later choice is
 persisted and takes precedence over that default, including App launch handoff.
 Explicit launcher choices apply only to the presentation domains the user chose.
@@ -236,6 +249,21 @@ also never reveals the toolbar through mouse movement.
 One presentation hook owns visibility for the current player, using one idle
 timer; it never changes playback or route state. Controls
 follow the shared [motion grammar](./visual-language.md#motion-grammar).
+
+On touch devices, the two on-screen sticks are available while the current
+picture is playing and its authorized remote-control channel is ready. The
+viewer can turn both sticks on or off in Remote keyboard's Local controls.
+The sticks start closed. Tap L/R to toggle that pad or drag its handle to place it
+within the picture. Each side remembers its relative position on this browser.
+Only the handles tuck against their respective edges when idle. Each open pad
+keeps its position and input area.
+In Show on touch mode, the pad briefly shows its outline when opened and
+shows the thumb while pressed. Closing that side restores ordinary picture input there.
+Remote keyboard owns the mapping for both sticks. Keyboard and mouse mode
+sends WASD and relative mouse movement. When a virtual gamepad is available,
+the viewer can select its left and right axes. A connected physical gamepad
+leaves the touch sticks available for keyboard and mouse input. Collapsing a
+stick releases its input. Focus loss or a control disconnect neutralizes both sticks.
 
 A picture click does not pause playback; the playback button and focused-video
 keyboard shortcut own that action. Desktop double-click toggles the available

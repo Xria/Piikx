@@ -66,6 +66,35 @@ Keep existing controls in their established positions as a room becomes active.
 Represent missing room identity with a passive placeholder in its own slot;
 do not move unrelated controls into that space to fill an empty state.
 
+### Space Priority
+
+Assign space by meaning before choosing a breakpoint. The containing row or
+toolbar owns its layout; the shared control declares whether its caption may
+collapse. Primary styling, a quiet appearance or a particular icon does not
+determine that priority.
+
+| Content or action | Behavior when space is limited |
+| --- | --- |
+| A name, selected device or other object being acted on | Give the value space before its supporting action's caption. After that, keep the group together where possible; long names may use the full available line and then ellipsis with their existing full-value hint. |
+| Exact short values, units, entry fields and validation | Keep the value and unit together; preserve usable editing width. Wrap the field group or explanation instead of clipping the value or shrinking its type. |
+| Contextual actions with a familiar icon, such as Edit or Copy | Explicitly allow the caption to collapse first. Retain the same icon, accessible name, hint and normal click target. |
+| Primary, destructive or unfamiliar choices | Keep enough visible identity to distinguish the action and its scope; retain wording when an icon would be ambiguous. Wrap complete actions or their group. |
+| Secondary utilities and detail settings | Reuse the surface's existing More/settings disclosure when needed. Keep frequent playback, mute and stop/release controls directly reachable. |
+
+Use this order: remove surplus spacing, collapse eligible supporting captions,
+reflow coherent groups, then shorten long descriptive values. Do not reduce all
+children equally or use blanket `nowrap` to force a row to fit. For example,
+the nickname gets space before the word **Edit**; the pencil remains beside it
+until the whole identity group needs its own line.
+
+`Btn` owns optional caption collapse and button geometry. Layout owners select
+the applicable container state; they must not copy per-page glyph sizes or hide
+all captions indiscriminately. Header overflow remains its existing single
+disclosure and focus owner. The website and room UI follow these same priorities
+while keeping their distinct layouts. Check real short/long values, translated
+labels, active/editing states and text zoom; fitting inside the viewport alone
+does not prove the important content stayed readable.
+
 ### Control Selection
 
 Choose by the user's task, then reuse its interaction and visual primitive.
@@ -82,7 +111,7 @@ permissions and window chrome are verified in the actual platform, not imitated.
 | Perform an action or open a tool | `Btn`; use a stable caption and `aria-expanded` for disclosures |
 | Turn a setting on or off immediately | `SwitchItem`; compact toolbar actions such as mute use a pressed `Btn` |
 | Select independent options within a task | Native checkboxes or independent pressed `Chip`s, such as held modifier keys; a selection awaiting Apply must not look like a committed setting |
-| Choose a short, fixed mode | Shared `.lr-toggle` sliding selection; option chips/cards when individual choices need explanations, richer previews or wrapping |
+| Choose a short, fixed mode | `SegmentedChoice` for named radio options; option chips/cards when individual choices need explanations, richer previews or wrapping |
 | Switch related content pages | A named tablist with one selected tab and its associated panel; use the shared sliding treatment for short labels, including capture categories, and `navigateTabs` for Arrow/Home/End navigation |
 | Pick a device or an item from a variable list | Existing named selector/menu; use source thumbnails when appearance helps identify the item |
 | Adjust a numeric value | Range slider for quick adjustment, with a visible value; reuse `NumberControl` when exact entry or a wider accepted range is useful |
@@ -327,7 +356,9 @@ and window actions. Picture fit and rotation move to the same attached settings
 at that width, reusing their controls rather than duplicating visible actions.
 The playback surface is lightly translucent over the picture. One visibility
 owner hides the complete surface. Grants, pause and source changes do not move
-the bar or resize the picture. Remote input retains its local bezel pull.
+the bar or resize the picture. An idle picture stays clear of controls. While
+active remote input owns picture gestures, a small local handle at the lower
+edge reveals the controls.
 Playback settings own on-screen chat appearance and connection preferences;
 chat settings own records, and voice settings own microphone processing.
 Viewer settings prefer space below the picture without resizing it. Use equal-width
@@ -346,8 +377,10 @@ without remote input. The compact trackpad retains its two-finger scrolling
 at normal scale.
 A separate button minimizes it and restores the selected touch mode; the
 compact trackpad cursor remains an optional local preference in playback settings.
-Only the mini mouse tucks away after resting at a picture edge, using the player
-controls' idle delay. The wheel shares middle-click, scrolling and held middle-drag
+Idle touch controls leave a small handle flush with the picture edge. The
+handle retains the full touch target. An open stick uses a translucent base
+and a distinct thumb so the picture remains visible during play.
+The wheel shares middle-click, scrolling and held middle-drag
 in one target. Expanded buttons, scrolling and pointer movement share
 the existing input grant and pointer geometry; the keyboard keeps its separate
 docked surface.
@@ -362,7 +395,7 @@ selection tasks visually interchangeable.
 
 ## Cast And Objects
 
-The brand mascot keeps its own identity, separate from ordinary participants.
+The brand mascot is named **Piika**. It keeps its own identity, separate from ordinary participants.
 Participant characters should leave room for that distinctive presence.
 
 The App badge and favicons derive from [one SVG](../../public/favicon.svg):
@@ -672,9 +705,9 @@ or animation rules inside an individual scene.
 | Meaning | Token / code tone | Panel and symbol |
 | --- | --- | --- |
 | Explanation, preference, ordinary action, intentional closure or unknown state | Neutral ink / `off` | Neutral panels; illustrate the action/object without a success stamp |
-| Confirmed completion or delivered media | Green `--live` / `live` | Neutral before, green result; check or completed object |
+| Confirmed completion or delivered media | Green `--live-ink` for text/status icons, `--live` for artwork / `live` | Neutral before, green result; check or completed object |
 | Still usable with a limitation, unavailable optional capability, or intentional media pause | Amber `--warn` / `warn` | Neutral before, amber result; limit, pause, lock or unavailable mark on the affected part |
-| Confirmed failed or blocked action | Red `--danger` / `bad` | Neutral before, red result; cross, broken path or other explicit failure mark |
+| Confirmed failed or blocked action | Red `--danger-ink` text, `--danger` marks / `bad` | Neutral before, readable red result; cross, broken path or other explicit failure mark |
 | Work in progress or awaiting an action/frame | Blue `--busy` / `busy` | Neutral before, blue current/result panel; connection, progress or play symbol |
 
 Recovery retains amber because service is interrupted while work continues.
@@ -816,6 +849,11 @@ stationary and manually scrollable instead of discarding the hidden words.
   here instead of copying the palette, cast or animation table.
 
 ## Interaction References
+
+[Fluent toolbars](https://fluent2.microsoft.design/components/web/react/core/toolbar/usage)
+and [Atlassian navigation layout](https://atlassian.design/components/navigation-system/layout/code)
+distinguish directly available actions from overflow. Piik applies those priorities
+through its existing controls and layout owners, not a second toolbar framework.
 
 [Radix colour roles](https://www.radix-ui.com/colors/docs/palette-composition/understanding-the-scale)
 separate surfaces, interaction states, borders and text instead of tinting every

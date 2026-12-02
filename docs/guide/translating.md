@@ -1,14 +1,16 @@
 # Help translate Piik
 
-[中文](./translating.zh-CN.md) · [Contributing](../../CONTRIBUTING.md)
+English · [简体中文](./translating.zh-CN.md)
 
-Piik includes Simplified Chinese and English. Suggest wording, correct a
-translation or add a language through GitHub issues and pull requests.
+Suggest wording, correct a translation or add a language through GitHub issues
+and pull requests.
 
 For a wording suggestion, [open an issue](https://github.com/TNTcraftHIM/Piik/issues/new/choose)
 with the language, page/control, current text, proposed text and reason. Include
 a screenshot or steps to reach it; remove private invitations, passwords and
 personal content. You can send a suggestion without setting up development tools.
+
+The 2.x interface includes English, Simplified Chinese and a visual-only mode. Traditional Chinese, Japanese and Korean have partial translations. Missing translations appear in English.
 
 ## Make your first correction
 
@@ -28,7 +30,8 @@ personal content. You can send a suggestion without setting up development tools
 
 4. Preview the affected screen and run the [relevant checks](#preview-and-check).
    For a typo in one language, edit that language. If the underlying meaning
-   changes, update the corresponding messages in every registered language.
+   changes, update Chinese and English; remove an outdated optional translation
+   when it would misrepresent the behavior.
 5. Open a PR to `main` with the wording problem, languages/surfaces changed and
    preview results. For PR format, follow [Contributing](../../CONTRIBUTING.md#pull-request-scope).
 
@@ -36,7 +39,7 @@ personal content. You can send a suggestion without setting up development tools
 
 | Surface | Editable source |
 | --- | --- |
-| App launcher and shared Browser/App UI, including tooltips and accessible labels | [English](../../src/client/locales/en.ts), [Chinese](../../src/client/locales/zh.ts) |
+| App launcher and shared Browser/App UI, including tooltips and accessible labels | [Locale registry](../../src/client/locales/index.ts), [English](../../src/client/locales/en.ts), [Chinese](../../src/client/locales/zh.ts); extra languages live beside them |
 | Welcome lines, waiting captions and changing browser-tab titles | The `enPlayful` / `zhPlayful` pools and title-frame catalogs in those same files; website welcome lines reuse these pools |
 | Website | [Page markup](../../site/index.html) and [interactive labels](../../site/main.js); text is paired by `en` and `zh-CN` |
 | Introduction film | [Film sources](../../site/film/README.md); captions, artwork and playback labels have their own bilingual text |
@@ -94,11 +97,11 @@ layout questions, so contributors can coordinate work and review.
 
 1. Copy `src/client/locales/en.ts` to a file such as `fr.ts`. Translate the
    messages and title labels, write natural [playful entries](#playful-copy), and
-   rename the three exports. Retain `Record<CopyKey, string>`, `TitleFrameCatalog`
-   and `PlayfulCatalog` from `zh.ts`.
-   Chinese currently defines the key set; either existing language can provide
-   context. Complete all keys rather than spreading an English catalog over
-   missing translations.
+   rename the three exports. Use `Partial<Record<CopyKey, string>>` for optional
+   message catalogs; retain `TitleFrameCatalog` and `PlayfulCatalog` from `zh.ts`.
+   See the [contribution criteria](../../CONTRIBUTING.md#ways-to-help).
+   Chinese currently defines the key set. Use either existing language for
+   context. The shared English fallback covers keys added in later updates.
 2. Import the exports in [locales/index.ts](../../src/client/locales/index.ts)
    and add one registry entry. For example, **after translating** the catalogs:
 
@@ -110,16 +113,16 @@ layout questions, so contributors can coordinate work and review.
    Use an ASCII filename/key, the language's native name in `name`, a recognizable
    one-to-three-character button label in `short`, and a matching language tag
    in `tag`. Distinguish coexisting regional/script variants.
-   Extra languages appear in a shared dropdown after visual mode. Check language
+   Extra languages share the third control's dropdown with visual mode, beside
+   the Chinese and English shortcuts. Check language
    selection, saved preferences and App handoff against the
    [system-language policy](../standards/presentation-lifecycle.md#visual-language).
 3. Check complete screens and the launch flow. New UI languages use English in
    the App console until its own translation is added. Console additions also
    require updating the launcher and loopback accepted-language checks together;
    use the [App module map](../standards/engineering.md#module-map).
-4. State coverage in the PR. Website, film and documentation translations can be
-   contributed separately; update their language controls when adding a language.
-   For right-to-left scripts, implement and check text direction and layout.
+4. State coverage in the PR. For right-to-left scripts, implement and check
+   text direction and layout.
 
 Translate visual-mode labels and explanations in the normal catalog; keep that
 presentation option available.
@@ -130,7 +133,7 @@ Each language owns its welcome and waiting arrays, and each playful title has a
 fixed `label` plus a `variations` array. Add or remove entries in that language
 without matching another language's count, order or references. An empty array
 omits the decoration; one entry stays static. Operational keys and title labels
-still require complete translations. Errors, pauses, endings, required actions
+remain complete in Chinese and English. Errors, pauses, endings, required actions
 and slogans stay fixed.
 
 Welcome entries carry `text` and two `symbols`, chosen from the existing
@@ -146,8 +149,8 @@ brief and natural in context. Avoid temporary trends, literal borrowed dialogue
 and statements that invent progress, success or remaining time.
 
 Timing follows the [playful-copy lifecycle](../standards/visual-language.md#playful-copy-lifecycle).
-Preview welcome text and its cipher at
-`/__tooltip-preview`; use `/__status-preview` for waiting captions and titles.
+With the local development UI running, open `http://localhost:8787/__tooltip-preview`
+for welcome text and its cipher, or `http://localhost:8787/__status-preview` for waiting captions and titles.
 Check both narrow windows and language changes. The website's build picks up
 welcome edits automatically; its other copy remains separate.
 

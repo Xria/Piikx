@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState, type RefObject, type ReactNode } fr
 import { createPortal } from "react-dom";
 import { ViewerAudio, type ViewerAudioSnapshot } from "../../media/viewer-audio";
 import { useCopy } from "../../ui/copy";
-import { Glyph } from "../../ui/icons";
 import { debugError } from "../../lib/debug";
+import { guideLink } from "../../lib/guide-link";
 import { Btn } from "./primitives";
 import { PlaybackPictureControls, PlaybackSettings, type PlaybackSettingsProps } from "./PlaybackSettings";
 import { Tooltip } from "./Tooltip";
@@ -19,6 +19,7 @@ import "./floating-panel.css";
 type PlaybackVisibility = ReturnType<typeof usePlaybackControlsVisibility>;
 export type SharingAudioControl = Pick<ViewerAudioSnapshot, "level" | "muted"> & {
   available: boolean;
+  switchingSource?: boolean;
   onChange: (level: number, muted: boolean) => void;
 };
 
@@ -135,6 +136,7 @@ export function PlaybackControls({
 
   return <PlaybackControlsView controlsRef={controlsRef} visibility={visibility} audio={displayedAudio}
     sharingAudio={controlsSharingAudio} audioControlAvailable={sharingAudio?.available}
+    switchingAudioSource={sharingAudio?.switchingSource}
     paused={paused} hasAudio={hasAudio && audioAvailable !== false} canPlay={canPlay} theaterMode={theaterMode}
     fullscreen={fullscreen} fullscreenFailed={fullscreenFailed} picture={picture}
     togglePlayback={togglePlayback} toggleFullscreen={toggleFullscreen}
@@ -155,7 +157,7 @@ export function PlaybackControlsView({
   controlsRef, visibility, audio, paused, hasAudio, canPlay, theaterMode,
   fullscreen, fullscreenFailed, picture, togglePlayback, toggleFullscreen,
   toggleMute, setLevel, onToggleTheater, onReconnect, reconnectAvailable, overlayAction, overlaySettings, remoteActions, settings,
-  sharingAudio = false, audioControlAvailable = true,
+  sharingAudio = false, audioControlAvailable = true, switchingAudioSource = false,
 }: {
   controlsRef?: RefObject<HTMLDivElement | null>; visibility?: PlaybackVisibility;
   audio: ViewerAudioSnapshot; paused: boolean; hasAudio: boolean; canPlay: boolean;
@@ -166,9 +168,11 @@ export function PlaybackControlsView({
   setLevel: (level: number) => void; onToggleTheater: () => void; onReconnect?: () => void;
   reconnectAvailable?: boolean; overlayAction?: ReactNode; overlaySettings?: ReactNode; remoteActions?: ReactNode;
   settings?: PlaybackSettingsProps;
-  sharingAudio?: boolean; audioControlAvailable?: boolean;
+  sharingAudio?: boolean; audioControlAvailable?: boolean; switchingAudioSource?: boolean;
 }) {
-  const { t, vis } = useCopy();
+  const { t, vis, lang } = useCopy();
+  const showSoundHelp = canPlay && !hasAudio && !sharingAudio;
+  const soundGuide = guideLink(lang, "sound-help", { en: "i-can-see-the-picture-but-cannot-hear-the-game", zh: "有画面但听不到游戏声音" });
   const controlsId = useId();
   const localControlsRef = useRef<HTMLDivElement>(null);
   const barRef = controlsRef ?? localControlsRef;
@@ -178,7 +182,10 @@ export function PlaybackControlsView({
   }, [barRef]);
   const silent = audio.muted || audio.level === 0;
   const percent = Math.round(audio.level * 100);
-  const volumeTitle = sharingAudio ? !audioControlAvailable ? "host.shareVolume.unavailable" : "host.shareVolume"
+  const audioBlocked = switchingAudioSource || !hasAudio || !audioControlAvailable;
+  const audioBlockedTitle = switchingAudioSource ? "host.switchingSource"
+    : !hasAudio ? "playback.noAudio" : "host.shareVolume.unavailable";
+  const volumeTitle = audioBlocked ? audioBlockedTitle : sharingAudio ? "host.shareVolume"
     : audio.boostAvailable ? "playback.volume" : "playback.volumeBasic";
   const pipTitle = picture.failed ? "playback.pipFailed" : !picture.supported ? "playback.pipUnavailable"
     : picture.active ? "playback.exitPip" : !canPlay ? "playback.pipWaiting" : "playback.pip";
@@ -195,13 +202,11 @@ export function PlaybackControlsView({
   </>;
   const reveal = <button type="button" className="lr-playback-reveal" aria-label={t("playback.showControls")}
     aria-controls={controlsId} aria-expanded={!visibility?.hidden}
-    onClick={() => barRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true })}>
-    <Glyph name="chevron" size={18} className="lr-playback-reveal-arrow" />
-  </button>;
+    onClick={() => barRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true })} />;
 
   return <>
     <div id={controlsId} ref={barRef} className={`lr-playback lr-media-toolbar lr-media-controls${visibility?.hidden ? " is-hidden" : ""}`}
-      role="group" aria-label={t("playback.controls")}>
+      role="group" aria-label={t("playback.controls")} data-tooltip-controls="playback">
       <div className="lr-playback-main">
         <span className="lr-playback-watch">
           <Btn icon={paused ? "play" : "pause"}
@@ -211,15 +216,15 @@ export function PlaybackControlsView({
             disabled={!canPlay} onClick={togglePlayback} />
           <Btn icon={!hasAudio || silent ? "speakerOff" : "speaker"}
             draw="playback-sound"
-            title={!hasAudio ? "playback.noAudio" : !audioControlAvailable ? "host.shareVolume.unavailable"
+            title={audioBlocked ? audioBlockedTitle
               : sharingAudio ? silent ? "host.shareVolume.unmute" : "host.shareVolume.mute" : silent ? "playback.unmute" : "playback.mute"}
-            hint={!hasAudio ? "hint-no-audio" : silent ? "hint-unmute" : "hint-mute"} disabled={!hasAudio || !audioControlAvailable}
+            hint={!hasAudio ? "hint-no-audio" : silent ? "hint-unmute" : "hint-mute"} disabled={audioBlocked}
             onClick={toggleMute} />
           <Tooltip kind={!hasAudio ? "hint-no-audio" : audio.boostAvailable ? "hint-volume" : "hint-volume-basic"}
-            text={vis ? undefined : t(!hasAudio ? "playback.noAudio" : volumeTitle)}
+            text={vis ? undefined : t(volumeTitle)}
             className="lr-playback-volume">
             <input type="range" min={0} max={audio.boostAvailable ? 200 : 100} step={1}
-              value={hasAudio ? percent : 0} disabled={!hasAudio || !audioControlAvailable}
+              value={hasAudio ? percent : 0} disabled={audioBlocked}
               aria-label={t(volumeTitle)}
               aria-valuetext={hasAudio ? `${percent}%` : t("playback.noAudio")}
               onChange={(event) => setLevel(Number(event.target.value) / 100)} />
@@ -233,6 +238,7 @@ export function PlaybackControlsView({
           {overlayAction}
           {settings && <span className="lr-playback-picture-actions"><PlaybackPictureControls settings={settings} /></span>}
           <PlaybackMore anchor={barRef} settings={settings} overlaySettings={overlaySettings}
+            soundHelp={showSoundHelp ? soundGuide : undefined}
             onReconnect={onReconnect} reconnectAvailable={reconnectAvailable} />
         </span>
       </div>
@@ -257,15 +263,16 @@ export function PlaybackControlsView({
 }
 
 // Only detailed preferences belong here; direct playback actions stay outside.
-function PlaybackMore({ anchor, settings, overlaySettings, onReconnect, reconnectAvailable }: {
+function PlaybackMore({ anchor, settings, overlaySettings, onReconnect, reconnectAvailable, soundHelp }: {
   anchor: RefObject<HTMLDivElement | null>; settings?: PlaybackSettingsProps; overlaySettings?: ReactNode;
   onReconnect?: () => void; reconnectAvailable?: boolean;
+  soundHelp?: string;
 }) {
   const { t } = useCopy();
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const detailed = Boolean(settings?.preview || settings?.remoteTouch || overlaySettings || settings?.route || settings?.relayVolunteer || onReconnect);
+  const detailed = Boolean(settings?.preview || settings?.buffering || settings?.remoteTouch || overlaySettings || settings?.route || settings?.relayVolunteer || onReconnect || soundHelp);
   const available = detailed || Boolean(settings);
   useAnchoredPopover(anchor, panel, { align: "center", minVisibleHeight: 160, enabled: available });
   const reconnect = onReconnect ? <Btn icon="refresh" title="viewer.reconnect" size="dense" hint="hint-reconnect" draw="playback-reconnect"
@@ -276,9 +283,14 @@ function PlaybackMore({ anchor, settings, overlaySettings, onReconnect, reconnec
   if (!available) return null;
   return <span className={`lr-playback-more${detailed ? "" : " is-compact-only"}`}>
     <Btn icon="sliders" title="playback.more" hint="hint-advanced" popoverTarget={id} expanded={open} controls={id} />
-    <div id={id} ref={panel} className="lr-floating-surface lr-playback-menu lr-playback-settings" popover="auto" aria-label={t("playback.more")}
+    <div id={id} ref={panel} className="lr-floating-surface lr-playback-menu lr-playback-settings" popover="auto" role="dialog" aria-label={t("playback.more")}
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
+      <header className="lr-viewer-settings-heading lr-playback-settings-heading">
+        <h3>{t("playback.more")}</h3>
+        <Btn icon="x" title="common.close" hint="hint-close" quiet size="compact" onClick={() => panel.current?.hidePopover()} />
+      </header>
       <PlaybackSettings {...settings} picture={settings} overlaySettings={overlaySettings} reconnect={reconnect} />
+      {soundHelp && <a className="lr-btn is-quiet" href={soundHelp} target="_blank" rel="noopener noreferrer">{t("playback.soundHelp")}</a>}
     </div>
   </span>;
 }

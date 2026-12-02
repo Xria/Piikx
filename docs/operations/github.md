@@ -91,24 +91,64 @@ Image checks, version identity and retries follow
 ## AtomGit Download Mirror
 
 [AtomGit TNTcraftHIM/Piik](https://atomgit.com/TNTcraftHIM/Piik) is the public
-source and Release mirror. GitHub owns development, issues and original packages.
-AtomGit's configured repository synchronization handles branches, tags and commits;
-the **AtomGit mirror** GitHub workflow separately copies published binary assets.
+download mirror. GitHub owns development, issues, source identity and original packages.
+The **AtomGit mirror** GitHub workflow copies published binary assets. Repository
+synchronization is intended to remain independent of package distribution; the
+Pull-mirror tag restriction below remains an unresolved platform dependency. A mirror's
+local Release tag only locates attachments; the GitHub source marker and verified
+original package digests establish their identity. Before downloading original
+artifacts, publication prepares the prerelease using the mirror's initialized
+default branch when the local tag does not exist. A rejected missing tag fails
+this step. Pure readiness checks remain read-only.
 Its repository Actions secret is `ATOMGIT_TOKEN`. Never put this token in source,
 a remote URL or a distributed package. GitHub publication keeps its scoped token.
 
-After a successful main-push CI run, the workflow downloads that run's complete
+AtomGit's current Pull-mirror repository rejects new-tag creation with an
+`image repository` error. The platform's immediate-sync action can supply that
+tag, after which package publication resumes. The overwrite/force setting did
+not remove this restriction; disabling synchronization or removing its association
+has not been verified as a conversion to a writable repository. Keep the existing
+configuration until a supported replacement is verified. A blocked publication
+remains unfinished release work, not a successful deferred mirror. Provider-generated
+source archives are not the canonical source linked in the mirrored release body.
+
+After a completed main-push CI run, the workflow checks the current stable GitHub
+release and finds its original publishing CI run, even when the triggering run
+only updated tooling. A later failed container step does not prevent
+mirroring already-published packages. It downloads the source run's complete
 original Server and App artifacts and invokes `scripts/mirror-release.mjs`.
-It skips runs that did not publish the current GitHub release. GitHub publication
-and **Website** do not depend on mirror success. An unfinished mirror remains a
+An authorized release is not complete until its mirror and managed deployments
+pass their postflight checks. GitHub publication and **Website** can proceed independently,
+but a failed mirror remains unfinished release work. An unfinished mirror remains a
 prerelease until every package passes anonymous full-download SHA-256 validation.
 This includes the original signed APK and its already-built ZIP wrapper.
+
+Every three hours the same workflow also checks the latest GitHub release's mirror
+metadata. A stable mirror with the matching source marker and complete package
+inventory of uploaded attachments needs no further work; provider-generated source
+archives do not count as packages. A missing or incomplete prerelease resumes
+publication from original artifacts without reading mirrored commits or tags.
+Completed mirrors use a sparse tools-only checkout and skip dependency installation
+and artifact downloads. API failures or conflicting source identities remain failures.
+
+When ready, recovery locates the completed main-push CI run for that exact source,
+downloads its original artifacts and resumes the existing publisher. It never
+builds software. The publisher verifies every package anonymously before marking
+the mirror stable; the periodic metadata check reuses that completion boundary.
+Expired original artifacts require retained original build output, not rebuilding
+the same published version. A stable release missing packages is an explicit
+integrity failure and is never silently replaced.
 
 For recovery, rerun **AtomGit mirror** with the original publishing CI run ID:
 
 ```sh
 gh workflow run atomgit-mirror.yml --repo TNTcraftHIM/Piik --ref main -f run_id=RUN_ID
 ```
+
+The run ID is optional; without it, the workflow resolves the latest GitHub release.
+The scheduled check is recovery support, not the release-completion gate. If a
+scheduled run is delayed or an upload fails, run this recovery during the authorized
+release instead of assuming a later schedule will finish it.
 
 The source must be a completed main-push CI run matching the latest published
 GitHub release. The workflow runs trusted main tooling and treats artifacts only

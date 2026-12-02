@@ -22,9 +22,10 @@ PR; maintainers can help identify what still needs verification.
 无法运行的检查请如实说明，便于维护者协助验证。
 
 Review contributions by their practical value, evidence and fit with the product,
-not their line count. A small fix that identifies and resolves a real defect is
-valuable. Duplicate work already independently resolved, personal preferences or
-low-value changes may be declined; merging is not an attribution mechanism.
+not their line count. We merge contributions that resolve a meaningful, open
+problem with no equivalent fix already completed or in development, or that
+fully translate the shared App and Browser interface into a new language.
+Fixes to existing wording qualify under the same criteria.
 Retain authorship for accepted contributions and credit substantive discoveries
 accurately, without attributing independently written code to a PR author.
 Keep contributor patches limited to their necessary changes. Integrate accepted
@@ -37,8 +38,9 @@ selected lines; do not use a phase-wide squash to attribute unrelated maintainer
 Check authorship on the final default-branch commit, not only on patch commits
 that a later squash may discard. Use Git authorship for accepted contributions;
 do not maintain a separate thanks list or manufacture empty credit commits.
-评审看实际价值、证据和产品定位，不看代码行数。发现并解决真实问题的小修复同样值得接纳；
-已经独立解决的重复工作、个人偏好或收益很低的改动可以不合并，不为增加贡献者名单而合并。
+评审看实际价值、证据和产品定位，不看代码行数。可合入的贡献须解决有实际影响且尚未解决的问题，
+且已有成果和开发中的工作都没有同类修复，或是为 App 与网页端的共用界面提供完整的新语言翻译。
+现有文案修正适用同一标准。
 保留已接纳贡献的作者信息，如实说明有价值的问题发现；独立编写的代码不应冒记为他人共同编写。
 接纳的外部贡献单独以小范围 PR 合入，保留作者身份，不混入维护者的大批改动。
 合入 main 不要求立即发版；暂不发布时，合并前先暂停自动发布。共同署名作用于整个提交，不能按行分配；
@@ -72,7 +74,7 @@ one complete, reviewed change; a contribution merge does not authorize publicati
 
 1. Create one short-lived branch/worktree from exact canonical `main`, following the [branch naming convention](#commit-pr-and-branch-names).
 2. Update only the single durable owner for changed semantics and any materially changed current snapshot. If semantics remain disputed, record a hold and stop dependent work.
-3. Implement and run repository hygiene, `npm run check`, the relevant browser/network gates, and review in proportion to the whole acceptance boundary.
+3. Before release approval, review official security and patch releases for direct runtime/build dependencies and whether upstream now covers retained patches. Update for concrete fixes and verify the affected consumers; a newer version alone is not a release blocker. Run repository hygiene, dependency advisory checks, `npm run check`, and the relevant browser/network gates in proportion to the whole acceptance boundary. CI checks advisories before the full Go build and package matrix.
 4. Keep accepted truth checkpoints and dependent candidates on branches until the phase is complete. Rebase or rebuild a retained candidate from exact `main` only when starting a new phase, preserving main's owning truth on conflicts and transplanting only approved scoped code, tests, and new facts.
 5. Open one pull request for the complete phase, resolve required review/checks, meet the [release approval boundary](./docs/standards/versioning.md#automatic-publication) before a publishing merge, squash-merge it once, deploy that merged revision when authorized, perform scoped postflight, then audit references and reparse safety before cleanup.
 
@@ -107,6 +109,11 @@ index; do not substitute a move for the rejected deletion.
 
 The [engineering reference](./docs/standards/engineering.md) owns module and
 interface discipline, including the post-change ablation pass.
+
+External citations in repository files must use publicly published, verifiable
+sources, such as documentation, open-source repositories, articles and websites.
+Interoperability guides and compatibility notes may name the relevant tools;
+retain required attribution and licenses.
 
 Follow the [naming convention](./docs/standards/naming.md) for product copy,
 commands, packages and code ownership. Keep display names separate from stable
@@ -160,12 +167,21 @@ Every retained test must be collected by a documented verification entry point.
 Confirm runner inclusion when adding or moving a test; a file's presence alone
 does not establish coverage.
 
+Use local incremental builds and scoped checks during iteration. Batch GitHub
+Actions at review and acceptance boundaries; reuse passing results for unchanged
+code instead of repeatedly running the full platform matrix for one candidate.
+
 - `npm run check` owns deterministic Web type-check, unit, and build acceptance.
+- `npm audit --audit-level=high` checks the locked Web/build dependencies for known high or critical advisories. It complements upstream release review; a clean database scan does not establish that no unpublished or newly disclosed fix exists.
 - `npm run check:go` owns Go formatting, unit tests, vet, Windows/Linux
   builds, Darwin builds on macOS, and the current platform's capture compile/probe.
   The server core is Go, so its acceptance runs here. It builds the Web UI first when
   that output is missing, because both binaries embed it. CI invokes these same
   package commands rather than rebuilding their steps in YAML.
+- `npm run check:go-core` runs the Go formatting, tests, vet and build stages
+  without platform capture/probing. Windows desktop input and global hotkey
+  acceptance are opt-in: set `PIIK_INPUT_GATE=1` when running
+  `go test ./internal/app/remoteinput` in an isolated desktop session.
 - `npm run check:go-race` checks port mapping, media forwarding, media-edge and native-control
   ownership, loopback delivery, service storage shutdown and scoped NAT dependencies with Go's race detector. It
   requires a supported cgo toolchain; CI runs it on Linux.
@@ -250,6 +266,14 @@ keep at most one bilingual theme and make this update's actual changes easy to f
 Do not add a changelog file or release-note archive.
 Standalone website, documentation and maintenance phases do not need product
 release notes; their public description stays in the PR.
+
+For internal candidate review, name the previous release and the exact revisions
+of the packages and guides being tried. Group changes by the task a person can
+try. Give each distinct user-visible change an action, its expected result and
+the evidence available at that entry. A screenshot can show a new control. A
+short recording can show its motion. For a backend fix, give the triggering
+condition and observed outcome, including the platform or simulation used.
+Mark field checks that remain open. Keep this checklist with the candidate.
 
 Durable semantic or current-snapshot changes must update their single owner in the same integration boundary. Ordinary implementation and bug fixes may be complete with code plus focused evidence.
 

@@ -15,7 +15,7 @@ export function stableTags(root, ...filter) {
 // else stays eligible, including shared UI, public assets, licenses and build
 // inputs. In particular, check-go.mjs builds the bundled capture runtime.
 const nonProductPaths = [
-  "site/**", "docs/**", "tests/**", ".agents/**", ".codex/**", ".githooks/**",
+  "site/**", "docs/**", "tests/**", "**/*_test.go", ".agents/**", ".codex/**", ".githooks/**",
   "*.md", ".gitignore", ".env.example", "vitest.config.ts",
   "cmd/**/*.md", "internal/**/*.md", "native/**/*.md", "src/**/*.md", "mobile/**/*.md",
   ".github/ISSUE_TEMPLATE/**", ".github/pull_request_template.md",
@@ -30,6 +30,7 @@ const nonProductPaths = [
   "scripts/*-gate.*", "scripts/*-probe.*", "scripts/browser-*", "scripts/encoded-*",
   "scripts/*-gate-endpoint.ts", "scripts/embedded-sfu-page.ts", "scripts/peer-assisted-benchmark.ts",
   "scripts/network-lab.ts", "scripts/network-lab/**",
+  "deploy/release-server.sh",
   "cmd/piik-peer-gate/**",
 ].map((path) => `:(top,glob,exclude)${path}`);
 

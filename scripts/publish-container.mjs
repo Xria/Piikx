@@ -30,7 +30,7 @@ for (const server of servers) {
 }
 
 function verifyImage(reference, server) {
-  const metadata = JSON.parse(run("docker", "image", "inspect", reference))[0];
+  const metadata = JSON.parse(run("docker", "image", "inspect", "--platform", `linux/${server.arch}`, reference))[0];
   assert.equal(metadata.Os, "linux");
   assert.equal(metadata.Architecture, server.arch);
   const labels = metadata.Config.Labels;
@@ -40,16 +40,20 @@ function verifyImage(reference, server) {
 }
 const tag = `${destination}:${version}`;
 function manifest(reference) {
-  try { return JSON.parse(run("docker", "manifest", "inspect", reference)); }
+  // manifest inspect reconstructs the list and drops descriptor annotations.
+  try { return JSON.parse(run("docker", "buildx", "imagetools", "inspect", "--raw", reference)); }
   catch (error) {
     // Authentication/network failures are not evidence that a tag is absent.
-    if (!/manifest unknown|no such manifest/i.test(String(error.stderr ?? ""))) throw error;
+    if (String(error.stderr ?? "").trim().replace(/^ERROR: /, "") !== `${reference}: not found`) throw error;
     return null;
   }
 }
 
 function verifyIndex(reference, index) {
-  assert.deepEqual(index.manifests.map(item => `${item.platform.os}/${item.platform.architecture}`).sort(),
+  const platforms = index.manifests
+    .filter(item => item.annotations?.["vnd.docker.reference.type"] !== "attestation-manifest")
+    .map(item => `${item.platform.os}/${item.platform.architecture}`).sort();
+  assert.deepEqual(platforms,
     linuxServers.map(server => `linux/${server.arch}`).sort(), "Container platforms differ from the release");
   for (const server of linuxServers) {
     run("docker", "pull", "--platform", `linux/${server.arch}`, reference);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { VideoFit, VideoRotation } from "../media/video-geometry";
 import { AppHeader } from "../components/living/Header";
 import { PlaybackControls } from "../components/living/PlaybackControls";
@@ -14,7 +14,6 @@ import { useCopy } from "../ui/copy";
 import { usePreviewInteractions } from "./use-preview-interactions";
 import { PreviewInput } from "./preview-input";
 import { HostAudio } from "../media/host-audio";
-import { relayVolunteerLimit } from "../media/relay-capability";
 import { DEFAULT_ENDPOINT_MEDIA_COPY_CAPACITY } from "../../shared/media-copy-accounting";
 import { MAX_VIEWERS_PER_ROOM_LIMIT } from "../../shared/protocol";
 
@@ -111,6 +110,16 @@ function PlaybackSample({ role }: { role: PreviewRole }) {
   const { lang, t } = useCopy();
   const english = lang === "en";
   const viewer = role === "viewer";
+  useLayoutEffect(() => {
+    if (!viewer || !["relay", "buffering"].includes(new URLSearchParams(location.search).get("settings") ?? "")) return;
+    const settings = document.querySelector<HTMLButtonElement>(".lr-playback-more button");
+    settings?.scrollIntoView({ block: "center" });
+    const frame = requestAnimationFrame(() => {
+      const panel = settings?.popoverTargetElement;
+      if (panel instanceof HTMLElement) panel.showPopover();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [viewer]);
   const [remote, setRemote] = useState(() => new URLSearchParams(location.search).get("remote") === "1");
   const [remoteInput, setRemoteInput] = useState<PreviewInput | null>(null);
   const { session, receiveSample } = usePreviewInteractions(viewer);
@@ -124,9 +133,12 @@ function PlaybackSample({ role }: { role: PreviewRole }) {
   const [pictureRotation, setPictureRotation] = useState<VideoRotation>(0);
   const [previewAutoPause, setPreviewAutoPause] = useState(() => readRoomPreferences().previewAutoPause);
   const [viewerRoute, setViewerRoute] = useState<"auto" | "p2p" | "sfu">("auto");
+  const [bufferTarget, setBufferTarget] = useState<number | null>(null);
+  const [bufferStatus, setBufferStatus] = useState<"supported" | "unsupported" | "failed">("supported");
   const [relayVolunteer, setRelayVolunteer] = useState(false);
-  const [relayCapacity, setRelayCapacity] = useState(DEFAULT_ENDPOINT_MEDIA_COPY_CAPACITY + 1);
-  const relayLimits = relayVolunteerLimit(relayCapacity, DEFAULT_ENDPOINT_MEDIA_COPY_CAPACITY, MAX_VIEWERS_PER_ROOM_LIMIT);
+  const [relayCapacity, setRelayCapacity] = useState(DEFAULT_ENDPOINT_MEDIA_COPY_CAPACITY);
+  const relayLimits = { capacity: relayVolunteer ? relayCapacity : DEFAULT_ENDPOINT_MEDIA_COPY_CAPACITY,
+    minimum: 0, maximum: MAX_VIEWERS_PER_ROOM_LIMIT, available: true };
   const [error, setError] = useState("");
   const [waiting, setWaiting] = useState(true);
   const [audioAvailable, setAudioAvailable] = useState(false);
@@ -174,6 +186,9 @@ function PlaybackSample({ role }: { role: PreviewRole }) {
 
   return <main className={`lr-room${theaterMode ? " is-theater" : ""}`}>
       {!theaterMode ? <header style={{ margin: "20px 0" }}>
+        {viewer && <label>{english ? "Sample buffer support" : "示例缓冲支持"} <select value={bufferStatus} onChange={event => setBufferStatus(event.target.value as typeof bufferStatus)}>
+          <option value="supported">{english ? "Supported" : "支持"}</option><option value="unsupported">{english ? "Unsupported" : "不支持"}</option><option value="failed">{english ? "Failed" : "应用失败"}</option>
+        </select></label>}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           <button className="lr-btn" type="button" onClick={() => start(false)}>
             {english ? "Start picture only" : "开启无声测试画面"}</button>
@@ -220,12 +235,13 @@ function PlaybackSample({ role }: { role: PreviewRole }) {
               sourceAudio.current?.setVolume(muted ? 0 : level); setShareVolume({ level, muted });
             } }}
             settings={{ pictureFit, setPictureFit, pictureRotation, setPictureRotation,
+              buffering: viewer ? { target: bufferTarget, status: bufferStatus, onChange: setBufferTarget } : undefined,
               preview: viewer ? undefined : { autoPause: previewAutoPause, onChange: autoPause => {
                 setPreviewAutoPause(autoPause); saveRoomPreferences({ previewAutoPause: autoPause });
               } },
               route: viewer ? { preference: viewerRoute, onChange: setViewerRoute,
               sfuAvailable: true, sfuOnly: false, peerOnly: false, disabled: false, rejected: false } : undefined,
-              relayVolunteer: viewer ? { ...relayLimits, enabled: relayVolunteer, pending: false, disabled: false,
+              relayVolunteer: viewer ? { ...relayLimits, customizable: true, enabled: relayVolunteer, pending: false, disabled: false,
                 onChange: setRelayVolunteer, onCapacityChange: setRelayCapacity } : undefined }}
             audioTrackKey={stream?.getAudioTracks().map((track) => track.id).join(",")}
             canPlay={Boolean(stream) && !waiting && !previewPlayback.suspended} theaterMode={theaterMode}

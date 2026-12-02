@@ -17,11 +17,13 @@ it("keeps independent room-tool choices across reads without storing private run
   const values = storage();
   expect(readRoomPreferences().previewAutoPause).toBe(true);
   expect(readRoomPreferences().remoteTouchMode).toBe("direct");
+  expect(readRoomPreferences().virtualSticksEnabled).toBe(true);
+  expect(readRoomPreferences().touchOnlySticks).toBe(false);
   saveRoomPreferences({ pictureFit: "cover", pictureRotation: 270, previewAutoPause: false, routePreference: "p2p", keyboardPage: "text", combineKeys: true });
-  saveRoomPreferences({ remoteControlMode: "password", remoteReleaseKey: 9, remoteStopKey: 8, remoteTouchMode: "trackpad",
+  saveRoomPreferences({ remoteControlMode: "password", remoteReleaseKey: 9, remoteStopKey: 8, remoteTouchMode: "trackpad", virtualSticksEnabled: false, touchOnlySticks: true,
     voiceListeningVolume: 1.5, voiceInput: { deviceId: "", volume: 2, voiceProcessing: true } });
   expect(readRoomPreferences()).toMatchObject({ pictureFit: "cover", pictureRotation: 270, previewAutoPause: false, routePreference: "p2p", keyboardPage: "text",
-    combineKeys: true, remoteControlMode: "password", remoteReleaseKey: 9, remoteStopKey: 8, remoteTouchMode: "trackpad",
+    combineKeys: true, remoteControlMode: "password", remoteReleaseKey: 9, remoteStopKey: 8, remoteTouchMode: "trackpad", virtualSticksEnabled: false, touchOnlySticks: true,
     voiceListeningVolume: 1.5, voiceInput: { deviceId: "", volume: 2, voiceProcessing: true } });
 
   // Storage accepts only the preference contract, even if a caller supplies a
@@ -38,7 +40,7 @@ it("keeps independent room-tool choices across reads without storing private run
   saveRoomPreferences(JSON.parse('{"remoteTouchMode":"unknown"}'));
   expect(readRoomPreferences().remoteTouchMode).toBe("trackpad");
   values.set("piik:room-preferences:v1", JSON.stringify({ pictureFit: "cover", pictureRotation: 45 }));
-  expect(readRoomPreferences()).toMatchObject({ pictureFit: "cover", pictureRotation: 0, remoteTouchMode: "direct" });
+  expect(readRoomPreferences()).toMatchObject({ pictureFit: "cover", pictureRotation: 0, remoteTouchMode: "direct", virtualSticksEnabled: true });
   values.set("piik:room-preferences:v1", JSON.stringify({ overlayAppearance: { scale: 1.2, opacity: .7 } }));
   expect(readRoomPreferences().overlayAppearance).toEqual({ scale: 1.2, opacity: .7, speed: 1, colorBySender: false });
 });
@@ -54,6 +56,19 @@ it("rejects malformed saved data and invalid patches while retaining useful defa
     values.set(key, raw);
     expect(readRoomPreferences()).toEqual(defaults);
   }
+});
+
+it("persists a bounded receive buffer target independently from room voice", () => {
+  storage();
+  expect(readRoomPreferences().screenBufferTargetMs).toBeNull();
+  saveRoomPreferences({ voiceListeningVolume: 1.5 });
+  for (const target of [300, 0, 4000, null]) {
+    saveRoomPreferences({ screenBufferTargetMs: target });
+    expect(readRoomPreferences().screenBufferTargetMs).toBe(target);
+    expect(readRoomPreferences().voiceListeningVolume).toBe(1.5);
+  }
+  saveRoomPreferences({ screenBufferTargetMs: 4001 });
+  expect(readRoomPreferences().screenBufferTargetMs).toBeNull();
 });
 
 it("restores overlay choices in a new room without restoring messages or room authority", () => {

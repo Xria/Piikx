@@ -6,7 +6,8 @@
   `D:\Code\Piik-custom`. Check the active branch before editing or committing.
   This branch rule takes precedence over the upstream integration workflow.
 - This private customization branch starts at upstream v2.5.3, revision
-  `f2f9d27db66565f9234c16d46ddd10f4d143cc16`.
+  `f2f9d27db66565f9234c16d46ddd10f4d143cc16`, and has merged upstream v2.8.1,
+  revision `74acb0492606344b28336e8fb80ee072f00a5781`.
 - Follow the [documentation owner map](./docs/standards/documentation.md#owners)
   for private additions. Use the [Chinese private index](./docs/private/README.md)
   to find private notes and the original upstream documents edited on this branch.

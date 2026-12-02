@@ -29,7 +29,7 @@ function editor() {
   const setInvalid = vi.fn();
   const render = runInNewContext(executable, {
     exports: {}, require: () => jsxRuntime, useRef: () => ({ current: input }), Number,
-    useState: () => [false, setInvalid], useId: () => "validation", useCopy: () => ({ t: vi.fn() }),
+    useState: () => [false, setInvalid], useId: () => "validation", useCopy: () => ({ t: vi.fn() }), Glyph: () => null,
     useEffect: (effect: () => void) => effect(),
   });
   let choose!: (next: number) => void;
@@ -95,18 +95,21 @@ describe("Numeric quality editing group", () => {
       expect(fields[index]).toContain(`value="${value}"`);
       expect(fields[index]).not.toContain('type="range"');
       expect(fields[index]).toContain('class="lr-quality-custom"');
-      if (nearest === null) expect(fields[index]).not.toContain('<button');
+      if (nearest === null) expect(fields[index]).not.toContain('class="lr-btn is-dense"');
       else expect(fields[index]).toMatch(new RegExp(`<button[^>]*aria-label="[^"]*${nearest} ${unit}`));
     }
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("preserves a draft through group navigation or cancelled selection, then commits on leaving", () => {
+  it("preserves a draft through group navigation, then submits without claiming acceptance", () => {
     const current = editor();
     current.input.value = "256";
     current.blur(current.inside);
     expect(current.onChange).not.toHaveBeenCalled();
     expect(current.input.value).toBe("256");
+    current.blur();
+    expect(current.onChange.mock.calls).toEqual([[256]]);
+    expect(current.input.value).toBe("128");
     current.blur();
     expect(current.onChange.mock.calls).toEqual([[256]]);
   });

@@ -141,7 +141,7 @@ export class SfuPublisher {
   }
 
   activate(
-    stream: MediaStream,
+    stream: MediaStream | null,
     profile: QualityProfile,
     codec: BrowserVideoCodec = "vp8",
   ): Promise<boolean> {
@@ -155,6 +155,7 @@ export class SfuPublisher {
       let video: MediaStreamTrack | null = null;
       try {
         this.failureStage = "source";
+        if (!stream) throw new Error("SFU source has no stream");
         const sourceVideo = requiredVideo(stream);
         video = this.cloneVideoTrack(sourceVideo);
         await peer.waitForOperation(() => applyVideoCaptureProfile(video!, profile));
@@ -228,7 +229,7 @@ export class SfuPublisher {
     return true;
   }
 
-  replaceStream(stream: MediaStream): Promise<boolean> {
+  replaceStream(stream: MediaStream | null): Promise<boolean> {
     return this.enqueue(async () => {
       const peer = this.peer;
       const profile = this.profile;
@@ -236,7 +237,7 @@ export class SfuPublisher {
       const previousAudio = this.audio;
       const videoSender = this.videoSender;
       const audioSender = this.audioSender;
-      if (!peer || !profile || !previousVideo || !videoSender || !audioSender)
+      if (!stream || !peer || !profile || !previousVideo || !videoSender || !audioSender)
         return false;
       const sourceVideo = requiredVideo(stream);
       const videoChanged = sourceVideo !== this.sourceVideo;
@@ -466,25 +467,19 @@ export class SfuPublisher {
   private media(profile: QualityProfile): SfuMedia {
     const settings = senderCaptureTrack(this.video!).getSettings();
     const ceiling = profile.resolution;
+    const targets = this.encodings(profile);
     return {
       codec: this.codec,
-      layers: this.encodings(profile).map((encoding) => ({
-        rid: encoding.rid!,
-        width: Math.max(
-          1,
-          Math.floor(
-            (settings.width ?? ceiling.width) / encoding.scaleResolutionDownBy!,
-          ),
-        ),
-        height: Math.max(
-          1,
-          Math.floor(
-            (settings.height ?? ceiling.height) /
-              encoding.scaleResolutionDownBy!,
-          ),
-        ),
-        bitrate: encoding.maxBitrate!,
-      })),
+      layers: this.videoSender!.getParameters().encodings.map(({ rid }, index) => {
+        const target = targets[index]!;
+        const scale = target.scaleResolutionDownBy!;
+        return {
+          rid: rid ?? "",
+          width: Math.max(1, Math.floor((settings.width ?? ceiling.width) / scale)),
+          height: Math.max(1, Math.floor((settings.height ?? ceiling.height) / scale)),
+          bitrate: target.maxBitrate!,
+        };
+      }),
       audio: this.audio !== null,
       audioBitrate: screenAudioBitrate(profile.maxAudioBitrate),
     };
@@ -500,9 +495,13 @@ export class SfuPublisher {
     if (configureVideo) {
       const parameters = sender.getParameters();
       const encodings = this.encodings(profile);
-      parameters.encodings.forEach((encoding, index) =>
-        Object.assign(encoding, encodings[index]),
-      );
+      parameters.encodings.forEach((encoding, index) => {
+        const next = encodings[index];
+        encoding.active = next.active;
+        encoding.scaleResolutionDownBy = next.scaleResolutionDownBy;
+        encoding.maxBitrate = next.maxBitrate;
+        encoding.maxFramerate = next.maxFramerate;
+      });
       await peer.waitForOperation(() => sender.setParameters(parameters));
       if (this.peer !== peer) return false;
       const readback = await peer.waitForOperation(() => configureVideoSender(
@@ -555,10 +554,10 @@ export class SfuPublisher {
     this.statsInFlight = stats;
     try {
       const report = await peer.waitForOperation(() => peer.pc.getStats());
-      debugRtcStats(peer.pc, report);
-      debugTrack(video, { event: "sfu-sample" });
       if (this.peer !== peer || this.video !== video || this.stats !== stats)
         return;
+      debugRtcStats(peer.pc, report);
+      debugTrack(senderCaptureTrack(video), { event: "sfu-sample", role: "sender-input", senderTrackId: video.id });
       const native = collectNativeSenderQualityFromReport(
         report,
         video.id,
