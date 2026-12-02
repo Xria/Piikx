@@ -445,13 +445,18 @@ while the publication still has one aggregate upload budget. Multiple outputs
 have real encode and upload costs; this is not a one-encode guarantee.
 
 When the Host selects **Picture output → One-to-one quality** before native
-capture starts, capture encodes only the original output. That one rendition
-follows the largest remote demand like other single-rendition sources, so a
-reduced budget lowers its rate at the original size and WebRTC applies the
-selected degradation preference instead of switching to a half-size output.
-The choice stays with the share across profile and source changes and is sent
-only to Apps that advertise it. Additional Viewers share that rendition; a
-persistently limited edge keeps the existing native-edge convergence path.
+capture starts, capture produces no half-size output. The original is the
+rate-controlled base output, so a reduced budget lowers its rate at the original
+size and WebRTC applies the selected degradation preference instead of switching
+to a half-size output. On Windows, the existing encoder groups add at most one
+more original-size output, so this choice never runs more than two encoders.
+Consumers with equal budgets share an output. A consumer whose budget differs
+moves to the second output after its independent keyframe, and each output follows
+its own consumer's budget. With both outputs occupied, a further consumer stays
+on its current output without changing that output's rate. Other platform helpers keep one
+original output that follows the largest remote demand. The choice stays with
+the share across profile and source changes and is sent only to Apps that
+advertise it.
 
 Packet identity and delivered counters belong to each outbound edge. Unused
 outputs do not inflate that edge's FPS or bitrate. Bounded codec workers and

@@ -1112,7 +1112,7 @@ func (session *Session) runVideo() error {
 						session.mu.Unlock()
 						return fail(errors.New("native capture codec was not applied"))
 					}
-					source, sourceErr := session.engine.NewSource(status.Codec, mediaedge.PhysicalSourceCapacity(session.edgeCapacity), min(2, len(status.Outputs)), func(layers []int) {
+					source, sourceErr := session.engine.NewSource(status.Codec, mediaedge.PhysicalSourceCapacity(session.edgeCapacity), min(session.videoOptions.FormatCount(), len(status.Outputs)), func(layers []int) {
 						if stream := session.currentStream(); stream != nil {
 							for _, layer := range layers {
 								_ = stream.RequestKeyFrame(layer)
@@ -1251,9 +1251,10 @@ func (session *Session) runVideo() error {
 }
 
 func configureCaptureOutputs(source *mediaedge.Source, outputs []nativecapture.OutputProfile) error {
+	formats := source.FormatCount()
 	ceilings := make([]uint32, len(outputs))
 	for layer, output := range outputs {
-		if layer < 2 {
+		if layer < formats {
 			if err := source.SetFormat(layer, output.Width, output.Height); err != nil {
 				return err
 			}
@@ -1263,7 +1264,7 @@ func configureCaptureOutputs(source *mediaedge.Source, outputs []nativecapture.O
 	if err := source.ConfigureOutputs(ceilings); err != nil {
 		return err
 	}
-	for layer := 2; layer < len(outputs); layer++ {
+	for layer := formats; layer < len(outputs); layer++ {
 		if err := source.SetFormat(layer, outputs[layer].Width, outputs[layer].Height); err != nil {
 			return err
 		}

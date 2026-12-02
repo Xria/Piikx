@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -482,8 +483,21 @@ func TestCapturePreferencesFollowSourceAndProfile(t *testing.T) {
 					slices.Contains(arguments, "--prefer-encoding-quality") != supported {
 					t.Fatalf("capture startup preferences changed: %v", arguments)
 				}
-				// A single original output carries no derived or grouped slots.
-				if (strings.Count(strings.Join(arguments, " "), "--output ") == 1) != supported {
+				// One-to-one quality has no half-size output. On Windows it adds one
+				// original-size group, so it never runs more than two encoders.
+				width := slices.Index(arguments, "--width")
+				var widths []string
+				for index, argument := range arguments {
+					if argument == "--output" && index+1 < len(arguments) {
+						widths = append(widths, arguments[index+1])
+					}
+				}
+				single := 1
+				if runtime.GOOS == "windows" {
+					single += nativecapture.SingleOutputGroups
+				}
+				derived := width < 0 || slices.ContainsFunc(widths, func(value string) bool { return value != arguments[width+1] })
+				if derived == supported || supported && len(widths) != single {
 					t.Fatalf("capture output construction changed: %v", arguments)
 				}
 				index := slices.Index(arguments, "--preference")

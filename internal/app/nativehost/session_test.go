@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -908,25 +909,37 @@ func TestSingleOutputEncodesOnlyTheRateControlledOriginal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	profile := nativecapture.VideoProfile{Width: 1920, Height: 1080, Framerate: 60, Bitrate: 20_000_000, Preference: "balanced"}
-	// Grouped slots belong to derived outputs; a single original has none.
-	stream, err := nativecapture.StartVideo(ctx, executable, nativecapture.VideoOptions{
+	options := nativecapture.VideoOptions{
 		Target: nativecapture.CaptureTarget{Kind: "display", SourceID: "1", Title: "Fixture"}, Codec: "vp8",
-		Profile: profile, OutputGroups: 2, SingleOutput: true,
-	})
+		Profile: profile, OutputGroups: 3, SingleOutput: true,
+	}
+	stream, err := nativecapture.StartVideo(ctx, executable, options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer stream.Close()
+	// No half-size outputs. Windows adds one original-size group, capping
+	// One-to-one quality at two encoders; other helpers keep one output.
 	want := nativecapture.OutputProfile{Width: profile.Width, Height: profile.Height, Framerate: profile.Framerate, Bitrate: profile.Bitrate}
-	if outputs := stream.Outputs(); len(outputs) != 1 || outputs[0] != want {
-		t.Fatalf("single output = %+v, want only %+v", outputs, want)
+	count := 1
+	if runtime.GOOS == "windows" {
+		count += nativecapture.SingleOutputGroups
+	}
+	outputs := stream.Outputs()
+	if len(outputs) != count {
+		t.Fatalf("single outputs = %+v, want %d original-size outputs", outputs, count)
+	}
+	for _, output := range outputs {
+		if output != want {
+			t.Fatalf("single outputs = %+v, want only %+v", outputs, want)
+		}
 	}
 	engine, err := mediaedge.NewEngine(mediaedge.EngineOptions{BindAddress: "127.0.0.1:0", IncludeLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer engine.Close()
-	source, err := engine.NewSource("vp8", 1, min(2, len(stream.Outputs())), nil)
+	source, err := engine.NewSource("vp8", 3, min(options.FormatCount(), len(outputs)), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

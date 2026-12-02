@@ -49,12 +49,16 @@ func (source *Source) groupForMedia(media *forwarding.Source) *outputGroup {
 func (source *Source) collectDemands(edges []*Edge, publications []*Publication) []outputDemand {
 	demands := make([]outputDemand, 0, len(edges)+len(publications))
 	ceiling := source.media.TrackInfo().Layers[0].Bitrate
+	layered := len(source.formats) == 2
 	for _, edge := range edges {
 		state := edge.transport.Output.State()
 		_, observed := edge.transport.TargetBitrate()
 		active := edge.State() == webrtc.PeerConnectionStateConnected && state.VideoBudget > 0
-		lower := active && !edge.local && observed &&
-			(state.Target == 0 || state.Current == 0 && !state.Paused || state.Paused && state.Prepare == 0)
+		// A single original follows every remote budget from its first estimate,
+		// as its ungrouped rendition did. Layered consumers join a lower output
+		// only after feedback selects it.
+		lower := active && !edge.local && (!layered || observed &&
+			(state.Target == 0 || state.Current == 0 && !state.Paused || state.Paused && state.Prepare == 0))
 		demands = append(demands, outputDemand{consumer: edge.transport, active: active, lower: lower,
 			original: edge.transport.RequiredActiveCount() > 1,
 			budget:   uint32(max(1000, min(state.VideoBudget, int64(ceiling))))})
@@ -76,9 +80,12 @@ func (source *Source) collectDemands(edges []*Edge, publications []*Publication)
 func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 	plan := OutputPlan{Active: make([]bool, len(source.outputBitrates)),
 		Bitrates: append([]uint32(nil), source.outputBitrates...)}
-	if len(source.formats) != 2 || len(plan.Bitrates) < 2 {
-		return plan, errors.New("shared output groups need an original and derived slot")
+	if len(plan.Bitrates) < 2 {
+		return plan, errors.New("shared output groups need a second encoder slot")
 	}
+	// Layered sources keep a shared original in slot 1; a single original is
+	// itself the rate-controlled base group and its groups follow from slot 1.
+	layered := len(source.formats) == 2
 	if source.groups == nil {
 		source.groups = map[int]*outputGroup{0: {slot: 0, media: source.media, budget: source.outputBitrates[0]}}
 		source.memberships = make(map[groupConsumer]*outputGroup)
@@ -88,7 +95,9 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 	for _, demand := range demands {
 		present[demand.consumer] = true
 		hasLowerDemand = hasLowerDemand || demand.active && demand.lower
-		plan.Active[1] = plan.Active[1] || demand.active && demand.original
+		if layered {
+			plan.Active[1] = plan.Active[1] || demand.active && demand.original
+		}
 	}
 	for consumer := range source.memberships {
 		if !present[consumer] {
@@ -127,7 +136,7 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 	for _, demand := range demands {
 		if !demand.active || !demand.lower {
 			if source.memberships[demand.consumer] != nil {
-				source.groupRecovery.Or(2)
+				source.groupRecovery.Or(uint32(1) << (len(source.formats) - 1))
 			}
 			source.memberships[demand.consumer] = nil
 			continue
@@ -179,7 +188,7 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 			}
 		}
 		if selected == nil {
-			for slot := 2; slot < len(source.outputBitrates); slot++ {
+			for slot := len(source.formats); slot < len(source.outputBitrates); slot++ {
 				if source.groups[slot] == nil && source.outputBitrates[slot] > 0 {
 					var err error
 					selected, err = source.newGroup(slot)
@@ -211,7 +220,7 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 		source.memberships[demand.consumer] = selected
 	}
 	for _, group := range source.groups {
-		active := group.slot == 0 && plan.Active[1] && !hasLowerDemand
+		active := layered && group.slot == 0 && plan.Active[1] && !hasLowerDemand
 		for _, demand := range demands {
 			if !demand.active {
 				continue

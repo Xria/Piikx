@@ -68,9 +68,16 @@ type Source struct {
 
 func (source *Source) Codec() string { return source.codec }
 
+// FormatCount is the number of logical picture layers before encoder groups.
+func (source *Source) FormatCount() int { return len(source.formats) }
+
 // Consumers share the existing bounded encoder groups; transport fanout does
-// not allocate an encoder per child.
+// not allocate an encoder per child. A single original allows one more
+// original-size encode, so One-to-one quality runs at most two encoders.
 func (source *Source) outputGroupCapacity() int {
+	if len(source.formats) == 1 {
+		return min(source.capacity, nativecapture.SingleOutputGroups)
+	}
 	return min(source.capacity, nativecapture.MaxOutputGroups)
 }
 
@@ -157,7 +164,7 @@ func (source *Source) beginFrame(timestamp time.Duration, at time.Time) (OutputP
 		}
 		edge.transport.Output.BeginFrame()
 	}
-	if len(source.formats) == 2 && len(source.outputBitrates) >= 2 {
+	if len(source.outputBitrates) >= 2 {
 		plan, err := source.planGroups(source.collectDemands(edges, publications))
 		for mask, slot := source.groupRecovery.Swap(0), 0; mask != 0; mask, slot = mask>>1, slot+1 {
 			if mask&1 != 0 && slot < len(plan.Active) && plan.Active[slot] {
@@ -202,8 +209,7 @@ func (source *Source) beginFrame(timestamp time.Duration, at time.Time) (OutputP
 // ConfigureOutputs installs one validated capture generation's bitrate bounds.
 // A zero slot subsequently means that producer has failed, not a new preset.
 func (source *Source) ConfigureOutputs(ceilings []uint32) error {
-	if len(ceilings) < len(source.formats) || len(ceilings) > len(source.formats)+source.outputGroupCapacity() ||
-		len(source.formats) != 2 && len(ceilings) != len(source.formats) {
+	if len(ceilings) < len(source.formats) || len(ceilings) > len(source.formats)+source.outputGroupCapacity() {
 		return errors.New("native output count does not match the source")
 	}
 	for _, bitrate := range ceilings {
@@ -271,7 +277,7 @@ func (source *Source) markLayerUnavailable(layer int, run *relayRun) (func(), er
 	publications := make([]*Publication, 0, len(source.publications))
 	group := source.groups[layer]
 	for publication := range source.publications {
-		if layer == 1 || group == nil && layer < len(source.formats) || group != nil &&
+		if len(source.formats) == 2 && layer == 1 || group == nil && layer < len(source.formats) || group != nil &&
 			(publication.transport.CurrentSource() == group.media.Source || source.memberships[publication.transport] == group) {
 			publications = append(publications, publication)
 		}
@@ -342,10 +348,11 @@ func (source *Source) writeVideo(layer int, frame encoded.Frame) error {
 	if len(frame.Data) == 0 || frame.Duration <= 0 || !source.hasInput || frame.PTS < 0 || frame.PTS > source.inputPTS {
 		return errors.New("encoded output has no matching source input")
 	}
-	if len(source.formats) != 2 {
+	layered := len(source.formats) == 2
+	if !layered && source.groups == nil {
 		return source.media.WriteFrame(layer, frame)
 	}
-	if layer == 1 {
+	if layered && layer == 1 {
 		if err := source.media.WriteFrame(1, frame); err != nil {
 			return err
 		}
@@ -376,6 +383,10 @@ func (source *Source) writeVideo(layer int, frame encoded.Frame) error {
 	}
 	if frame.Recovery {
 		source.installGroup(group, false)
+		if !layered && layer == 0 {
+			// A single original is also the base for consumers without a group.
+			source.installGroup(nil, true)
+		}
 	}
 	return nil
 }

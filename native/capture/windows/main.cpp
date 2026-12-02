@@ -992,6 +992,8 @@ struct ProductArguments final {
   std::string codec = "auto";
   VideoProfile profile;
   std::vector<VideoProfile> outputs;
+  // Capture output whose failure stops the share and whose output reports activity.
+  size_t original_output = 0;
   bool show_capture_border = false;
   bool exclude_audio = false;
 };
@@ -1133,11 +1135,17 @@ ProductArguments ParseProductArguments(int count, wchar_t** values) {
     arguments.codec = NarrowAscii(codec);
     ValidateVideoProfile(arguments.profile);
     ParseOutputProfiles(arguments, 23, count, values);
-    const auto& original = arguments.outputs[arguments.outputs.size() > 1 ? 1 : 0];
-    if (original.width != arguments.profile.width || original.height != arguments.profile.height ||
-        original.frame_rate != arguments.profile.frame_rate || original.bit_rate != arguments.profile.bit_rate) {
+    // Layered capture lists its half-size output first; One-to-one quality lists the
+    // original first, followed by original-size groups. The first exact match owns startup.
+    const auto original = std::find_if(arguments.outputs.begin(), arguments.outputs.end(),
+        [&](const VideoProfile& output) {
+          return output.width == arguments.profile.width && output.height == arguments.profile.height &&
+                 output.frame_rate == arguments.profile.frame_rate && output.bit_rate == arguments.profile.bit_rate;
+        });
+    if (original == arguments.outputs.end()) {
       Fail("argument-output-source", "original output must match the source profile");
     }
+    arguments.original_output = static_cast<size_t>(original - arguments.outputs.begin());
   } else {
     Fail("arguments", "unsupported or incomplete command-line argument");
   }
@@ -1770,7 +1778,7 @@ std::vector<std::unique_ptr<OutputWorker>> CreateOutputWorkers(
   const bool hardware = encoder.kind == OutputKind::h264;
   const UINT encoder_index = arguments.mft_index;
   const bool capture = arguments.mode == ProductArguments::Mode::video;
-  const size_t original_layer = capture && arguments.outputs.size() > 1 ? 1 : 0;
+  const size_t original_layer = capture ? arguments.original_output : 0;
   std::vector<std::unique_ptr<OutputWorker>> workers;
   for (size_t layer = 0; layer < arguments.outputs.size(); ++layer) {
     const auto profile = arguments.outputs[layer];
@@ -1785,7 +1793,7 @@ std::vector<std::unique_ptr<OutputWorker>> CreateOutputWorkers(
     }
     workers.push_back(std::make_unique<OutputWorker>(
         static_cast<UINT8>(layer), profile, encoder.kind, device.device.Get(), writer,
-        std::move(create), original ? std::move(encoder.initial) : nullptr, capture && layer < 2,
+        std::move(create), original ? std::move(encoder.initial) : nullptr, capture && layer <= original_layer,
         [original, on_active](const AdaptiveAccessUnit& output) { if (original) on_active(output); },
         [layer, on_failure](std::exception_ptr error) { on_failure(layer, error); }, on_refresh));
   }
@@ -2125,7 +2133,7 @@ void RunVideoCapture(ProductArguments arguments) {
         if (!active_status_written.exchange(true)) WriteVideoActive(writer, arguments, hardware, output);
       },
       [&](size_t layer, std::exception_ptr error) {
-        if (layer == (arguments.outputs.size() > 1 ? 1u : 0u)) {
+        if (layer == arguments.original_output) {
           fail_capture(error);
           return;
         }

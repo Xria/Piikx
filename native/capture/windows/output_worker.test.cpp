@@ -767,8 +767,33 @@ void CheckCaptureEncoderPreference() {
   assert(realtime.profile.quality_vs_speed() == 50);
 }
 
+void CheckOriginalOutputSelection() {
+  const auto parse = [](std::vector<std::wstring> outputs) {
+    std::vector<std::wstring> command = {
+        L"piik-capture", L"--capture-video", L"display", L"1", L"0", L"0",
+        L"--adapter-index", L"0", L"--mft-index", L"0", L"--width", L"1920",
+        L"--height", L"1080", L"--fps", L"60", L"--bitrate", L"20000000",
+        L"--preference", L"balanced", L"--codec", L"h264", L"--protocol-v7",
+    };
+    command.insert(command.end(), outputs.begin(), outputs.end());
+    std::vector<wchar_t*> values;
+    for (auto& value : command) values.push_back(value.data());
+    return ParseProductArguments(static_cast<int>(values.size()), values.data());
+  };
+  // Layered: half-size base, original, then half-size groups.
+  const auto layered = parse({L"--output", L"960", L"540", L"60", L"5000000",
+                              L"--output", L"1920", L"1080", L"60", L"20000000",
+                              L"--output", L"960", L"540", L"60", L"5000000"});
+  assert(layered.original_output == 1);
+  // One-to-one quality: original first, then one original-size group.
+  const auto single = parse({L"--output", L"1920", L"1080", L"60", L"20000000",
+                             L"--output", L"1920", L"1080", L"60", L"20000000"});
+  assert(single.original_output == 0);
+}
+
 int main() {
   CheckCaptureEncoderPreference();
+  CheckOriginalOutputSelection();
   VideoProfile profile{2560, 1440, 60, 12'000'000};
   ValidateVideoProfile(profile);
   for (const auto& requested : {VideoProfile{1280, 720, 1, 100'000},

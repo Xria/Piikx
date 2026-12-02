@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -91,9 +92,31 @@ type VideoOptions struct {
 	OutputGroups          int
 	ShowCaptureBorder     bool
 	PreferEncodingQuality bool
-	// SingleOutput encodes only the original picture. Its rate then follows the
-	// strongest remote demand instead of deriving half-size adaptive outputs.
+	// SingleOutput encodes the original picture without half-size outputs. Each
+	// output follows its consumers' budget; on Windows one original-size group
+	// isolates a slower consumer from the shared original.
 	SingleOutput bool
+}
+
+// SingleOutputGroups bounds One-to-one quality to two concurrent encodes: the
+// shared original and one original-size output for a slower consumer.
+const SingleOutputGroups = 1
+
+// FormatCount is the number of logical picture layers before encoder groups.
+func (options VideoOptions) FormatCount() int {
+	if options.SingleOutput {
+		return 1
+	}
+	return 2
+}
+
+// Only the Windows helper selects its original output by source profile, so
+// other helpers keep a single One-to-one output.
+func singleOutputGroups(groups int) int {
+	if runtime.GOOS != "windows" {
+		return 0
+	}
+	return min(groups, SingleOutputGroups)
 }
 
 type EncodedVideoOptions struct {
@@ -314,12 +337,14 @@ func StartVideo(parent context.Context, executable string, options VideoOptions)
 		"--protocol-v7",
 	}
 	outputs := ScreenShareOutputs(options.Profile)
+	groups := options.OutputGroups
 	if options.SingleOutput {
 		outputs = outputs[len(outputs)-1:]
-	} else {
-		for range options.OutputGroups {
-			outputs = append(outputs, outputs[0])
-		}
+		groups = singleOutputGroups(groups)
+	}
+	// Groups repeat the rate-controlled base output for consumers whose budgets differ.
+	for range groups {
+		outputs = append(outputs, outputs[0])
 	}
 	arguments, err := appendOutputArguments(arguments, outputs)
 	if err != nil {
@@ -337,7 +362,7 @@ func StartVideo(parent context.Context, executable string, options VideoOptions)
 	}
 	stream.outputs = outputs
 	stream.remoteInput = options.RemoteInput
-	for layer := range min(2, len(outputs)) {
+	for layer := range min(options.FormatCount(), len(outputs)) {
 		stream.active[layer] = true
 	}
 	return stream, nil
