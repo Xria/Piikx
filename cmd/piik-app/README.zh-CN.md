@@ -120,7 +120,7 @@ App 与站点需要使用同一大版本，**2.x 与 1.x 不能混用**。
 3. 使用已有站点时，由管理员先[更新 Server](../../docs/operations/service-management.zh-CN.md)，
    再更新连接的 App，并刷新所有分享与观看页面。
 
-启动页的更新按钮可下载程序包；[AtomGit 镜像](https://atomgit.com/TNTcraftHIM/Piik/releases)提供当前备用下载。
+[AtomGit 镜像](https://atomgit.com/TNTcraftHIM/Piik/releases)提供当前备用下载。
 重启 App 或 Server 会中断当前分享。
 
 ## 终端与关闭

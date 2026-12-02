@@ -140,8 +140,7 @@ require support from the relevant App and site.
 3. For a group's site, the administrator [updates Server](../../docs/operations/service-management.md)
    first. Then update connected Apps and refresh all sharing/viewing pages.
 
-The launcher update button downloads the package; the
-[AtomGit mirror](https://atomgit.com/TNTcraftHIM/Piik/releases) is an alternative source. Restarting App or Server interrupts active shares.
+The [AtomGit mirror](https://atomgit.com/TNTcraftHIM/Piik/releases) is an alternative source. Restarting App or Server interrupts active shares.
 
 ## Terminal And Shutdown
 
