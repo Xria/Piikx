@@ -19,8 +19,11 @@ if ($relativeOutput -ne '..' -and
 
 Push-Location -LiteralPath $Repository
 try {
-    if ((git branch --show-current).Trim() -ne 'my-piik-v2.5.3') {
-        throw 'Private packaging requires the my-piik-v2.5.3 branch.'
+    # The private branch is named after the newest upstream release it has merged.
+    $upstreamTag = (git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD).Trim()
+    $privateBranch = "my-piik-$upstreamTag"
+    if ((git branch --show-current).Trim() -ne $privateBranch) {
+        throw "Private packaging requires the $privateBranch branch, named after merged upstream $upstreamTag."
     }
     if (git status --porcelain) {
         throw 'Commit your changes and clear untracked files before packaging.'
