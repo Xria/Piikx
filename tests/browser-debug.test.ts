@@ -22,6 +22,36 @@ afterEach(() => {
 });
 
 describe("opt-in Browser diagnostics", () => {
+  it("redacts Agora credentials and media-path identifiers from signaling reports and console output", async () => {
+    browser();
+    const { debugEvent, exportBrowserDebug } = await import("../src/client/lib/debug");
+    debugEvent("signal", "received", {
+      generation: 1,
+      message: {
+        type: "sfu-config", connectionId: "sfu_connection_1", revision: 1,
+        agora: {
+          token: "private-token", channel: "private-channel", uid: 123456789, publisherUid: 987654321,
+          codec: "h264", audienceLevel: 1,
+          encryption: { secret: "private-secret", salt: "private-salt" },
+        },
+      },
+    });
+    const report = await exportBrowserDebug();
+    expect(JSON.parse(report).events).toContainEqual(expect.objectContaining({
+      details: {
+        generation: 1,
+        message: {
+          type: "sfu-config", connectionId: "sfu_connection_1", revision: 1,
+          agora: { codec: "h264", audienceLevel: 1, encryption: {} },
+        },
+      },
+    }));
+    for (const value of ["private-token", "private-channel", "private-secret", "private-salt", "123456789", "987654321"]) {
+      expect(report).not.toContain(value);
+      expect(JSON.stringify(vi.mocked(console.info).mock.calls)).not.toContain(value);
+    }
+  });
+
   it("uploads every five minutes, retries unacknowledged events, and keeps manual export complete", async () => {
     vi.useFakeTimers();
     browser();

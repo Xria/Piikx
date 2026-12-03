@@ -24,9 +24,10 @@ function hasTouchInput() {
 
 // The video keeps its existing media owner. This temporary surface handles
 // input only while its current routed endpoint holds a local App grant.
-export function RemoteControl({ channel, videoRef, available, pictureFit, pictureRotation = 0, touchMode = "direct", readStickPositions, onStickPositionChange }: {
+export function RemoteControl({ channel, videoRef, available, unavailableReason, pictureFit, pictureRotation = 0, touchMode = "direct", readStickPositions, onStickPositionChange }: {
   channel: InputTransport | null; videoRef: RefObject<HTMLVideoElement | null>;
   available: boolean;
+  unavailableReason?: CopyKey;
   pictureFit?: VideoFit;
   pictureRotation?: VideoRotation;
   readStickPositions?(): RoomPreferences["stickPositions"];
@@ -246,6 +247,10 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
 
   const endedNotice = interrupted && <Pill icon="mouse" label={t("remote.ended")} comic="hint-remote-stop"
     onDismiss={() => setInterrupted(false)} />;
+  if (!channel && unavailableReason) return <span className="lr-remote-controls" role="group" aria-label={t("remote.title")}>
+    {endedNotice}
+    <Btn icon="mouse" title={unavailableReason} hint="hint-remote-control" disabled />
+  </span>;
   if (!channel || channel.readyState !== "open" || !state || state.mode === "off") return endedNotice;
   const point = (clientX: number, clientY: number) => {
     const video = videoRef.current;

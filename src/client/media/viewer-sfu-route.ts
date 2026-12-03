@@ -22,7 +22,7 @@ import {
   type RouteUpdateResult,
 } from "./route-transition";
 
-interface ViewerSubscriberTransport {
+export interface ViewerSubscriberTransport {
   setPlaybackBufferTarget?(target: number | null): PlaybackBufferStatus;
   getPlaybackBufferStatus?(): PlaybackBufferStatus;
   getRemoteInput?(): RTCDataChannel | null;
@@ -44,6 +44,7 @@ interface ViewerSubscriberSlot {
   revision: number;
   publicationGeneration: string;
   subscriber: ViewerSubscriberTransport;
+  carrier: "server" | "agora";
   connected: boolean;
   activated: boolean;
   stream: MediaStream | null;
@@ -83,6 +84,7 @@ interface ViewerSfuRouteEvents {
     assignment: ParticipantRouteAssignment,
     initialVideoStream: boolean,
     revision: number,
+    carrier: "server" | "agora",
   ) => void;
   onSfuVideoAvailability?: (available: boolean, revision: number) => void;
   onSfuUpdate?: (metrics: ConnectionMetrics | null, revision: number) => void;
@@ -96,7 +98,9 @@ interface ViewerSfuRouteEvents {
   send: (message: ClientMessage) => boolean;
   createSubscriber?: (
     events: {
+      send: (message: ClientMessage) => boolean;
       onPlaybackBufferStatus?: (status: PlaybackBufferStatus) => void;
+      onInputChanged?: () => void;
       onStream: (stream: MediaStream | null) => void;
       onVideoAvailability: (available: boolean) => void;
       onStats: (metrics: ConnectionMetrics) => void;
@@ -104,6 +108,7 @@ interface ViewerSfuRouteEvents {
       onState: (state: "connected" | "reconnecting") => void;
       onDisconnected: (failure?: "VIDEO_REJECTED") => void;
     },
+    config: SfuConnectionConfig,
   ) => ViewerSubscriberTransport;
 }
 
@@ -515,7 +520,7 @@ export class ViewerSfuRoute {
       onDisconnected: (failure?: "VIDEO_REJECTED") => this.failSubscriberSlot(slot, failure),
     };
     const subscriber =
-      this.events.createSubscriber?.(subscriberEvents) ??
+      this.events.createSubscriber?.(subscriberEvents, message) ??
       new SfuSubscriber(subscriberEvents);
     const preparedCandidate = this.route.getPreparedCandidate();
     slot = {
@@ -523,6 +528,7 @@ export class ViewerSfuRoute {
       revision: message.revision,
       publicationGeneration,
       subscriber,
+      carrier: message.agora ? "agora" : "server",
       connected: false,
       activated: false,
       stream: null,
@@ -800,7 +806,7 @@ export class ViewerSfuRoute {
     if (this.active === slot) {
       const assignment = this.route.getMediaAssignment();
       if (assignment?.upstream.kind === "sfu") {
-        this.events.onSfuStream(stream, assignment, false, slot.revision);
+        this.events.onSfuStream(stream, assignment, false, slot.revision, slot.carrier);
       }
       return;
     }
@@ -882,7 +888,7 @@ export class ViewerSfuRoute {
       return;
     }
     this.events.onPlaybackBufferStatus?.(this.getPlaybackBufferStatus());
-    this.events.onSfuStream(slot.stream, assignment, true, slot.revision);
+    this.events.onSfuStream(slot.stream, assignment, true, slot.revision, slot.carrier);
     if (previous && previous !== slot) {
       previous.failed = true;
       try {

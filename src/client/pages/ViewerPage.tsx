@@ -75,6 +75,8 @@ import { clearViewerGrant, getStableClientId } from "../lib/session";
 import { createOpaqueId } from "../lib/opaque-id";
 import { SignalingClient } from "../lib/signaling";
 import { readRoomPreferences, saveRoomPreferences } from "../lib/room-preferences";
+import { AgoraSubscriber } from "../agora/subscriber";
+import { SfuSubscriber } from "../sfu/subscriber";
 import { labelParticipantSnapshot } from "../lib/viewer-presence";
 import {
   P2pQualityProbe,
@@ -154,6 +156,7 @@ type ViewerQualityEvidence = Extract<
 interface SfuUpstreamState {
   connectionState: "connected" | "reconnecting";
   metrics: ConnectionMetrics | null;
+  carrier: "server" | "agora";
 }
 interface PendingPeerRoute {
   revision: number;
@@ -199,6 +202,7 @@ export function ViewerPage({
   );
   const [peerSnapshot, setPeerSnapshot] = useState<PeerSnapshot | null>(null);
   const [, refreshInput] = useState(0);
+  const [remoteInputAvailable, setRemoteInputAvailable] = useState(false);
   const inputRoute = useMemo(() => new InputRoute(() => refreshInput(value => value + 1)), []);
   const [sfuUpstream, setSfuUpstream] = useState<SfuUpstreamState | null>(null);
   const [assignedRoute, setAssignedRoute] = useState<{
@@ -338,6 +342,7 @@ export function ViewerPage({
     peerSnapshot,
     sfuUpstream,
   );
+  const agoraUpstream = routePresentation.route === "sfu" && sfuUpstream?.carrier === "agora";
   const assignedRouteKind =
     assignedRoute?.upstream.kind === "sfu"
       ? "sfu"
@@ -723,7 +728,10 @@ export function ViewerPage({
         setRelayVolunteerSupported(relayVolunteerAvailable);
         updateRelayVolunteer(undefined, undefined, relaySettingsAvailable || relayBackendCapacity !== null);
       }
-      if (active && capabilities.remoteInput) inputRoute.enable(identity => signal.send({ type: "subscribe-remote-input", ...identity }));
+      if (active) {
+        setRemoteInputAvailable(capabilities.remoteInput);
+        if (capabilities.remoteInput) inputRoute.enable(identity => signal.send({ type: "subscribe-remote-input", ...identity }));
+      }
       if (active && capabilities.viewerRouteSelection) {
         const saved = readRoomPreferences().routePreference;
         const allowed = saved === "sfu" ? capabilities.sfu : saved !== "p2p" || !capabilities.sfuOnly;
@@ -1070,6 +1078,7 @@ export function ViewerPage({
       }
       let route: ViewerSfuRoute;
       route = new ViewerSfuRoute(currentPeerId!, {
+        createSubscriber: (events, config) => config.agora ? new AgoraSubscriber(events) : new SfuSubscriber(events),
         onPlaybackBufferStatus: refreshScreenBufferStatus,
         onInputChanged: () => refreshInput(value => value + 1),
         activatePeer: async (assignment, revision) => {
@@ -1269,6 +1278,7 @@ export function ViewerPage({
           _assignment,
           initialVideoStream,
           revision,
+          carrier,
         ) => {
           if (!active || viewerSfuRoute !== route) {
             return;
@@ -1287,7 +1297,9 @@ export function ViewerPage({
           }
           setSfuUpstream(
             (current) =>
-              current ?? { connectionState: "connected", metrics: null },
+              !initialVideoStream && current?.carrier === carrier
+                ? current
+                : { connectionState: "connected", metrics: null, carrier },
           );
           if (initialVideoStream) {
             if (!pendingPeer) {
@@ -2012,7 +2024,8 @@ export function ViewerPage({
   }, [roomId, viewerGrant, viewerPasswordAttempt]);
 
   useEffect(() => {
-    inputRoute.setUpstream(peerRef.current?.getRemoteInput?.() ?? viewerSfuRouteRef.current?.getRemoteInput() ?? null);
+    inputRoute.setUpstream(agoraUpstream ? null
+      : peerRef.current?.getRemoteInput?.() ?? viewerSfuRouteRef.current?.getRemoteInput() ?? null);
   });
 
   useEffect(() => {
@@ -2375,7 +2388,8 @@ export function ViewerPage({
             <PlaybackControls
               overlayAction={<RoomChatToggle session={interactionSession} />}
               overlaySettings={interactionSession && <RoomChatOverlaySettings session={interactionSession} />}
-              remoteActions={<RemoteControl channel={inputRoute.current} videoRef={videoRef}
+              remoteActions={<RemoteControl channel={agoraUpstream ? null : inputRoute.current} videoRef={videoRef}
+                  unavailableReason={agoraUpstream && remoteInputAvailable ? "remote.agoraUnavailable" : undefined}
                   pictureFit={pictureFit} pictureRotation={pictureRotation} touchMode={remoteTouchMode}
                   readStickPositions={readStickPositions} onStickPositionChange={(side, position) => {
                     saveRoomPreferences({ stickPositions: { ...readStickPositions(), [side]: position } });
@@ -2653,7 +2667,8 @@ export function ViewerPage({
             <Row sub>
               <ConnectionDetails id="viewer-details-panel" rows={[
                 ...(routePresentation.route ? [{ key: "picture", media: "video" as const, label: t("stats.sharedMedia"),
-                  icon: "arrowDown" as const, route: routePresentation.route, metrics: routeMetrics, direction: "receive" as const,
+                  icon: "arrowDown" as const, route: agoraUpstream ? "agora" as const : routePresentation.route,
+                  metrics: routeMetrics, direction: "receive" as const,
                 }] : []),
                 ...(relaySnapshot ? [{ key: "relay", media: "video" as const, label: t("stats.relay"),
                   icon: "arrowUp" as const, metrics: relaySnapshot.metrics, direction: "send" as const,
@@ -2685,6 +2700,7 @@ export function ViewerPage({
               <RouteTree
                 hostPeerId={labeledHostPresence.peerId}
                 pictureActive={pictureActive}
+                agoraPictureRelay={agoraUpstream}
                 voice={roomVoice}
                 hostLabel={labeledHostPresence.label}
                 viewers={viewers}

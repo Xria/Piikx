@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/TNTcraftHIM/Piik/internal/server/agora"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 	"github.com/TNTcraftHIM/Piik/internal/server/room"
 	"github.com/TNTcraftHIM/Piik/internal/server/route"
@@ -22,6 +23,7 @@ type preparedCandidate struct {
 	hostSfuConfig           *protocol.SfuConfigMessage
 	viewerSfuConfig         *protocol.SfuConfigMessage
 	videoReady              *protocol.RouteReadyMessage
+	agoraAttachment         *sfu.SubscriptionFence
 }
 
 // prepareResult is one admitted candidate or a typed rejection.
@@ -142,7 +144,7 @@ func (r *router) pumpRoom(
 			return
 		}
 		r.broadcastActive(roomID, rm)
-		*broadcastRevision = revision
+		*broadcastRevision = controller.Revision()
 	}
 	for {
 		var candidate pumpCandidate
@@ -244,11 +246,14 @@ func (r *router) pumpRoom(
 		}
 		rm.pendingMedia = &prepared
 		r.sendPrepareMessages(roomID, controller, begun.Operation, prepared)
+		prepared.hostSfuConfig, prepared.viewerSfuConfig = nil, nil
 		r.debug(roomID, "candidate-prepare-sent",
 			"child", r.debugPeer(roomID, operation.ChildPeerID),
 			"route", r.debugTuple(roomID, plan.Tuple),
 			"revision", begun.Operation.Current.Revision)
-		r.scheduleDeadline(roomID, rm, begun.Operation)
+		if active := controller.Operation(); active != nil && active.Current != nil && active.Current.ConnectionID == prepared.connectionID {
+			r.scheduleDeadline(roomID, rm, active)
+		}
 		return nil
 	}
 }
@@ -261,6 +266,8 @@ func (r *router) selectCandidate(
 	controller *route.Controller,
 	broadcastRevisionChange func(),
 ) (candidate pumpCandidate, done bool) {
+	r.retireSettledAgoraAttachment(rm)
+	r.retireIdleAgoraVideo(roomID, rm)
 	reconciled := controller.Reconcile(r.now())
 	r.releaseResources(reconciled.Released)
 	broadcastRevisionChange()
@@ -346,29 +353,71 @@ func (r *router) prepareCandidate(
 			ViewerPeerID:  operation.ChildPeerID,
 			ConnectionID:  connectionID,
 		}
-		issue := func(edge *route.Resource) prepareResult {
-			return prepareResult{prepared: preparedCandidate{
-				connectionID: connectionID, hostSessionID: host.SessionID,
-				reservation:           route.CandidateReservation{Kind: route.ReservationSfuReuse, Edge: edge, Overlap: overlap},
-				publicationGeneration: publication.Generation,
-				viewerSfuConfig: &protocol.SfuConfigMessage{
-					Type: "sfu-config", Revision: protocol.Int(revision),
-					PublicationGeneration: publication.Generation, ConnectionID: connectionID,
-				},
-			}}
+		carried := r.agoraCarries(fence.ResourceFence, publication.ConnectionID)
+		// A room publication admitted for voice may not have a picture yet.
+		attachAgora := rm.roomMedia && operation.VideoGeneration != "" && r.agoraShare(roomID) && !carried &&
+			!fallback.media.HasPublication(fence.ResourceFence, publication.ConnectionID)
+		useAgora := (carried || attachAgora) && (!rm.roomMedia || operation.VideoGeneration != "")
+		if useAgora {
+			if !agoraOperationAllowed(operation.Reason) {
+				return denied(route.RejectionCandidateFailed)
+			}
+			if fallback.agora.Exhausted() {
+				return r.agoraPreparationRejected(agora.ErrExhausted)
+			}
+			if r.sfuVideoRetiring(fence.ResourceFence) {
+				return denied(route.RejectionCandidateFailed)
+			}
 		}
 		if !fallback.admission.ReserveSubscription(fence) {
+			if useAgora {
+				return denied(route.RejectionCandidateFailed)
+			}
 			return denied(route.RejectionSfuAdmission)
 		}
-		return issue(subscriptionResource(fence))
+		var viewerAgora *protocol.AgoraConfig
+		var hostConfig *protocol.SfuConfigMessage
+		if useAgora {
+			var err error
+			if attachAgora {
+				var hostAgora *protocol.AgoraConfig
+				hostAgora, err = r.agoraHost(roomID, fence.ResourceFence, publication.ConnectionID)
+				if err == nil {
+					hostConfig = &protocol.SfuConfigMessage{Type: "sfu-config", Revision: protocol.Int(revision),
+						PublicationGeneration: publication.Generation, ConnectionID: publication.ConnectionID, Agora: hostAgora}
+				}
+			}
+			if err == nil {
+				viewerAgora, err = r.agoraViewer(fence, connectionID)
+			}
+			if err != nil {
+				if hostConfig != nil {
+					r.retireRoomVideo(roomID, rm)
+				}
+				r.releaseSubscription(fence)
+				return r.agoraPreparationRejected(err)
+			}
+		}
+		return prepareResult{prepared: preparedCandidate{
+			connectionID: connectionID, hostSessionID: host.SessionID,
+			reservation:             route.CandidateReservation{Kind: route.ReservationSfuReuse, Edge: subscriptionResource(fence), Overlap: overlap},
+			publicationGeneration:   publication.Generation,
+			publicationConnectionID: publication.ConnectionID,
+			hostSfuConfig:           hostConfig,
+			viewerSfuConfig: &protocol.SfuConfigMessage{
+				Type: "sfu-config", Revision: protocol.Int(revision),
+				PublicationGeneration: publication.Generation, ConnectionID: connectionID, Agora: viewerAgora,
+			},
+		}}
 	}
 
-	return r.prepareNewPublication(roomID, operation, revision, connectionID, shareGeneration, host, overlap)
+	return r.prepareNewPublication(roomID, rm, operation, revision, connectionID, shareGeneration, host, overlap)
 }
 
 // One candidate reserves both publication and first subscription atomically.
 func (r *router) prepareNewPublication(
 	roomID string,
+	rm *roomRuntime,
 	operation *route.OperationSnapshot,
 	revision int64,
 	connectionID string,
@@ -388,16 +437,44 @@ func (r *router) prepareNewPublication(
 		ViewerPeerID:  operation.ChildPeerID,
 		ConnectionID:  connectionID,
 	}
+	useAgora := r.agoraShare(roomID) && (!rm.roomMedia || operation.VideoGeneration != "")
+	if useAgora {
+		if !agoraOperationAllowed(operation.Reason) {
+			return denied(route.RejectionCandidateFailed)
+		}
+		if fallback.agora.Exhausted() {
+			return r.agoraPreparationRejected(agora.ErrExhausted)
+		}
+	}
 	if !fallback.admission.ReservePublication(publicationFence) {
+		if useAgora {
+			return denied(route.RejectionCandidateFailed)
+		}
 		return denied(route.RejectionSfuAdmission)
 	}
 	if !fallback.admission.ReserveSubscription(subscriptionFence) {
 		fallback.admission.BeginDrain(publicationFence)
 		r.scheduleSfuPublicationDrain(publicationFence)
+		if useAgora {
+			return denied(route.RejectionCandidateFailed)
+		}
 		return denied(route.RejectionSfuAdmission)
 	}
 	subscription := subscriptionResource(subscriptionFence)
 	publicationConnectionID := publicationGeneration
+	var hostAgora, viewerAgora *protocol.AgoraConfig
+	if useAgora {
+		var err error
+		hostAgora, err = r.agoraHost(roomID, publicationFence, publicationConnectionID)
+		if err == nil {
+			viewerAgora, err = r.agoraViewer(subscriptionFence, connectionID)
+		}
+		if err != nil {
+			fallback.admission.BeginDrain(publicationFence)
+			r.scheduleSfuPublicationDrain(publicationFence)
+			return r.agoraPreparationRejected(err)
+		}
+	}
 	publication := publicationResource(publicationFence)
 	return prepareResult{prepared: preparedCandidate{
 		connectionID: connectionID, hostSessionID: host.SessionID,
@@ -407,11 +484,11 @@ func (r *router) prepareNewPublication(
 		},
 		hostSfuConfig: &protocol.SfuConfigMessage{
 			Type: "sfu-config", Revision: protocol.Int(revision),
-			PublicationGeneration: publicationGeneration, ConnectionID: publicationConnectionID,
+			PublicationGeneration: publicationGeneration, ConnectionID: publicationConnectionID, Agora: hostAgora,
 		},
 		viewerSfuConfig: &protocol.SfuConfigMessage{
 			Type: "sfu-config", Revision: protocol.Int(revision),
-			PublicationGeneration: publicationGeneration, ConnectionID: connectionID,
+			PublicationGeneration: publicationGeneration, ConnectionID: connectionID, Agora: viewerAgora,
 		},
 	}}
 }

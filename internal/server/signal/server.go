@@ -25,6 +25,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/TNTcraftHIM/Piik/internal/server/agora"
 	"github.com/TNTcraftHIM/Piik/internal/server/config"
 	"github.com/TNTcraftHIM/Piik/internal/server/ordered"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
@@ -62,6 +63,7 @@ const (
 type SfuFallback struct {
 	Media            sfu.Runtime
 	Admission        *sfu.Admission
+	Agora            *agora.Relay
 	PrepareTimeoutMs int64
 }
 
@@ -130,9 +132,11 @@ type roomShare struct {
 	qualitySettings *protocol.QualitySettings
 	routePolicy     *protocol.RoutePolicy
 	// pausedGeneration is the share generation the Host paused, "" if none.
-	pausedGeneration string
-	audioAvailable   *bool
-	coPlayGrants     []protocol.CoPlayGrant
+	pausedGeneration    string
+	audioAvailable      *bool
+	coPlayGrants        []protocol.CoPlayGrant
+	agoraExhausted      bool
+	agoraQuotaSessionID string
 }
 
 type senderQualityRateWindow struct {
@@ -258,6 +262,7 @@ func New(options Options) (*Server, error) {
 		fallback = &sfuFallback{
 			media:            options.SfuFallback.Media,
 			admission:        options.SfuFallback.Admission,
+			agora:            options.SfuFallback.Agora,
 			prepareTimeoutMs: options.SfuFallback.PrepareTimeoutMs,
 		}
 	}
@@ -270,6 +275,8 @@ func New(options Options) (*Server, error) {
 		hooks: routerHooks{
 			sendToSession:   s.sendToSession,
 			shareGeneration: func(roomID string) string { return s.shares[roomID].generation },
+			routePolicy:     s.routePolicyOf,
+			agoraExhausted:  s.handleAgoraExhaustedLocked,
 			routesChanged: func(roomID string) {
 				s.sendViewerPresence(roomID)
 				s.syncRoomVoice(roomID)
@@ -1001,6 +1008,9 @@ func (s *Server) completeAuthentication(sess *session, request authRequest, part
 			Role:                          protocol.RoleHost,
 			ViewerPasswordEnabled:         participant.ViewerPasswordEnabled,
 		})
+		if mediaActive {
+			s.checkAgoraQuota(sess, roomID)
+		}
 	} else {
 		hostOnline := participant.HostOnline && mediaActive
 		hostPaused := hostOnline && share.pausedGeneration == share.generation
@@ -1124,6 +1134,8 @@ func (s *Server) settleHostShare(roomID, sessionID string, request authRequest) 
 		}
 	}
 	if currentGeneration != shareGeneration || share.routePolicy == nil {
+		share.agoraExhausted = false
+		share.agoraQuotaSessionID = ""
 		routePolicy := s.configuredRoutePolicy(request.routePolicy)
 		share.routePolicy = &routePolicy
 		for _, viewer := range s.store.GetConnectedViewers(roomID) {
@@ -1177,15 +1189,13 @@ func (s *Server) connectRouteParticipant(participant authenticatedRouteParticipa
 		}
 	}()
 	if participant.role == protocol.RoleHost && participant.routePolicy != nil {
+		policy := s.router.effectiveRoutePolicy(*participant.routePolicy)
+		if s.shares[participant.roomID].agoraExhausted {
+			policy.PeerOnly = true
+		}
+		participant.routePolicy = &policy
 		if rm, _ := s.router.rooms.Get(participant.roomID); rm != nil && rm.roomMedia && rm.controller != nil {
-			s.router.releaseResources(rm.controller.SetRoutePolicy(*participant.routePolicy, s.now()))
-			for peerID, settings := range rm.endpointSettings.All() {
-				if settings.preference != "" && !rm.controller.AllowsViewerRoutePreference(settings.preference) {
-					settings.preference = protocol.ViewerRouteAuto
-					rm.endpointSettings.Set(peerID, settings)
-					s.router.sendViewerRoutePreference(participant.roomID, peerID, true)
-				}
-			}
+			s.router.setRoutePolicy(participant.roomID, policy)
 		}
 	}
 	return s.router.connectParticipant(participant), true
@@ -1225,7 +1235,63 @@ func (s *Server) configuredRoutePolicy(policy protocol.RoutePolicy) protocol.Rou
 	policy.PeerOnly = s.router.sfu == nil || policy.PeerOnly
 	policy.NatPrediction = s.natPredictionEnabled && !s.router.sfuOnly && policy.NatPrediction
 	policy.TopologyOptimization = !s.router.sfuOnly && policy.TopologyOptimization
+	if policy.AgoraRelay() && (policy.PeerOnly || s.router.sfuOnly || s.router.sfu.agora == nil) {
+		policy.Relay = protocol.RelayServer
+	}
 	return policy
+}
+
+// HandleAgoraExhausted applies the meter's notification under room authority.
+func (s *Server) HandleAgoraExhausted() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.router.sfu != nil && s.router.sfu.agora != nil && s.router.sfu.agora.Exhausted() {
+		s.handleAgoraExhaustedLocked()
+	}
+}
+
+func (s *Server) handleAgoraExhaustedLocked() {
+	if s.closing {
+		return
+	}
+	for _, roomID := range s.router.rooms.Keys() {
+		share := s.shares[roomID]
+		if share.routePolicy == nil || !share.routePolicy.AgoraRelay() {
+			continue
+		}
+		newlyExhausted := !share.agoraExhausted
+		if newlyExhausted {
+			share.agoraExhausted = true
+			s.shares[roomID] = share
+		}
+		if host, connected := s.store.GetConnectedHost(roomID); connected {
+			s.sendAgoraQuota(s.sessionsByID[host.SessionID], roomID)
+		}
+		if newlyExhausted {
+			s.router.applyAgoraExhaustion(roomID)
+		}
+	}
+}
+
+func (s *Server) checkAgoraQuota(sess *session, roomID string) {
+	if !s.routePolicyOf(roomID).AgoraRelay() {
+		return
+	}
+	if s.router.sfu != nil && s.router.sfu.agora != nil && s.router.sfu.agora.Exhausted() {
+		s.handleAgoraExhaustedLocked()
+	}
+	s.sendAgoraQuota(sess, roomID)
+}
+
+func (s *Server) sendAgoraQuota(sess *session, roomID string) {
+	share := s.shares[roomID]
+	if !share.agoraExhausted || sess == nil || sess.authenticated == nil ||
+		sess.authenticated.shareGeneration != share.generation || share.agoraQuotaSessionID == sess.sessionID {
+		return
+	}
+	share.agoraQuotaSessionID = sess.sessionID
+	s.shares[roomID] = share
+	s.send(sess, protocol.RelayQuotaMessage{Type: "relay-quota", Exhausted: true})
 }
 
 // routeParticipant is the `{...authenticated, sessionId}` spread handed to
@@ -1508,6 +1574,7 @@ func (s *Server) startSharing(sess *session, authenticated *authenticatedSession
 		QualitySettings: qualitySettings,
 		Paused:          share.pausedGeneration == shareGeneration,
 	})
+	s.checkAgoraQuota(sess, authenticated.roomID)
 	s.router.setVideoPublication(authenticated.roomID, shareGeneration, share.pausedGeneration == shareGeneration)
 	// Acknowledge publication authority before any media effects use it.
 	s.router.setPaused(authenticated.roomID, share.pausedGeneration == shareGeneration)

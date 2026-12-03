@@ -213,11 +213,15 @@ export const DEFAULT_QUALITY_SETTINGS = {
   maxAudioBitrate: 128000,
 } as const satisfies QualitySettings;
 
+export const routeRelaySchema = z.enum(["server", "agora-economy", "agora-realtime"]);
+export type RouteRelay = z.infer<typeof routeRelaySchema>;
+
 export const routePolicySchema = z
   .object({
     peerOnly: z.boolean(),
     topologyOptimization: z.boolean(),
     natPrediction: z.boolean(),
+    relay: routeRelaySchema.optional(),
   })
   .strict();
 export type RoutePolicy = z.infer<typeof routePolicySchema>;
@@ -231,6 +235,7 @@ export const DEFAULT_ROUTE_POLICY = {
 
 export const runtimeCapabilitiesSchema = z.object({
   sfu: z.boolean().default(false),
+  agoraRelay: z.boolean().default(false),
   sfuOnly: z.boolean().optional(),
   natPrediction: z.boolean().default(false),
   roomInteractions: z.boolean().default(false),
@@ -1131,6 +1136,36 @@ const authenticatedMessageSchema = z.union([
     .strict(),
 ]);
 
+export const agoraEncryptionSchema = z
+  .object({
+    secret: z.string().min(1).max(62).regex(/^[!-~]+$/),
+    salt: z.string().length(44).refine((salt) => {
+      try {
+        const bytes = atob(salt);
+        return bytes.length === 32 && btoa(bytes) === salt;
+      } catch {
+        return false;
+      }
+    }, "Expected a standard Base64-encoded 32-byte salt"),
+  })
+  .strict();
+export type AgoraEncryption = z.infer<typeof agoraEncryptionSchema>;
+
+const agoraUidSchema = z.number().int().min(1).max(0xffff_ffff);
+export const agoraConfigSchema = z
+  .object({
+    appId: z.string().length(32).regex(/^[0-9a-f]{32}$/),
+    channel: z.string().min(1).max(64).regex(/^[A-Za-z0-9_!#$%&()+/:;<=.?@\[\]^{}|~ -]+$/),
+    uid: agoraUidSchema,
+    token: z.string().min(1).max(2048),
+    codec: z.enum(["h264", "vp8"]),
+    publisherUid: agoraUidSchema,
+    audienceLevel: z.union([z.literal(1), z.literal(2)]),
+    encryption: agoraEncryptionSchema,
+  })
+  .strict();
+export type AgoraConfig = z.infer<typeof agoraConfigSchema>;
+
 export const serverMessageSchema = z.union([
   z.object({ type: z.literal("relay-volunteer"), enabled: z.boolean(),
     capacity: z.number().int().min(0).max(MAX_VIEWERS_PER_ROOM_LIMIT),
@@ -1245,8 +1280,10 @@ export const serverMessageSchema = z.union([
       revision: mediaRouteRevisionSchema,
       publicationGeneration: opaqueIdSchema,
       connectionId: opaqueIdSchema,
+      agora: agoraConfigSchema.optional(),
     })
     .strict(),
+  z.object({ type: z.literal("relay-quota"), exhausted: z.boolean() }).strict(),
   sfuSignalMessageSchema,
   z
     .object({

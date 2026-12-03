@@ -396,6 +396,36 @@ func TestCapabilitiesReportOptionalNATPredictionWithoutExposingConfiguration(t *
 		expectHeader("Allow", "GET")
 }
 
+func TestAgoraCapabilitiesAndUsageFollowAppLifecycle(t *testing.T) {
+	configuration := testConfig(t)
+	configuration.SFU = &config.SFUConfig{ListenHost: "127.0.0.1", Port: 0}
+	configuration.Agora = &config.AgoraConfig{
+		AppID: strings.Repeat("a", 32), Certificate: strings.Repeat("b", 32), MonthlyMinutes: 100,
+		UsagePath: filepath.Join(t.TempDir(), "usage.json"),
+	}
+	server := start(t, Options{Config: configuration})
+	response := server.do(http.MethodGet, "/api/capabilities").expectStatus(http.StatusOK)
+	var capabilities protocol.RuntimeCapabilities
+	if err := json.Unmarshal([]byte(response.body), &capabilities); err != nil || !capabilities.AgoraRelay || !capabilities.Sfu {
+		t.Fatal("capabilities did not advertise the configured Agora relay")
+	}
+	for _, value := range []string{configuration.Agora.AppID, configuration.Agora.Certificate, configuration.Agora.UsagePath} {
+		if strings.Contains(response.body, value) {
+			t.Fatal("capabilities exposed Agora configuration")
+		}
+	}
+	fallback := server.signalOptions.SfuFallback
+	if server.agora == nil || fallback.Agora != server.agora || fallback.Media != server.agora {
+		t.Fatal("signaling did not receive the Agora media wrapper")
+	}
+	if err := server.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(configuration.Agora.UsagePath); err != nil || server.agora != nil || server.media != nil {
+		t.Fatal("shutdown did not save usage and release the media runtimes")
+	}
+}
+
 func TestSTUNListenersFollowApplicationCloseAndEnd(t *testing.T) {
 	for _, ending := range []bool{false, true} {
 		t.Run(fmt.Sprintf("end=%t", ending), func(t *testing.T) {

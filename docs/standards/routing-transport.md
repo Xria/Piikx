@@ -319,12 +319,17 @@ their different consumers do not change candidate rejection semantics.
 
 ## SFU Fallback
 
-The only application fallback is one admitted embedded SFU publication from the
+The default application fallback is one admitted embedded SFU publication from the
 Host, with independently admitted Viewer subscriptions. The controller may
 create it through the same bounded transition when Host capacity is occupied.
 No Viewer creates a second publication.
 
-SFU offer/answer, ICE and output demand use the existing authenticated room
+When a private Hosted site enables Agora, the Host can choose it before sharing
+to carry SFU picture edges for availability fallback. Exhausting the monthly
+quota retires the Agora publication and returns the share to P2P. Remote input
+is unavailable over Agora edges. See [Private ADR-P0001](../private/adr/p0001-agora-rtc-sfu-video.zh-CN.md).
+
+Embedded SFU offer/answer, ICE and output demand use the existing authenticated room
 WebSocket. The server binds each physical connection to the current participant,
 share and publication; it issues no separate media token or room-service URL.
 Browser SFU PeerConnections use the server's UDP candidates and no external
@@ -334,7 +339,7 @@ the same Go process. Piik
 configures no TURN, ICE/TCP, media TCP, or TLS-relayed media path. HTTPS/WSS is a
 separate control transport and remains TLS/TCP.
 
-SFU resources remain bounded throughout reservation, use, and cleanup; stale
+Embedded SFU resources remain bounded throughout reservation, use, and cleanup; stale
 signaling cannot recreate off-ledger media. Grant revocation, Viewer leave,
 and SFU-to-P2P replacement close the exact physical subscription before releasing
 its egress reservation. Publication teardown closes its ingress and descendants
@@ -342,8 +347,8 @@ before releasing their reservations. There is no outstanding external token to
 retain after those resources close. ADR-0005's graph and operation rules remain;
 [ADR-0013](../adr/0013-embedded-node-local-media.md) replaces the external-service lifecycle.
 
-Transient room-signaling loss does not close healthy SFU media. The current
-physical connection can restart ICE; actual terminal media failure returns to
+Transient room-signaling loss leaves healthy SFU media connected. The current
+embedded connection can restart ICE. Actual terminal media failure returns to
 the same bounded route recovery, identifying the failed physical connection.
 An active configuration describes that connection; it cannot create a replacement
 Browser subscriber. Replacement needs the controller's prepared subscription and

@@ -43,6 +43,8 @@ export interface ConnectionMetrics {
   intervalPacketsReceived: number | null;
   intervalPacketsLost: number | null;
   packetLossPercent: number | null;
+  endToEndDelayMs?: number;
+  freezePercent?: number;
   jitterMs: number | null;
   framesDropped: number | null;
   intervalFramesDecoded: number | null;

@@ -415,7 +415,7 @@ describe("minimal route transition contracts", () => {
       if (outcome === "fail") subscriber.events.onDisconnected();
       finishSdp();
       if (outcome === "promote") {
-        await vi.waitFor(() => expect(onSfuStream).toHaveBeenCalledWith(stream, assignment, true, 3));
+        await vi.waitFor(() => expect(onSfuStream).toHaveBeenCalledWith(stream, assignment, true, 3, "server"));
       } else {
         expect(messages).toContainEqual({ type: "route-failed", revision: 3, phase: "active", connectionId: sfuConfig(2).connectionId });
         expect(onSfuStream).not.toHaveBeenCalled();

@@ -37,7 +37,7 @@ const owners = new Set(["changeQuality", "commitQuality", "rememberQuality", "lo
   "createNativePreview", "failNativePreview", "reconnectNativePreview", "reportHostChildFailure", "hostChildIsAssigned", "prepareHostChild",
   "connectNativeClient", "handleNativeClientClosed", "releaseUnusedNativeClient", "closeCaptureSourcePicker",
   "openCaptureSourcePicker", "startBrowserShareFromPicker", "startNativeShareFromPicker",
-  "changeShareVolume", "startSharing", "connectRoomSignal", "createReplacementRoom", "beginRoomMutation", "finishRoomMutation", "setCaptureError", "toggleSharingPause",
+  "changeShareVolume", "startSharing", "connectRoomSignal", "shareRoutePolicy", "createReplacementRoom", "beginRoomMutation", "finishRoomMutation", "setCaptureError", "toggleSharingPause",
   "startPeer", "reconcileHostChildren", "setNotice", "setNoticeKey", "setStatusNotice", "setNoticeError", "setNoticeErrorKey", "endSharing", "disposeResources", "hostTerminationKey", "copyRoomLink", "isCurrentRoomAuthority",
   "handleRoomAccessFailure", "replaceCurrentRoom", "forgetRoom", "endRoomSession", "endNativeSharing", "readableError", "confirmNativePermission", "updateHostRelayCapacity"]);
 
@@ -90,7 +90,8 @@ function fixture(launchedByClient = true, nativeConnected = true) {
     health: { nativeMedia: { video: true, hardwareH264: true, softwareVP8: true } },
     captureOptions: vi.fn(async () => []), sources: vi.fn(async () => []),
     stopReceive: vi.fn(async () => undefined), stopShare: vi.fn(async () => undefined) };
-  const route = { updateProfile: vi.fn(async () => true), resyncAuthoritative: vi.fn(async (): Promise<void> => undefined) };
+  const route = { updateProfile: vi.fn(async () => true), resyncAuthoritative: vi.fn(async (): Promise<void> => undefined),
+    replaceAgoraPreview: vi.fn(async () => false), retireAgoraPublication: vi.fn(async () => undefined) };
   let context: ReturnType<typeof createContext>;
   const state = {
     debugError, debugEvent, debugOperation, NativeCompatibilityError, NativeRequestError, NativeMediaBridgeError, isCapturePermissionFailure, hostFailureCode, hostActionErrorKey, hostServerErrorKey, DOMException, AbortController,
@@ -146,7 +147,9 @@ function fixture(launchedByClient = true, nativeConnected = true) {
     NativeSenderPeer, HostPeer, shouldUseBrowserQualityCandidate, discardPreparedHostChild: vi.fn(), removePeer: vi.fn(), startPeer: vi.fn(async (_peerId: string, _generation: number): Promise<void> => {}),
     setStream: vi.fn(),
     nativePreviewTailRef: ref(Promise.resolve()), setSourceSwitch: vi.fn(),
-    invalidateSenderQualityEvidence: vi.fn(), routePolicyRef: ref({ topologyOptimization: false }),
+    invalidateSenderQualityEvidence: vi.fn(), routePolicyRef: ref({ peerOnly: false, topologyOptimization: false, natPrediction: false }),
+    agoraRelayAvailable: false, sfuOnly: false, hostRelayRef: ref("server"),
+    setHostRelay: vi.fn(), setAgoraQuotaExhausted: vi.fn(), setHostSfuQualityWarning: vi.fn(),
     sourceSwitchNotice: () => "source-switch-result", hostPeerIdRef: ref(null), endpointMediaCopyCapacityRef: ref(2),
     creationProfileRef: ref({ roomPassword: null }), saveCreationProfile: vi.fn(), setCreationProfile: vi.fn(),
     setViewerPasswordEnabled: vi.fn(), setViewerPasswordDraft: vi.fn(), setViewerPasswordVisible: vi.fn(),

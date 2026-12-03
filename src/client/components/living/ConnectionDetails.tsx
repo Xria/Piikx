@@ -5,13 +5,15 @@ import { Glyph, type GlyphName } from "../../ui/icons";
 import { ConnectionSummaryCells, MetricCells, MetricDetailsToggle, hasDetailedMetrics } from "./Metrics";
 import { Tooltip } from "./Tooltip";
 
+type DetailRoute = "p2p" | "sfu" | "agora";
+
 export interface ConnectionDetail {
   key: string;
   connectionId?: string;
   media: "video" | "audio";
   label: string;
   icon?: GlyphName;
-  route?: "p2p" | "sfu" | null;
+  route?: DetailRoute | null;
   direction?: "send" | "receive";
   metrics?: ConnectionMetrics | null;
   cells?: ReactNode;
@@ -20,24 +22,26 @@ export interface ConnectionDetail {
   detailOnly?: boolean;
 }
 
-export function RouteGlyph({ route }: { route: "p2p" | "sfu" }) {
+export function RouteGlyph({ route }: { route: DetailRoute }) {
   const { t, vis } = useCopy();
-  const label = t(route === "sfu" ? "state.route.sfu" : "state.route.p2p");
-  return <Tooltip toggleOnClick kind={route === "sfu" ? "hint-route-sfu" : "hint-route-p2p"} text={vis ? undefined : label}>
+  const label = t(`state.route.${route}`);
+  const relayed = route !== "p2p";
+  return <Tooltip toggleOnClick kind={relayed ? "hint-route-sfu" : "hint-route-p2p"} text={vis ? undefined : label}>
     <button type="button" className="lr-meter-cell" aria-label={label}
       style={{ border: 0, color: "inherit", font: "inherit", textAlign: "start" }}>
       <svg width="36" height="16" viewBox="0 0 36 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
         <circle cx="4" cy="8" r="3" fill="currentColor" stroke="none" />
         <circle cx="32" cy="8" r="3" fill="currentColor" stroke="none" />
-        {route === "sfu" ? <><rect x="14" y="3" width="8" height="10" rx="2" /><path d="M7 8h7M22 8h7" /></> : <path d="M7 8h22" />}
+        {relayed ? <><rect x="14" y="3" width="8" height="10" rx="2" /><path d="M7 8h7M22 8h7" /></> : <path d="M7 8h22" />}
       </svg>
-      {vis ? <span className="visually-hidden">{label}</span> : <b>{route === "sfu" ? "SFU" : "P2P"}</b>}
+      {route === "agora" ? <b>{vis ? "Agora" : label}</b>
+        : vis ? <span className="visually-hidden">{label}</span> : <b>{relayed ? "SFU" : "P2P"}</b>}
     </button>
   </Tooltip>;
 }
 
 function ConnectionDetailHeading({ media, label, icon, direction, note, routes = [] }: Pick<ConnectionDetail,
-  "media" | "label" | "icon" | "direction" | "note"> & { routes?: readonly ("p2p" | "sfu")[] }) {
+  "media" | "label" | "icon" | "direction" | "note"> & { routes?: readonly DetailRoute[] }) {
   const { vis } = useCopy();
   return <div className="lr-media-detail-head">
     <span className="lr-meter-tag">

@@ -215,6 +215,35 @@ func TestSFUOnlyRequiresAnEnabledListener(t *testing.T) {
 	}
 }
 
+func TestLoadAgoraRelay(t *testing.T) {
+	const appID, certificate = "970CA35de60c44645bbae8a215061b33", "5CFd2fd1755d40ecb72977518be15d3b"
+	directory := t.TempDir()
+	configuration := mustLoad(t, map[string]string{
+		"SFU_UDP_PORT": "7882", "AGORA_APP_ID": appID, "AGORA_APP_CERTIFICATE": certificate,
+		"ROOM_DATABASE_PATH": filepath.Join(directory, "rooms.sqlite"),
+	})
+	if got := configuration.Agora; got == nil || got.AppID != appID || got.Certificate != certificate ||
+		got.MonthlyMinutes != 10_000 || got.UsagePath != filepath.Join(directory, "agora-usage.json") {
+		t.Fatalf("Agora config = %+v", configuration.Agora)
+	}
+	if mustLoad(t, map[string]string{"SFU_UDP_PORT": "7882"}).Agora != nil {
+		t.Fatal("Agora enabled without credentials")
+	}
+	for _, values := range []map[string]string{
+		{"SFU_UDP_PORT": "7882", "AGORA_APP_ID": appID},
+		{"SFU_UDP_PORT": "7882", "AGORA_APP_ID": "short", "AGORA_APP_CERTIFICATE": certificate},
+		{"AGORA_APP_ID": appID, "AGORA_APP_CERTIFICATE": certificate},
+		{"SFU_UDP_PORT": "7882", "SFU_ONLY": "true", "AGORA_APP_ID": appID, "AGORA_APP_CERTIFICATE": certificate},
+		{"SFU_UDP_PORT": "7882", "AGORA_APP_ID": appID, "AGORA_APP_CERTIFICATE": certificate, "AGORA_MONTHLY_MINUTES": "0"},
+		{"SFU_UDP_PORT": "7882", "AGORA_APP_ID": appID, "AGORA_APP_CERTIFICATE": certificate, "AGORA_USAGE_PATH": "relative.json"},
+		{"SFU_UDP_PORT": "7882", "AGORA_APP_ID": appID, "AGORA_APP_CERTIFICATE": certificate, "ROOM_DATABASE_PATH": ":memory:"},
+	} {
+		if _, err := Load(values); err == nil {
+			t.Fatalf("accepted invalid Agora config: %v", values)
+		}
+	}
+}
+
 func TestLoadAccepts(t *testing.T) {
 	developmentPath, err := filepath.Abs(filepath.Join("state", "rooms.sqlite"))
 	if err != nil {

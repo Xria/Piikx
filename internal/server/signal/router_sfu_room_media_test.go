@@ -97,7 +97,7 @@ func TestRoomSfuVideoAttachmentUsesExistingAdmissionAndExactPhysicalIdentity(t *
 			t.Fatal("publisher attachment lost its current operation phase")
 		}
 		h.router.prepareSfuVideoAttachment(created.RoomID, op)
-		h.router.sendFreshSfuConfig(child)
+		h.router.sendFreshSfuConfig(child, nil)
 		config, ok := h.sent[child.sessionID][len(h.sent[child.sessionID])-1].(protocol.SfuConfigMessage)
 		if !ok || config.ConnectionID != message.ConnectionID || config.Revision != message.Revision {
 			t.Fatal("reauthentication did not describe the pending physical attachment")
@@ -424,7 +424,7 @@ func TestRoomSfuVideoReplacementWaitsForPhysicalRetirement(t *testing.T) {
 				} else {
 					h.router.setVideoPublication(created.RoomID, "video_latest_12345678", false)
 					latestID = rm.controller.Publication().ConnectionID
-					h.router.sendFreshSfuConfig(host)
+					h.router.sendFreshSfuConfig(host, nil)
 				}
 				for _, messages := range h.sent {
 					for _, message := range messages {

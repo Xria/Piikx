@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { viewerRoutePreferenceSchema } from "../../shared/protocol";
+import { routeRelaySchema, viewerRoutePreferenceSchema } from "../../shared/protocol";
 import { remoteControlModeSchema, remoteShortcutKeySchema } from "../remote-control/protocol";
 import { MAX_PLAYBACK_BUFFER_TARGET_MS } from "../webrtc/receiver-buffer-target";
 
@@ -16,6 +16,7 @@ const roomPreferencesSchema = z.object({
   previewAutoPause: z.boolean().default(true),
   screenBufferTargetMs: z.number().min(0).max(MAX_PLAYBACK_BUFFER_TARGET_MS).nullable().default(null),
   routePreference: viewerRoutePreferenceSchema.default("auto"),
+  hostRelay: routeRelaySchema.default("server"),
   overlayEnabled: z.boolean().default(false),
   overlayAppearance: z.object({
     scale: z.number().min(CHAT_OVERLAY_LIMITS.scale[0]).max(CHAT_OVERLAY_LIMITS.scale[1]),

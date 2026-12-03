@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TNTcraftHIM/Piik/internal/server/agora"
 	"github.com/TNTcraftHIM/Piik/internal/server/ordered"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 	"github.com/TNTcraftHIM/Piik/internal/server/room"
@@ -56,6 +57,7 @@ func routeDebugSink() func(string, ...any) {
 type sfuFallback struct {
 	media            sfu.Runtime
 	admission        *sfu.Admission
+	agora            *agora.Relay
 	prepareTimeoutMs int64
 }
 
@@ -65,6 +67,8 @@ type sfuFallback struct {
 type routerHooks struct {
 	sendToSession       func(sessionID string, message protocol.ServerMessage)
 	shareGeneration     func(roomID string) string
+	routePolicy         func(roomID string) protocol.RoutePolicy
+	agoraExhausted      func()
 	routesChanged       func(roomID string)
 	voiceAllowed        func(roomID, peerID string) bool
 	videoGeneration     func(roomID string) string
@@ -368,7 +372,7 @@ func (r *router) completeAuthentication(participant authenticatedRouteParticipan
 		return
 	}
 	r.broadcastActive(participant.roomID, rm)
-	r.sendFreshSfuConfig(participant)
+	r.sendFreshSfuConfig(participant, nil)
 	r.requestPump(participant.roomID)
 }
 
@@ -1077,6 +1081,8 @@ func (r *router) handleRouteFailed(participant authenticatedRouteParticipant, me
 				Generation:    publication.Generation,
 				ConnectionID:  publication.ConnectionID,
 			}))
+		} else if publication.Resource != nil && r.agoraCarries(resourceFence(publication.Resource), publication.ConnectionID) {
+			r.retireAgoraRoomVideo(participant.roomID, rm)
 		}
 		r.broadcastActive(participant.roomID, rm)
 		r.requestPump(participant.roomID)
@@ -1106,8 +1112,12 @@ func (r *router) handleRouteFailed(participant authenticatedRouteParticipant, me
 
 func (r *router) refreshSfu(participant authenticatedRouteParticipant, revision int64) {
 	rm, _ := r.rooms.Get(participant.roomID)
-	if rm != nil && rm.controller != nil && revision <= rm.controller.Revision() {
-		r.sendFreshSfuConfig(participant)
+	if rm == nil || rm.controller == nil {
+		return
+	}
+	snapshot := rm.controller.Snapshot()
+	if revision <= latestRouteRevision(snapshot) && !r.refreshPendingAgora(participant, rm, snapshot, revision) {
+		r.sendFreshSfuConfig(participant, &revision)
 	}
 }
 
@@ -1158,7 +1168,10 @@ func (r *router) room(roomID string) *roomRuntime {
 
 // createController connects viewers in store order.
 func (r *router) createController(roomID string, rm *roomRuntime, host authenticatedRouteParticipant) {
-	routePolicy := host.routePolicy
+	var policy protocol.RoutePolicy
+	if host.routePolicy != nil {
+		policy = r.effectiveRoutePolicy(*host.routePolicy)
+	}
 	operationTimeoutMs := defaultRouteOperationTimeoutMs
 	if r.sfu != nil && r.sfu.prepareTimeoutMs != 0 {
 		operationTimeoutMs = r.sfu.prepareTimeoutMs
@@ -1170,10 +1183,10 @@ func (r *router) createController(roomID string, rm *roomRuntime, host authentic
 		DebugLog:                  routeDebugSink(),
 		EndpointMediaCopyCapacity: r.capacity,
 		OperationTimeoutMs:        operationTimeoutMs,
-		SfuEnabled:                r.sfu != nil && !(routePolicy != nil && routePolicy.PeerOnly),
+		SfuEnabled:                r.sfu != nil && !policy.PeerOnly,
 		SfuOnly:                   r.sfuOnly,
-		QualityConvergenceEnabled: routePolicy != nil && routePolicy.TopologyOptimization,
-		NatPredictionEnabled:      routePolicy != nil && routePolicy.NatPrediction,
+		QualityConvergenceEnabled: policy.TopologyOptimization,
+		NatPredictionEnabled:      policy.NatPrediction,
 	})
 	if rm.roomMedia {
 		rm.controller.SetVideoPublication(r.videoGeneration(roomID), false, r.now())
@@ -1278,8 +1291,12 @@ func (r *router) assignments(
 		}
 	}
 	publicationGeneration := ""
-	if snapshot.HostPublication != nil && snapshot.HostPublication.PhysicalActive {
-		publicationGeneration = snapshot.HostPublication.Generation
+	if pub := snapshot.HostPublication; pub != nil && pub.PhysicalActive {
+		publicationGeneration = pub.Generation
+		if snapshot.RoomMedia && r.agoraShare(roomID) && (candidate == nil || candidate.Kind != route.UpstreamSfu) &&
+			(pub.Resource == nil || !r.agoraCarries(resourceFence(pub.Resource), pub.ConnectionID)) {
+			publicationGeneration = ""
+		}
 	}
 	if candidate != nil && candidateChildPeerID != "" {
 		// The replacement candidate follows the surviving committed children.
@@ -1378,6 +1395,8 @@ func (r *router) broadcastActive(roomID string, rm *roomRuntime) {
 	if rm.controller == nil {
 		return
 	}
+	r.retireSettledAgoraAttachment(rm)
+	r.retireIdleAgoraVideo(roomID, rm)
 	snapshot := rm.controller.Snapshot()
 	if routeDebugEnabled() {
 		type routeEntry struct {

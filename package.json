@@ -49,6 +49,7 @@
     "@types/semver": "7.8.0",
     "@types/ws": "8.18.1",
     "@vitejs/plugin-react": "6.0.5",
+    "agora-rtc-sdk-ng": "4.24.10",
     "esbuild": "0.28.2",
     "qrcode.react": "4.2.0",
     "react": "19.2.8",

@@ -18,6 +18,7 @@ func TestRuntimeCapabilities(t *testing.T) {
 		{`{"relayVolunteer":true,"roomRelayCapacity":true}`, RuntimeCapabilities{RelayVolunteer: true, RoomRelayCapacity: true}},
 		{`{"sfu":true,"extra":{"enabled":true}}`, RuntimeCapabilities{Sfu: true}},
 		{`{"sfu":true,"sfuOnly":true}`, RuntimeCapabilities{Sfu: true, SfuOnly: true}},
+		{`{"sfu":true,"agoraRelay":true}`, RuntimeCapabilities{Sfu: true, AgoraRelay: true}},
 		{`{"natPrediction":true,"SFU":true}`, RuntimeCapabilities{NatPrediction: true}},
 		{`{"sfu":true,"natPrediction":true}`, RuntimeCapabilities{Sfu: true, NatPrediction: true}},
 		{`{"sfu":"ignored duplicate","sfu":true}`, RuntimeCapabilities{Sfu: true}},
@@ -39,6 +40,93 @@ func TestRuntimeCapabilities(t *testing.T) {
 		var got RuntimeCapabilities
 		if err := json.Unmarshal([]byte(data), &got); err == nil {
 			t.Errorf("expected %s to be rejected", data)
+		}
+	}
+}
+
+func TestAgoraRelayWireContract(t *testing.T) {
+	checkRoundTrip := func(message ServerMessage) {
+		t.Helper()
+		encoded, err := json.Marshal(message)
+		if err != nil {
+			t.Fatal("cannot encode server message")
+		}
+		decoded, err := DecodeServerMessage(encoded)
+		if err != nil || !reflect.DeepEqual(decoded, message) {
+			t.Fatalf("%T failed wire round trip: %v", message, err)
+		}
+	}
+	for _, relay := range []string{"", RelayServer, RelayAgoraEconomy, RelayAgoraRealtime} {
+		checkRoundTrip(RoutePolicyMessage{Type: "route-policy", ShareGeneration: "share_generation_123", RoutePolicy: RoutePolicy{Relay: relay}})
+	}
+	for _, invalid := range []string{`""`, `"other"`, `null`, `true`} {
+		data := fmt.Sprintf(`{"peerOnly":false,"topologyOptimization":true,"natPrediction":false,"relay":%s}`, invalid)
+		if json.Unmarshal([]byte(data), new(RoutePolicy)) == nil {
+			t.Error("accepted invalid route relay")
+		}
+	}
+	caps, err := json.Marshal(RuntimeCapabilities{Sfu: true, AgoraRelay: true})
+	var decodedCaps RuntimeCapabilities
+	if err != nil || json.Unmarshal(caps, &decodedCaps) != nil || !decodedCaps.AgoraRelay {
+		t.Fatal("Agora capability failed wire round trip")
+	}
+	for _, invalid := range []string{`null`, `"true"`, `1`} {
+		if json.Unmarshal([]byte(`{"agoraRelay":`+invalid+`}`), &decodedCaps) == nil {
+			t.Error("accepted invalid Agora capability")
+		}
+	}
+	message := SfuConfigMessage{Type: "sfu-config", Revision: 9, PublicationGeneration: "publication_12345678", ConnectionID: "connection_12345678"}
+	checkRoundTrip(message)
+	config := AgoraConfig{AppID: strings.Repeat("a", 32), Channel: "test / channel", UID: 1, PublisherUID: 0xffff_ffff,
+		Token: "synthetic-token", Codec: "h264", AudienceLevel: 1,
+		Encryption: AgoraEncryption{Secret: "synthetic-secret", Salt: strings.Repeat("A", 43) + "="}}
+	message.Agora = &config
+	checkRoundTrip(message)
+	config.Codec, config.AudienceLevel = "vp8", 2
+	checkRoundTrip(message)
+	for name, invalid := range map[string]func(*AgoraConfig){
+		"app ID":         func(c *AgoraConfig) { c.AppID = strings.ToUpper(c.AppID) },
+		"channel":        func(c *AgoraConfig) { c.Channel += "\n" },
+		"UID":            func(c *AgoraConfig) { c.UID = 0 },
+		"publisher UID":  func(c *AgoraConfig) { c.PublisherUID++ },
+		"codec":          func(c *AgoraConfig) { c.Codec = "av1" },
+		"audience level": func(c *AgoraConfig) { c.AudienceLevel = 3 },
+		"token":          func(c *AgoraConfig) { c.Token = strings.Repeat("😀", 1025) },
+		"secret":         func(c *AgoraConfig) { c.Encryption.Secret = "has a space" },
+		"salt alphabet":  func(c *AgoraConfig) { c.Encryption.Salt = "_" + c.Encryption.Salt[1:] },
+		"salt length":    func(c *AgoraConfig) { c.Encryption.Salt = strings.Repeat("A", 42) + "==" },
+		"salt padding":   func(c *AgoraConfig) { c.Encryption.Salt = strings.Repeat("A", 42) + "B=" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := config
+			invalid(&bad)
+			message.Agora = &bad
+			data, _ := json.Marshal(message)
+			if _, err := DecodeServerMessage(data); err == nil {
+				t.Fatal("accepted invalid Agora config")
+			}
+		})
+	}
+	message.Agora = &config
+	data, _ := json.Marshal(message)
+	for _, invalid := range [][]byte{
+		bytes.Replace(data, []byte(`"uid":1`), []byte(`"uid":1.5`), 1),
+		bytes.Replace(data, []byte(`"uid":1,`), nil, 1),
+		bytes.Replace(data, []byte(`"uid":1`), []byte(`"uid":1,"role":"host"`), 1),
+		bytes.Replace(data, []byte(`"encryption":{`), []byte(`"encryption":{"extra":true,`), 1),
+		[]byte(`{"type":"sfu-config","revision":9,"publicationGeneration":"publication_12345678","connectionId":"connection_12345678","agora":null}`),
+	} {
+		if _, err := DecodeServerMessage(invalid); err == nil {
+			t.Error("accepted malformed Agora object")
+		}
+	}
+	for _, exhausted := range []bool{true, false} {
+		checkRoundTrip(RelayQuotaMessage{Type: "relay-quota", Exhausted: exhausted})
+	}
+	for _, invalid := range []string{`{"type":"relay-quota"}`, `{"type":"relay-quota","exhausted":null}`,
+		`{"type":"relay-quota","exhausted":1}`, `{"type":"relay-quota","exhausted":true,"extra":true}`} {
+		if _, err := DecodeServerMessage([]byte(invalid)); err == nil {
+			t.Error("accepted malformed relay quota message")
 		}
 	}
 }

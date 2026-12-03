@@ -1,0 +1,288 @@
+import type {
+  ILocalAudioTrack,
+  ILocalVideoTrack,
+  VideoEncoderConfiguration,
+} from "agora-rtc-sdk-ng";
+import type { ClientMessage } from "../../shared/protocol";
+import type { HostPublisherTransport } from "../media/host-sfu-route";
+import { MIN_VIDEO_BITRATE, screenAudioBitrate, type QualityProfile, type QualityResolution } from "../media/quality";
+import type { SfuConnectionConfig, SfuPublisherFailureStage } from "../sfu/publisher";
+import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
+import { AgoraSession, type AgoraSessionOptions } from "./client";
+
+interface AgoraPublisherEvents {
+  send: (message: ClientMessage) => boolean;
+  onDisconnected: () => void;
+  onStats?: (metrics: ConnectionMetrics) => void;
+}
+
+const OPTIMIZATION_MODE = {
+  "maintain-resolution": "detail",
+  balanced: "balanced",
+  "maintain-framerate": "motion",
+} as const satisfies Record<
+  QualityProfile["degradationPreference"],
+  Parameters<ILocalVideoTrack["setOptimizationMode"]>[0]
+>;
+
+function fitResolution(source: QualityResolution, ceiling: QualityResolution): QualityResolution {
+  const scale = Math.min(1, ceiling.width / source.width, ceiling.height / source.height);
+  return {
+    width: Math.max(1, Math.floor(source.width * scale)),
+    height: Math.max(1, Math.floor(source.height * scale)),
+  };
+}
+
+export function clampAgoraProfile(profile: QualityProfile): QualityProfile {
+  return { ...profile, resolution: fitResolution(profile.resolution, { width: 1920, height: 1080 }) };
+}
+
+function encoderConfig(
+  profile: QualityProfile,
+  { width, height }: QualityResolution,
+): VideoEncoderConfiguration {
+  return {
+    width, height,
+    frameRate: profile.maxFramerate,
+    bitrateMin: Math.round(Math.min(MIN_VIDEO_BITRATE, profile.maxBitrate) / 1000),
+    bitrateMax: Math.round(profile.maxBitrate / 1000),
+  };
+}
+
+function videoResolution(track: MediaStreamTrack, profile: QualityProfile): QualityResolution {
+  const { width, height } = track.getSettings();
+  return width && height ? fitResolution({ width, height }, profile.resolution) : profile.resolution;
+}
+
+export class AgoraPublisher implements HostPublisherTransport {
+  private readonly session: AgoraSession;
+  private config: Pick<SfuConnectionConfig, "connectionId" | "publicationGeneration" | "revision"> | null = null;
+  private video: { local: ILocalVideoTrack; source: MediaStreamTrack; track: MediaStreamTrack } | null = null;
+  private audio: { local: ILocalAudioTrack; source: MediaStreamTrack; track: MediaStreamTrack; bitrate: number } | null = null;
+  private profile: QualityProfile | null = null;
+  private resolution: QualityResolution | null = null;
+  private paused = false;
+  private closed = false;
+  private failureStage: SfuPublisherFailureStage | null = null;
+  private statsTimer: ReturnType<typeof setInterval> | null = null;
+  private operation = Promise.resolve(true);
+
+  constructor(
+    private readonly events: AgoraPublisherEvents,
+    options?: Pick<AgoraSessionOptions, "loadSdk" | "reconnectGraceMs">,
+  ) {
+    this.session = new AgoraSession("host", {
+      ...options,
+      onRefreshRequired: revision => events.send({ type: "refresh-sfu", revision }),
+      onFailure: () => this.fail("transport"),
+    });
+  }
+
+  async connect(config: SfuConnectionConfig): Promise<boolean> {
+    this.updateConfig(config);
+    const connected = await this.session.connect(config);
+    if (!connected) this.failureStage ??= "connect";
+    return connected;
+  }
+
+  updateConfig(config: SfuConnectionConfig): void {
+    const { connectionId, publicationGeneration, revision } = config;
+    this.config = { connectionId, publicationGeneration, revision };
+    this.session.updateConfig(config);
+  }
+
+  async acceptSignal(): Promise<void> {}
+
+  async activate(stream: MediaStream | null, requested: QualityProfile): Promise<boolean> {
+    const source = stream?.getVideoTracks()[0];
+    const { client, sdk } = this.session;
+    if (this.closed || !client || !sdk || !source || source.readyState !== "live") {
+      this.failureStage ??= "source";
+      return false;
+    }
+    const profile = clampAgoraProfile(requested);
+    const resolution = videoResolution(source, profile);
+    const track = source.clone();
+    track.enabled = !this.paused;
+    try {
+      const local = sdk.createCustomVideoTrack({
+        mediaStreamTrack: track,
+        ...encoderConfig(profile, resolution),
+        optimizationMode: OPTIMIZATION_MODE[profile.degradationPreference],
+      });
+      this.video = { local, track, source };
+      const audio = this.createAudio(stream!.getAudioTracks()[0], profile);
+      await client.publish(audio ? [local, audio] : [local]);
+      if (this.closed) return false;
+      this.profile = profile;
+      this.resolution = resolution;
+      if (!this.sendMedia()) throw new Error("SFU signaling is unavailable");
+      this.statsTimer = setInterval(() => this.reportStats(), 2_000);
+      return true;
+    } catch {
+      if (!this.video) track.stop();
+      this.failureStage ??= "video-publish";
+      return false;
+    }
+  }
+
+  replaceStream(stream: MediaStream | null): Promise<boolean> {
+    return this.queue(async () => {
+      const { client } = this.session;
+      const { video, profile, resolution } = this;
+      const source = stream?.getVideoTracks()[0];
+      if (!client || !video || !profile || !resolution || !source || source.readyState !== "live") return false;
+      if (source !== video.source) {
+        const track = source.clone();
+        track.enabled = !this.paused;
+        try {
+          await video.local.replaceTrack(track, true);
+          if (this.closed) return false;
+          this.video = { local: video.local, source, track };
+          track.enabled = !this.paused;
+        } finally {
+          if (this.video?.track !== track) track.stop();
+        }
+      }
+      const nextResolution = videoResolution(source, profile);
+      const resized = nextResolution.width !== resolution.width || nextResolution.height !== resolution.height;
+      if (resized) {
+        await video.local.setEncoderConfiguration(encoderConfig(profile, nextResolution));
+        this.resolution = nextResolution;
+      }
+      const previousAudio = this.audio;
+      const nextAudio = stream!.getAudioTracks()[0];
+      if (nextAudio !== previousAudio?.source) {
+        if (previousAudio) {
+          await client.unpublish(previousAudio.local);
+          if (this.closed) return false;
+          previousAudio.local.close();
+          this.audio = null;
+        }
+        if (this.closed) return false;
+        const audio = this.createAudio(nextAudio, profile);
+        if (audio) await client.publish(audio);
+      }
+      return !this.closed && (!(resized || !!previousAudio !== !!this.audio) || this.sendMedia());
+    }, "transport");
+  }
+
+  updateProfile(requested: QualityProfile): Promise<boolean> {
+    return this.queue(async () => {
+      const video = this.video;
+      if (!video) return false;
+      const profile = clampAgoraProfile(requested);
+      const resolution = videoResolution(video.source, profile);
+      await video.local.setEncoderConfiguration(encoderConfig(profile, resolution));
+      if (this.closed) return false;
+      try {
+        await video.local.setOptimizationMode(OPTIMIZATION_MODE[profile.degradationPreference]);
+      } catch {
+        // Some browsers cannot apply Agora's optimization mode.
+      }
+      if (this.closed) return false;
+      this.profile = profile;
+      this.resolution = resolution;
+      return this.sendMedia();
+    }, "sender-config");
+  }
+
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (this.video) this.video.track.enabled = !paused;
+    if (this.audio) this.audio.track.enabled = !paused;
+  }
+
+  getFailureStage(): SfuPublisherFailureStage | null { return this.failureStage; }
+
+  async deactivate(): Promise<boolean> {
+    await this.disconnect();
+    return true;
+  }
+
+  disconnect(): Promise<void> {
+    this.closed = true;
+    if (this.statsTimer !== null) clearInterval(this.statsTimer);
+    this.statsTimer = null;
+    const video = this.video;
+    const audio = this.audio;
+    this.video = this.audio = null;
+    const closing = this.session.disconnect();
+    video?.local.close();
+    audio?.local.close();
+    return closing;
+  }
+
+  private queue(work: () => Promise<boolean>, stage: SfuPublisherFailureStage): Promise<boolean> {
+    this.operation = this.operation.then(() => this.closed ? false : work()).catch(() => {
+      this.failureStage = stage;
+      return false;
+    });
+    return this.operation;
+  }
+
+  private createAudio(source: MediaStreamTrack | undefined, profile: QualityProfile): ILocalAudioTrack | null {
+    if (!source) return null;
+    const track = source.clone();
+    track.enabled = !this.paused;
+    const bitrate = Math.round(screenAudioBitrate(profile.maxAudioBitrate) / 1000);
+    try {
+      const local = this.session.sdk!.createCustomAudioTrack({
+        mediaStreamTrack: track,
+        encoderConfig: { bitrate, stereo: true },
+      });
+      this.audio = { local, source, track, bitrate };
+      return local;
+    } catch (error) {
+      track.stop();
+      this.failureStage = "audio-publish";
+      throw error;
+    }
+  }
+
+  private sendMedia(): boolean {
+    const codec = this.session.agora?.codec;
+    if (!this.config || !codec || !this.profile || !this.resolution) return false;
+    return this.events.send({
+      ...this.config,
+      type: "sfu-signal",
+      kind: "media",
+      media: {
+        codec,
+        layers: [{ rid: "", ...this.resolution, bitrate: this.profile.maxBitrate }],
+        audio: !!this.audio,
+        audioBitrate: this.audio ? this.audio.bitrate * 1000 : 0,
+      },
+    });
+  }
+
+  private fail(stage: SfuPublisherFailureStage): void {
+    if (this.closed) return;
+    this.failureStage = stage;
+    void this.disconnect();
+    this.events.onDisconnected();
+  }
+
+  private reportStats(): void {
+    const stats = this.session.client?.getLocalVideoStats();
+    if (!stats || !this.events.onStats) return;
+    const { sendResolutionWidth: width, sendResolutionHeight: height } = stats;
+    this.events.onStats({
+      ...EMPTY_METRICS,
+      sampleTimestampMs: performance.now(),
+      frameWidth: width || null,
+      frameHeight: height || null,
+      resolution: width && height ? `${width}x${height}` : null,
+      framesPerSecond: stats.sendFrameRate ?? null,
+      bitrateKbps: stats.sendBitrate / 1000,
+      packetsLost: stats.sendPacketsLost ?? null,
+      packetLossPercent: stats.currentPacketLossRate * 100,
+      jitterMs: stats.sendJitterMs ?? null,
+      rttMs: stats.sendRttMs ?? null,
+      captureWidth: stats.captureResolutionWidth || null,
+      captureHeight: stats.captureResolutionHeight || null,
+      captureFramesPerSecond: stats.captureFrameRate ?? null,
+      codec: stats.codecType ? `video/${stats.codecType}` : null,
+    });
+  }
+}

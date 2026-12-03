@@ -96,6 +96,7 @@ export const RouteTree = memo(function RouteTree({
   hostLabel,
   viewers,
   pictureActive,
+  agoraPictureRelay = false,
   voice,
   selfPeerId,
   selectedPeerId,
@@ -108,6 +109,7 @@ export const RouteTree = memo(function RouteTree({
   hostLabel: string;
   viewers: readonly LabeledViewerPresence[];
   pictureActive: boolean;
+  agoraPictureRelay?: boolean;
   voice?: RoomVoiceState | null;
   selfPeerId?: string | null;
   selectedPeerId?: string | null;
@@ -115,6 +117,8 @@ export const RouteTree = memo(function RouteTree({
   onSelectPeer?: (peerId: string) => void;
 }) {
   const { t, vis } = useCopy();
+  const agoraRelay = pictureActive && agoraPictureRelay;
+  const relayLabel = agoraRelay ? vis ? "Agora" : t("state.route.agora") : "SFU";
   const [routeRef, containerWidth] = useElementWidth(DEFAULT_TOPOLOGY_WIDTH);
   const [hoveredPeerId, setHoveredPeerId] = useState<string | null>(null);
   const layoutConfig = topologyLayoutForWidth(containerWidth);
@@ -436,7 +440,7 @@ export const RouteTree = memo(function RouteTree({
               y={outline ? sfuPos.y + 4 : sfuPos.y + 32}
               textAnchor={labelAnchor}
             >
-              SFU
+              {relayLabel}
             </text>
           </>
         ) : null}
@@ -501,12 +505,12 @@ export const RouteTree = memo(function RouteTree({
           const parentLabel = node.via
             ? (labelByPeer.get(node.via) ?? hostLabel)
             : node.sfu
-              ? "SFU"
+              ? relayLabel
               : hostLabel;
           return (
             <li key={`sr-${node.key}`}>
               {node.label} ← {parentLabel} ·{" "}
-              {t(node.sfu ? "state.route.sfu" : "state.route.p2p")}
+              {t(node.sfu ? agoraRelay ? "state.route.agora" : "state.route.sfu" : "state.route.p2p")}
               {node.ready ? "" : ` · ${t("host.topology.pending")}`}
             </li>
           );

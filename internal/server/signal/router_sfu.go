@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/TNTcraftHIM/Piik/internal/server/agora"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 	"github.com/TNTcraftHIM/Piik/internal/server/route"
 	"github.com/TNTcraftHIM/Piik/internal/server/sfu"
@@ -122,7 +123,7 @@ func (r *router) wakeResourceWaiters() {
 }
 
 // Reauthentication describes the existing physical connection without replacing it.
-func (r *router) sendFreshSfuConfig(participant authenticatedRouteParticipant) {
+func (r *router) sendFreshSfuConfig(participant authenticatedRouteParticipant, requestedRevision *int64) {
 	rm, _ := r.rooms.Get(participant.roomID)
 	if r.sfu == nil || rm == nil || rm.controller == nil {
 		return
@@ -132,20 +133,23 @@ func (r *router) sendFreshSfuConfig(participant authenticatedRouteParticipant) {
 		return
 	}
 	publication := snapshot.HostPublication
-	if publication == nil || !publication.PhysicalActive {
+	if publication == nil || !publication.PhysicalActive || publication.Resource == nil {
 		return
 	}
-	if publication.Resource != nil && r.sfuVideoRetiring(resourceFence(publication.Resource)) {
+	fence := resourceFence(publication.Resource)
+	if r.sfuVideoRetiring(fence) {
 		return
 	}
 	connectionID := publication.ConnectionID
-	revision := snapshot.Revision
+	logicalConnectionID := connectionID
 	if participant.role == protocol.RoleViewer {
 		edge, ok := snapshot.UpstreamByViewer.Get(participant.peerID)
-		if !ok || edge.Kind != route.UpstreamSfu || !edge.PhysicalActive {
+		if !ok || edge.Kind != route.UpstreamSfu || !edge.PhysicalActive ||
+			edge.ChildSessionID != participant.sessionID || edge.PublicationGeneration != publication.Generation {
 			return
 		}
 		connectionID = edge.ConnectionID
+		logicalConnectionID = connectionID
 		if rm.roomMedia {
 			operation := snapshot.Operation
 			if operation != nil && operation.Current != nil && operation.Reason == route.DemandPublicationAttach &&
@@ -159,19 +163,29 @@ func (r *router) sendFreshSfuConfig(participant authenticatedRouteParticipant) {
 			}
 		}
 	}
-	if rm.roomMedia {
-		if operation := snapshot.Operation; operation != nil && operation.Current != nil &&
-			operation.Current.Tuple.Kind == route.UpstreamSfu &&
-			(participant.role == protocol.RoleHost || operation.ChildPeerID == participant.peerID) {
-			revision = operation.Current.Revision
+	config := protocol.SfuConfigMessage{
+		Type: "sfu-config", Revision: protocol.Int(snapshot.Revision),
+		PublicationGeneration: publication.Generation, ConnectionID: connectionID,
+	}
+	var ok bool
+	if config.Agora, ok = r.agoraRenewal(participant.roomID, participant.peerID, participant.role,
+		fence, publication.ConnectionID, logicalConnectionID, connectionID); !ok {
+		return
+	}
+	if operation := snapshot.Operation; rm.roomMedia && operation != nil && operation.Current != nil &&
+		operation.Current.Tuple.Kind == route.UpstreamSfu &&
+		(participant.role == protocol.RoleHost || operation.ChildPeerID == participant.peerID) {
+		current := operation.Current
+		// An active Agora publisher can renew while another viewer is attaching.
+		// That viewer's prepare revision only belongs to endpoints using it.
+		if config.Agora == nil || connectionID == current.ConnectionID ||
+			(requestedRevision != nil && *requestedRevision == current.Revision) {
+			config.Revision = protocol.Int(current.Revision)
 		}
 	}
-	r.hooks.sendToSession(participant.sessionID, protocol.SfuConfigMessage{
-		Type: "sfu-config", Revision: protocol.Int(revision),
-		PublicationGeneration: publication.Generation, ConnectionID: connectionID,
-	})
-	if participant.role == protocol.RoleHost && publication.Resource != nil {
-		if active, err := r.sfu.media.PublicationDemand(resourceFence(publication.Resource), connectionID); err == nil {
+	r.hooks.sendToSession(participant.sessionID, config)
+	if participant.role == protocol.RoleHost && config.Agora == nil {
+		if active, err := r.sfu.media.PublicationDemand(fence, connectionID); err == nil {
 			count := protocol.Int(active)
 			r.hooks.sendToSession(participant.sessionID, protocol.SfuSignalMessage{
 				Type: "sfu-signal", Kind: "layers", Revision: protocol.Int(snapshot.Revision),
@@ -179,6 +193,37 @@ func (r *router) sendFreshSfuConfig(participant authenticatedRouteParticipant) {
 			})
 		}
 	}
+}
+
+// A new publication is still owned by the live reservation until first frame.
+// Renew an exact pending Agora connection using that reservation's fences.
+func (r *router) refreshPendingAgora(participant authenticatedRouteParticipant, rm *roomRuntime, snapshot route.RouteSnapshot, revision int64) bool {
+	op := snapshot.Operation
+	pending := rm.pendingMedia
+	if pending == nil || op == nil || op.Current == nil || op.Current.Revision != revision ||
+		pending.connectionID != op.Current.ConnectionID || op.Current.Tuple.Kind != route.UpstreamSfu ||
+		op.Reason == route.DemandPublicationAttach || pending.reservation.Edge == nil {
+		return false
+	}
+	fence := resourceFence(pending.reservation.Edge)
+	if !r.agoraCarries(fence, pending.publicationConnectionID) && !r.agoraShare(participant.roomID) {
+		return false
+	}
+	connectionID := pending.connectionID
+	if participant.role == protocol.RoleHost {
+		if participant.sessionID != pending.hostSessionID {
+			return false
+		}
+		connectionID = pending.publicationConnectionID
+	} else if op.ChildPeerID != participant.peerID || op.ChildSessionID != participant.sessionID {
+		return false
+	}
+	if config, ok := r.agoraRenewal(participant.roomID, participant.peerID, participant.role, fence,
+		pending.publicationConnectionID, pending.connectionID, connectionID); ok && config != nil {
+		r.hooks.sendToSession(participant.sessionID, protocol.SfuConfigMessage{Type: "sfu-config", Revision: protocol.Int(revision),
+			PublicationGeneration: pending.publicationGeneration, ConnectionID: connectionID, Agora: config})
+	}
+	return true
 }
 
 // prepareSfuVideoAttachment attaches video to an already admitted room edge.
@@ -210,11 +255,55 @@ func (r *router) prepareSfuVideoAttachment(roomID string, operation *route.Opera
 	}
 	config := protocol.SfuConfigMessage{Type: "sfu-config", Revision: protocol.Int(operation.Current.Revision),
 		PublicationGeneration: publication.Generation}
-	config.ConnectionID = publication.ConnectionID
-	r.hooks.sendToSession(host.SessionID, config)
-	config.ConnectionID = operation.Current.ConnectionID
-	r.hooks.sendToSession(child.SessionID, config)
-	if r.sfu.media.HasPublication(resourceFence(publication.Resource), publication.ConnectionID) {
+	hostConfig, childConfig := config, config
+	hostConfig.ConnectionID = publication.ConnectionID
+	childConfig.ConnectionID = operation.Current.ConnectionID
+	carried := r.agoraCarries(resourceFence(publication.Resource), publication.ConnectionID)
+	if carried || r.agoraShare(roomID) {
+		edge, ok := snapshot.UpstreamByViewer.Get(operation.ChildPeerID)
+		fence := resourceFence(publication.Resource)
+		newFacet := !carried
+		var err error
+		if !ok || edge.Resource == nil {
+			err = errors.New("missing SFU subscription for picture attachment")
+		} else if hostConfig.Agora, err = r.agoraHost(roomID, fence, publication.ConnectionID); err == nil {
+			childConfig.Agora, err = r.agoraViewer(subscriptionFence(edge.Resource), childConfig.ConnectionID)
+		}
+		if errors.Is(err, agora.ErrExhausted) {
+			r.triggerAgoraExhausted()
+			return
+		}
+		if err != nil {
+			if newFacet && hostConfig.Agora != nil {
+				r.retireRoomVideo(roomID, rm)
+				rm.controller.SetHostVideoConnectionID(opaqueID())
+			}
+			settled := rm.controller.CandidateFailed(route.CandidateGuard{
+				ChildPeerID: operation.ChildPeerID, ChildSessionID: operation.ChildSessionID,
+				Revision: operation.Current.Revision, ConnectionID: operation.Current.ConnectionID,
+			}, r.now())
+			r.releaseResources(settled.Released)
+			r.broadcastActive(roomID, rm)
+			r.sendRouteFailures(roomID, settled.FailedPeerIDs, rm.controller.Revision())
+			r.requestPump(roomID)
+			return
+		}
+		if pending := rm.pendingMedia; pending != nil && pending.connectionID == childConfig.ConnectionID {
+			fence := subscriptionFence(edge.Resource)
+			pending.agoraAttachment = &fence
+		}
+		if newFacet {
+			tuple := operation.Current.Tuple
+			assignments := r.assignments(roomID, snapshot, &tuple, operation.ChildPeerID, publication.Generation)
+			r.hooks.sendToSession(host.SessionID, protocol.RouteUpdatePrepareMessage{
+				Type: "route-update", Phase: "prepare", Revision: hostConfig.Revision,
+				Assignment: assignmentFor(assignments, host.PeerID), Candidate: preparedRouteCandidate(operation, tuple, childConfig.ConnectionID),
+			})
+		}
+	}
+	r.hooks.sendToSession(host.SessionID, hostConfig)
+	r.hooks.sendToSession(child.SessionID, childConfig)
+	if hostConfig.Agora == nil && r.sfu.media.HasPublication(resourceFence(publication.Resource), publication.ConnectionID) {
 		r.prepareSfuSubscriber(roomID, operation, publication.Generation)
 	}
 }
@@ -277,6 +366,9 @@ func (r *router) sfuVideoRetiring(fence sfu.ResourceFence) bool {
 // scheduleSfuPublicationDrain deletes sibling subscription tasks during
 // the live iteration.
 func (r *router) scheduleSfuPublicationDrain(fence sfu.ResourceFence) {
+	if r.sfu.agora != nil {
+		r.sfu.agora.DetachPublication(fence)
+	}
 	for key, task := range r.sfuDrainTasks.All() {
 		if task.kind == drainSubscription && task.fence.ResourceFence == fence {
 			r.sfuDrainTasks.Delete(key)

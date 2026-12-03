@@ -13,6 +13,24 @@ func (c *Controller) SetHostVideoConnectionID(id string) bool {
 	return true
 }
 
+// RetireHostVideo advances the active picture assignment while retaining the
+// room publication and its voice edges. The replacement needs a fresh fence.
+func (c *Controller) RetireHostVideo(nextConnectionID string, nowMs int64) []*Resource {
+	if !c.roomMedia || c.hostPublication == nil {
+		return nil
+	}
+	released := c.abortOperation(&nowMs, RejectionAborted)
+	for _, edge := range c.upstreamByViewer.Values() {
+		if edge.Kind == UpstreamSfu && edge.VideoConnectionID != "" {
+			edge.VideoGeneration, edge.VideoConnectionID, edge.VideoReady = "", "", false
+		}
+	}
+	c.hostPublication.ConnectionID = nextConnectionID
+	c.revision = c.allocateRevision()
+	c.touchFacts()
+	return released
+}
+
 // SetVideoPublication opts this controller into room media. Room edges survive
 // publication replacement, stop and pause. The returned resources belong only
 // to the canceled operation; the caller retires video facets on stop/replacement.

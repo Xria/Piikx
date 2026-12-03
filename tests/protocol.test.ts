@@ -19,6 +19,7 @@ import {
   replaceRoomRequestSchema,
   roomAccessUpdateRequestSchema,
   roomAccessUpdateResponseSchema,
+  routePolicySchema,
   runtimeCapabilitiesSchema,
   serverMessageSchema,
   viewerPasswordSchema,
@@ -67,13 +68,14 @@ const qualitySettings = {
 
 describe("runtime capabilities", () => {
   it("defaults missing capabilities off and ignores unknown descriptors", () => {
-    expect(runtimeCapabilitiesSchema.parse({})).toEqual({ sfu: false, natPrediction: false, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, audioPresence: false, coPlayPresence: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
+    expect(runtimeCapabilitiesSchema.parse({})).toEqual({ sfu: false, agoraRelay: false, natPrediction: false, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, audioPresence: false, coPlayPresence: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
     expect(runtimeCapabilitiesSchema.parse({ sfu: true, extra: { enabled: true } }))
-      .toEqual({ sfu: true, natPrediction: false, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, audioPresence: false, coPlayPresence: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
+      .toEqual({ sfu: true, agoraRelay: false, natPrediction: false, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, audioPresence: false, coPlayPresence: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
     expect(runtimeCapabilitiesSchema.parse({ natPrediction: true, SFU: true }))
-      .toEqual({ sfu: false, natPrediction: true, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, audioPresence: false, coPlayPresence: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
+      .toEqual({ sfu: false, agoraRelay: false, natPrediction: true, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, audioPresence: false, coPlayPresence: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
     expect(runtimeCapabilitiesSchema.parse({ sfu: true, natPrediction: true }))
-      .toEqual({ sfu: true, natPrediction: true, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, audioPresence: false, coPlayPresence: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
+      .toEqual({ sfu: true, agoraRelay: false, natPrediction: true, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, audioPresence: false, coPlayPresence: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
+    expect(runtimeCapabilitiesSchema.parse({ sfu: true, agoraRelay: true }).agoraRelay).toBe(true);
     expect(runtimeCapabilitiesSchema.parse({ sfu: true, sfuOnly: true }).sfuOnly).toBe(true);
     expect(runtimeCapabilitiesSchema.parse({ roomRelayCapacity: true }).roomRelayCapacity).toBe(true);
     expect(runtimeCapabilitiesSchema.parse({ roomReactionIds: ["heart", "future-effect"] }).roomReactionIds)
@@ -86,11 +88,37 @@ describe("runtime capabilities", () => {
       { natPrediction: null }, { natPrediction: 1 }, { sfuOnly: null }, { sfuOnly: "true" },
       { roomReactionIds: null }, { roomReactionIds: "heart" }, { roomReactionIds: ["bad id"] },
       { roomReactionIds: [true] }, { roomReactionIds: [""] },
-      { roomVoiceListeningPresence: null }, { roomVoiceListeningPresence: "true" },
+      { roomVoiceListeningPresence: null }, { roomVoiceListeningPresence: "true" }, { agoraRelay: "true" },
     ]) {
       expect(runtimeCapabilitiesSchema.safeParse(value).success).toBe(false);
     }
   });
+});
+
+it("validates the optional Agora route policy, SFU credentials and quota notification", () => {
+  expect(routePolicySchema.parse(DEFAULT_ROUTE_POLICY)).toEqual(DEFAULT_ROUTE_POLICY);
+  for (const relay of ["server", "agora-economy", "agora-realtime"]) {
+    expect(routePolicySchema.parse({ ...DEFAULT_ROUTE_POLICY, relay }).relay).toBe(relay);
+  }
+  expect(routePolicySchema.safeParse({ ...DEFAULT_ROUTE_POLICY, relay: "auto" }).success).toBe(false);
+  const config = { type: "sfu-config", revision: 1, publicationGeneration: "publication_agora", connectionId: "connection_agora" };
+  const agora = {
+    appId: "a".repeat(32), channel: "test-channel", uid: 1, publisherUid: 2,
+    token: "test-token", codec: "h264", audienceLevel: 2,
+    encryption: { secret: "a".repeat(32), salt: btoa("a".repeat(32)) },
+  };
+  expect(serverMessageSchema.parse(config)).toEqual(config);
+  expect(serverMessageSchema.parse({ ...config, agora })).toEqual({ ...config, agora });
+  for (const invalid of [
+    { ...agora, publisherUid: 0 }, { ...agora, uid: "1" }, { ...agora, audienceLevel: 3 },
+    { ...agora, codec: "h265" }, { ...agora, role: "viewer" },
+    { ...agora, encryption: { ...agora.encryption, salt: btoa("a".repeat(31)) } },
+  ]) {
+    expect(serverMessageSchema.safeParse({ ...config, agora: invalid }).success).toBe(false);
+  }
+  const quota = { type: "relay-quota", exhausted: true };
+  expect(serverMessageSchema.parse(quota)).toEqual(quota);
+  expect(serverMessageSchema.safeParse({ ...quota, exhausted: "true" }).success).toBe(false);
 });
 
 it("validates opt-in capacity settings without changing legacy messages", () => {

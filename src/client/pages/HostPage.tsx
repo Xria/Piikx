@@ -21,6 +21,7 @@ import {
   type SignalPayload,
   type CodeEntryPolicy,
   type RoutePolicy,
+  type RouteRelay,
 } from "../../shared/protocol";
 import { AppHeader, LedStrip } from "../components/living/Header";
 import { WelcomeLine } from "../components/living/WelcomeLine";
@@ -192,6 +193,7 @@ import {
 } from "../native/native-sender-peer";
 import { NativeSfuPublisher } from "../native/native-sfu-publisher";
 import { SfuPublisher } from "../sfu/publisher";
+import { AgoraPublisher } from "../agora/publisher";
 import { NativeMediaBridge, NativeMediaBridgeError } from "../native/media-bridge";
 import { NativeMediaIngress } from "../native/media-ingress";
 import {
@@ -352,6 +354,7 @@ interface HostPageProps {
   roomReactionIds?: readonly string[];
   hostRoomSessionAvailable?: boolean;
   sfuAvailable?: boolean;
+  agoraRelayAvailable?: boolean;
   sfuOnly?: boolean;
   natPredictionAvailable?: boolean;
   launchedByClient?: boolean;
@@ -377,6 +380,7 @@ export function HostPage({
   roomReactionIds,
   hostRoomSessionAvailable = false,
   sfuAvailable = false,
+  agoraRelayAvailable = false,
   sfuOnly = false,
   natPredictionAvailable = false,
   launchedByClient = false,
@@ -398,6 +402,10 @@ export function HostPage({
       natPrediction: natPredictionAvailable && !sfuOnly,
     }),
   );
+  const [hostRelay, setHostRelay] = useState(() => readRoomPreferences().hostRelay);
+  const hostRelayRef = useRef(hostRelay);
+  const [agoraQuotaExhausted, setAgoraQuotaExhausted] = useState(false);
+  const canChooseRelay = agoraRelayAvailable && !sfuOnly && !routePolicy.peerOnly;
   const [videoCodecMode, setVideoCodecMode] =
     useState<BrowserVideoCodecMode>("auto");
   const [resolvedVideoCodec, setResolvedVideoCodec] =
@@ -870,12 +878,13 @@ export function HostPage({
       getStream: () => streamRef.current,
       getProfile: () => qualitySettingsRef.current,
       getVideoCodec: () => videoCodecRef.current.primary,
-      createPublisher: (onDisconnected, onStats) => {
+      createPublisher: (onDisconnected, onStats, config) => {
         const events = {
           send: (message: ClientMessage) => isCurrentGeneration(generation) && hostSfuRouteRef.current === route
             ? signalRef.current?.send(message) === true : false,
           onDisconnected, onStats,
         };
+        if (config.agora) return new AgoraPublisher(events);
         if (nativeModeRef.current) {
           const client = nativeConnection.current;
           const shareId = nativeShareGenerationRef.current;
@@ -936,6 +945,7 @@ export function HostPage({
   }
 
   function disposeResources(notifyServer: boolean, keepRoomSession = false): void {
+    setAgoraQuotaExhausted(false);
     closeCaptureSourcePicker();
     sharingPauseOperationRef.current = null;
     sourceSwitchRef.current = null;
@@ -1377,6 +1387,7 @@ export function HostPage({
       if (!preview.getVideoTracks().some(track => track.readyState === "live")) throw new NativeMediaBridgeError("Native preview ended during recovery");
       streamRef.current = preview;
       setStream(preview);
+      void hostSfuRouteRef.current?.replaceAgoraPreview(preview);
       setDetails(captureDetails(preview, true, nativeSourceAudioRef.current));
       nativeInputRoute.setUpstream(bridge.getRemoteInput());
       setNoticeValue(current => current?.kind === "key" &&
@@ -1887,6 +1898,22 @@ export function HostPage({
     const next = { ...routePolicyRef.current, ...patch };
     routePolicyRef.current = next;
     setRoutePolicy(next);
+  }
+
+  function changeHostRelay(relay: RouteRelay): void {
+    if (!canChooseRelay || phase === "starting" || phase === "live") return;
+    hostRelayRef.current = relay;
+    setHostRelay(relay);
+    saveRoomPreferences({ hostRelay: relay });
+  }
+
+  function shareRoutePolicy(): RoutePolicy {
+    const { peerOnly, topologyOptimization, natPrediction } = routePolicyRef.current;
+    const relay = hostRelayRef.current;
+    return {
+      peerOnly, topologyOptimization, natPrediction,
+      ...(agoraRelayAvailable && !sfuOnly && !peerOnly && relay !== "server" ? { relay } : {}),
+    };
   }
 
   function changeAdvancedQuality(
@@ -2723,6 +2750,12 @@ export function HostPage({
       acceptViewerQualityEvidence(message);
       return;
     }
+    if (message.type === "relay-quota" && message.exhausted) {
+      void hostSfuRouteRef.current?.retireAgoraPublication();
+      setHostSfuQualityWarning(null);
+      setAgoraQuotaExhausted(true);
+      return;
+    }
     if (message.type === "sfu-config") {
       const route = ensureHostSfuRoute(generation);
       void route
@@ -2790,7 +2823,7 @@ export function HostPage({
         ...(hostRoomSessionAvailable ? { roomSession: true as const, roomOnly: true as const } : { shareGeneration }),
         sharingPaused: false,
         qualitySettings: qualitySettingsRef.current,
-        routePolicy: routePolicyRef.current,
+        routePolicy: shareRoutePolicy(),
         viewerPresence: true,
         displayName: initialDisplayName,
       },
@@ -2992,7 +3025,7 @@ export function HostPage({
       roomRef.current = replacement;
       setRoom(replacement);
       const signal = connectRoomSignal(replacement, shareGeneration, false);
-      if (hostRoomSessionAvailable) signal.startSharing(shareGeneration, qualitySettingsRef.current, routePolicyRef.current);
+      if (hostRoomSessionAvailable) signal.startSharing(shareGeneration, qualitySettingsRef.current, shareRoutePolicy());
       signal.start();
     } catch (error) {
       if (!isCurrentShare(generation, shareGeneration)) return;
@@ -3028,6 +3061,7 @@ export function HostPage({
     closeCaptureSourcePicker();
     setNoticeValue(null);
     setCopiedRoomLink(null);
+    setAgoraQuotaExhausted(false);
     setPhase("starting");
 
     let captured: MediaStream | null = null;
@@ -3145,7 +3179,7 @@ export function HostPage({
         claimedRoom = true;
       }
       const signal = connectRoomSignal(createdRoom, shareGeneration);
-      if (hostRoomSessionAvailable) signal.startSharing(shareGeneration, qualitySettingsRef.current, routePolicyRef.current);
+      if (hostRoomSessionAvailable) signal.startSharing(shareGeneration, qualitySettingsRef.current, shareRoutePolicy());
 
       signal.start();
     } catch (error) {
@@ -4299,6 +4333,8 @@ export function HostPage({
             ) : null}
           />
           <div className="lr-stage-notices" role="status" aria-live="polite">
+            {agoraQuotaExhausted && <Pill icon="alert" tone="warn" comic="warning"
+              label={t("host.relay.quotaExhausted")} onDismiss={() => setAgoraQuotaExhausted(false)} />}
             {details?.hasSourceAudio === false && stream ? (
               <Pill icon="speakerOff" label={t("host.noAudio")} comic="no-audio" tone="off"
                 detail={!nativeActive && hostAudioRef.current?.sourceKind === "browser" ? t("host.noBrowserAudioDetail") : undefined} />
@@ -4395,7 +4431,7 @@ export function HostPage({
               onChange: () => {},
               onCapacityChange: capacity => updateHostRelayCapacity(capacity),
             } : undefined}
-            connection={
+            connection={<>
               <div className="lr-row-group" role="group" aria-label={t("host.advanced.route")}>
                 {sfuOnly ? <SwitchItem checked disabled locked
                   onChange={() => {}}
@@ -4432,7 +4468,23 @@ export function HostPage({
                   />
                 </>}
               </div>
-            }
+              {canChooseRelay && <div className="lr-door-group">
+                <span className="lr-door-glyph"><Glyph name="server" size={19} /><Cap k="host.relay" /></span>
+                <div className="lr-row-group" role="group" aria-label={t("host.relay")} aria-describedby="host-relay-note">
+                  {([
+                    ["server", "server"],
+                    ["agora-economy", "clock"],
+                    ["agora-realtime", "signal"],
+                  ] as const).map(([relay, icon]) => <Chip key={relay} name="hostRelay" value={relay}
+                    selected={(phase === "live" ? routePolicy.relay ?? "server" : hostRelay) === relay}
+                    disabled={phase === "starting" || phase === "live"}
+                    title={t(`host.relay.${relay}`)} onClick={() => changeHostRelay(relay)}>
+                    <Glyph name={icon} size={18} /><Cap k={`host.relay.${relay}`} />
+                  </Chip>)}
+                </div>
+                <small id="host-relay-note" className="muted">{t("host.relay.hint")}</small>
+              </div>}
+            </>}
           />
           <RoomInteractions session={room ? interactionSession : null}
             voiceState={roomVoice}

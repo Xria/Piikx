@@ -38,11 +38,7 @@ func (r *router) sfuSignalAuthorized(participant authenticatedRouteParticipant, 
 			fence.ResourceFence = resourceFence(publication.Resource)
 		}
 	}
-	latestRevision := snapshot.Revision
-	if snapshot.Operation != nil && snapshot.Operation.Current != nil {
-		latestRevision = max(latestRevision, snapshot.Operation.Current.Revision)
-	}
-	if int64(message.Revision) > latestRevision {
+	if int64(message.Revision) > latestRouteRevision(snapshot) {
 		return fence, false
 	}
 	if r.sfuVideoRetiring(fence.ResourceFence) {
@@ -96,12 +92,31 @@ func (r *router) sfuSignalAuthorized(participant authenticatedRouteParticipant, 
 		operation.Current.Revision == int64(message.Revision) && operation.Current.ConnectionID == message.ConnectionID
 }
 
+func latestRouteRevision(snapshot route.RouteSnapshot) int64 {
+	if snapshot.Operation != nil && snapshot.Operation.Current != nil {
+		return max(snapshot.Revision, snapshot.Operation.Current.Revision)
+	}
+	return snapshot.Revision
+}
+
 func (r *router) handleSfuSignal(participant authenticatedRouteParticipant, message protocol.SfuSignalMessage) {
 	fence, allowed := r.sfuSignalAuthorized(participant, message)
 	if !allowed {
 		return
 	}
 	media := r.sfu.media
+	if r.agoraCarries(fence.ResourceFence, message.ConnectionID) || r.agoraSubscribed(fence, message.ConnectionID) {
+		// The Host's publish notification makes the facet ready. Viewers already
+		// have their join credentials and acknowledge only after decoding a frame.
+		if participant.role == protocol.RoleHost && message.Kind == "media" && message.Media != nil {
+			_ = media.PreparePublication(fence.ResourceFence, message.ConnectionID, sfuPublicationMedia(message.Media))
+		}
+		return
+	}
+	if r.agoraShare(participant.roomID) {
+		// An admitted voice edge can outlive its Agora picture connection.
+		return
+	}
 	// Each session's input loop serializes SDP/ICE. SDP negotiation is bounded
 	// by the route operation and runs outside the authority mutex.
 	var description webrtc.SessionDescription
@@ -195,7 +210,7 @@ func (r *router) prepareSfuSubscriber(roomID string, operation *route.OperationS
 	message := protocol.SfuSignalMessage{Type: "sfu-signal", Kind: "description", Revision: protocol.Int(operation.Current.Revision), PublicationGeneration: generation, ConnectionID: operation.Current.ConnectionID}
 	participant := authenticatedRouteParticipant{roomID: roomID, role: protocol.RoleViewer, peerID: operation.ChildPeerID, sessionID: operation.ChildSessionID}
 	fence, allowed := r.sfuSignalAuthorized(participant, message)
-	if !allowed {
+	if !allowed || r.agoraSubscribed(fence, message.ConnectionID) {
 		return
 	}
 	media := r.sfu.media

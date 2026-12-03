@@ -32,6 +32,7 @@ import (
 
 	"github.com/TNTcraftHIM/Piik/internal/diagnostics"
 	"github.com/TNTcraftHIM/Piik/internal/media/forwarding"
+	"github.com/TNTcraftHIM/Piik/internal/server/agora"
 	"github.com/TNTcraftHIM/Piik/internal/server/config"
 	"github.com/TNTcraftHIM/Piik/internal/server/room"
 	"github.com/TNTcraftHIM/Piik/internal/server/sfu"
@@ -86,6 +87,7 @@ type Server struct {
 	logger        *slog.Logger
 	viewerReports *viewerReports
 	media         *sfu.Media
+	agora         *agora.Relay
 	mediaMux      ice.UDPMux
 	sfuPublicIP   atomic.Pointer[string]
 	stopSFUDNS    func()
@@ -304,6 +306,20 @@ func (s *Server) start(ctx context.Context) (int, error) {
 		s.signalOptions.SfuFallback = &signal.SfuFallback{Media: s.media, Admission: sfu.NewAdmission(sfu.AdmissionOptions{
 			IngressCapacity: room.Capacity, EgressCapacity: room.Capacity * s.config.MaxViewersPerRoom,
 		})}
+		if relayConfig := s.config.Agora; relayConfig != nil {
+			s.agora = agora.New(s.media, agora.Options{
+				AppID: relayConfig.AppID, Certificate: relayConfig.Certificate,
+				MonthlyMinutes: relayConfig.MonthlyMinutes, UsagePath: relayConfig.UsagePath,
+				Exhausted: func() {
+					if signaling := s.signaling.Load(); signaling != nil {
+						signaling.HandleAgoraExhausted()
+					}
+				},
+				Logger: s.logger,
+			})
+			s.signalOptions.SfuFallback.Media = s.agora
+			s.signalOptions.SfuFallback.Agora = s.agora
+		}
 		s.startSFUDNSRefresh(configuration.PublicIP)
 	}
 	for _, listener := range s.listeners {
@@ -365,6 +381,10 @@ func (s *Server) stopServing(ctx context.Context) error {
 	if s.stunServer != nil {
 		err = errors.Join(err, s.stunServer.Close())
 		s.stunServer = nil
+	}
+	if s.agora != nil {
+		err = errors.Join(err, s.agora.Close())
+		s.agora = nil
 	}
 	if s.media != nil {
 		err = errors.Join(err, s.media.Close())

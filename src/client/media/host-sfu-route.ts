@@ -48,6 +48,7 @@ interface HostPublisherSlot {
   connectionId: string;
   publicationGeneration: string;
   publisher: HostPublisherTransport;
+  carrier: "server" | "agora";
   connected: boolean;
   active: boolean;
   failed: boolean;
@@ -67,6 +68,7 @@ interface HostSfuRouteEvents {
   createPublisher?: (
     onDisconnected: () => void,
     onStats: (metrics: ConnectionMetrics | null) => void,
+    config: SfuConnectionConfig,
   ) => HostPublisherTransport;
 }
 
@@ -74,6 +76,7 @@ export class HostSfuRoute {
   private readonly route = new MediaRouteTransition();
   private pending: HostPublisherSlot | null = null;
   private active: HostPublisherSlot | null = null;
+  private retiredAgoraGeneration: string | null = null;
   private recovery: { revision: number; refreshed: boolean } | null = null;
   private lastFailureStage: SfuPublisherFailureStage | null = null;
   private transitionTail: Promise<void> = Promise.resolve();
@@ -213,6 +216,7 @@ export class HostSfuRoute {
       !assignment ||
       !publicationGeneration ||
       message.publicationGeneration !== publicationGeneration ||
+      (message.agora && publicationGeneration === this.retiredAgoraGeneration) ||
       (phase === "prepare" && candidate?.transport !== "sfu")
     ) {
       return;
@@ -245,6 +249,7 @@ export class HostSfuRoute {
       this.events.createPublisher?.(
         () => this.failPublisherSlot(slot),
         (metrics) => this.handlePublisherStats(slot, metrics),
+        message,
       ) ??
       new SfuPublisher({
         send: this.events.send,
@@ -257,6 +262,7 @@ export class HostSfuRoute {
       connectionId: message.connectionId,
       publicationGeneration,
       publisher,
+      carrier: message.agora ? "agora" : "server",
       connected: false,
       active: false,
       failed: false,
@@ -319,6 +325,31 @@ export class HostSfuRoute {
     }
   }
 
+  isAgoraPublishing(): boolean {
+    return this.publishingSlots().some(slot => slot.carrier === "agora");
+  }
+
+  replaceAgoraPreview(stream: MediaStream): Promise<boolean> {
+    return this.replacePublishingStreams(stream, this.publishingSlots().filter(slot => slot.carrier === "agora"));
+  }
+
+  async retireAgoraPublication(): Promise<void> {
+    const pending = this.pending?.carrier === "agora" ? this.pending : null;
+    const active = this.active?.carrier === "agora" ? this.active : null;
+    this.retiredAgoraGeneration = pending?.publicationGeneration ?? active?.publicationGeneration ??
+      this.route.getPlannedAssignment()?.sfuPublicationGeneration ?? null;
+    if (pending) {
+      this.pending = null;
+      pending.failed = true;
+    }
+    if (active) {
+      this.active = null;
+      active.failed = true;
+    }
+    this.lastFailureStage = null;
+    await Promise.all([pending, active].map(slot => slot && this.disconnectPublisher(slot)));
+  }
+
   async acceptSignal(message: SfuSignalMessage): Promise<void> {
     const slot = [this.pending, this.active].find((slot) =>
       slot && !slot.failed && slot.connectionId === message.connectionId &&
@@ -360,7 +391,10 @@ export class HostSfuRoute {
       await this.queueTransition(() => closing);
       return slots.length === 0;
     }
-    const slots = this.publishingSlots();
+    return this.replacePublishingStreams(stream, this.publishingSlots());
+  }
+
+  private async replacePublishingStreams(stream: MediaStream | null, slots: HostPublisherSlot[]): Promise<boolean> {
     const initialActive = this.active;
     if (slots.length === 0) {
       return true;
@@ -504,7 +538,9 @@ export class HostSfuRoute {
       !pending.connected ||
       !pending.active
     ) {
-      if (this.route.ownsActive(token)) {
+      if (publicationGeneration === this.retiredAgoraGeneration) {
+        this.commitMedia(token);
+      } else if (this.route.ownsActive(token)) {
         this.requestRecovery(token.revision);
       }
       return;

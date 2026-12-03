@@ -4,6 +4,7 @@ package config
 
 import (
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -72,6 +73,17 @@ type SFUConfig struct {
 	Only       bool
 }
 
+// AgoraConfig enables the Agora RTC relay that a Host may choose per share.
+// Private ADR-P0001 owns its contract.
+type AgoraConfig struct {
+	AppID       string
+	Certificate string
+	// MonthlyMinutes is the standard-minute budget for one Beijing calendar month.
+	MonthlyMinutes int
+	// UsagePath persists the month's metered usage.
+	UsagePath string
+}
+
 // Config describes runtime configuration. Zero values mean open site
 // access, process-memory rooms, and no SFU fallback.
 type Config struct {
@@ -89,6 +101,7 @@ type Config struct {
 	MaxViewersPerRoom         int
 	EndpointMediaCopyCapacity int
 	SFU                       *SFUConfig
+	Agora                     *AgoraConfig
 	STUNURLs                  []string
 	// STUNListenAddresses belongs to the application lifecycle. Pure LAN binds
 	// its selected interface; public-link discovery URLs never create listeners.
@@ -194,6 +207,10 @@ func Load(env map[string]string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	agora, err := parseAgora(env, sfu, roomDatabasePath)
+	if err != nil {
+		return Config{}, err
+	}
 
 	if environment == EnvironmentProduction && len(stunURLs) == 0 {
 		return Config{}, errors.New("STUN is required in production")
@@ -221,6 +238,7 @@ func Load(env map[string]string) (Config, error) {
 		MaxViewersPerRoom:         int(maxViewersPerRoom),
 		EndpointMediaCopyCapacity: int(endpointMediaCopyCapacity),
 		SFU:                       sfu,
+		Agora:                     agora,
 		STUNURLs:                  stunURLs,
 		STUNListenAddresses:       stunListeners,
 		NATPredictionEnabled:      natPredictionEnabled,
@@ -338,6 +356,53 @@ func parseSFU(env map[string]string) (*SFUConfig, error) {
 		PublicIP:   publicIP,
 		Only:       only,
 	}, nil
+}
+
+const (
+	defaultAgoraMonthlyMinutes = 10_000
+	maxAgoraMonthlyMinutes     = 10_000_000
+)
+
+// parseAgora requires the embedded SFU: Agora carries only the picture of an
+// SFU edge, while room voice keeps the embedded runtime. SFU_ONLY sites cannot
+// fall back to P2P when the budget is spent, so they cannot enable Agora.
+func parseAgora(env map[string]string, sfu *SFUConfig, roomDatabasePath string) (*AgoraConfig, error) {
+	appID := strings.TrimSpace(env["AGORA_APP_ID"])
+	certificate := strings.TrimSpace(env["AGORA_APP_CERTIFICATE"])
+	if appID == "" && certificate == "" {
+		return nil, nil
+	}
+	if !agoraKey(appID) || !agoraKey(certificate) {
+		return nil, errors.New("AGORA_APP_ID and AGORA_APP_CERTIFICATE must both be 32 hexadecimal characters")
+	}
+	if sfu == nil {
+		return nil, errors.New("AGORA_APP_ID requires SFU_UDP_PORT")
+	}
+	if sfu.Only {
+		return nil, errors.New("AGORA_APP_ID cannot be used with SFU_ONLY=true")
+	}
+	minutes, err := parseBoundedInteger(env["AGORA_MONTHLY_MINUTES"], defaultAgoraMonthlyMinutes,
+		"AGORA_MONTHLY_MINUTES", 1, maxAgoraMonthlyMinutes)
+	if err != nil {
+		return nil, err
+	}
+	usagePath := strings.TrimSpace(env["AGORA_USAGE_PATH"])
+	switch {
+	case usagePath != "":
+		if strings.ContainsRune(usagePath, 0) || !filepath.IsAbs(usagePath) {
+			return nil, errors.New("AGORA_USAGE_PATH must be an absolute file path")
+		}
+	case roomDatabasePath != "":
+		usagePath = filepath.Join(filepath.Dir(roomDatabasePath), "agora-usage.json")
+	default:
+		return nil, errors.New("AGORA_USAGE_PATH is required when rooms are kept in memory")
+	}
+	return &AgoraConfig{AppID: appID, Certificate: certificate, MonthlyMinutes: int(minutes), UsagePath: usagePath}, nil
+}
+
+func agoraKey(value string) bool {
+	_, err := hex.DecodeString(value)
+	return len(value) == 32 && err == nil
 }
 
 func parseURLList(value string, name string) ([]string, error) {

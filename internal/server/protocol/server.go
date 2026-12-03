@@ -1,9 +1,12 @@
 package protocol
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
+	"unicode/utf16"
 )
 
 // ServerMessage is one member of serverMessageSchema. The interface is sealed:
@@ -145,6 +148,86 @@ type SfuConfigMessage struct {
 	Revision              Int    `json:"revision"`
 	PublicationGeneration string `json:"publicationGeneration"`
 	ConnectionID          string `json:"connectionId"`
+	// Agora is present when the Host's chosen relay carries this picture
+	// connection; the client then joins Agora instead of negotiating WebRTC.
+	Agora *AgoraConfig `json:"agora,omitempty"`
+}
+
+type AgoraEncryption struct {
+	Secret string `json:"secret"`
+	Salt   string `json:"salt"`
+}
+
+// AgoraConfig is one connection's Agora RTC join description (private
+// ADR-P0001). It travels only on the room's authenticated WebSocket.
+type AgoraConfig struct {
+	AppID         string          `json:"appId"`
+	Channel       string          `json:"channel"`
+	UID           Int             `json:"uid"`
+	Token         string          `json:"token"`
+	Codec         string          `json:"codec"`
+	PublisherUID  Int             `json:"publisherUid"`
+	AudienceLevel Int             `json:"audienceLevel"`
+	Encryption    AgoraEncryption `json:"encryption"`
+}
+
+var (
+	agoraAppIDPattern   = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	agoraChannelPattern = regexp.MustCompile(`^[A-Za-z0-9_!#$%&()+/:;<=.?@\[\]^{}|~ -]{1,64}$`)
+	agoraSecretPattern  = regexp.MustCompile(`^[\x21-\x7e]{1,62}$`)
+)
+
+func (v *AgoraEncryption) UnmarshalJSON(data []byte) error {
+	type raw AgoraEncryption
+	present, err := decodeObject(data, (*raw)(v))
+	if err != nil {
+		return errors.New("invalid Agora encryption object")
+	}
+	if err := present.require("secret", "salt"); err != nil {
+		return err
+	}
+	if !agoraSecretPattern.MatchString(v.Secret) {
+		return errors.New("invalid Agora encryption secret")
+	}
+	if len(v.Salt) != base64.StdEncoding.EncodedLen(32) {
+		return errors.New("invalid Agora encryption salt")
+	}
+	salt, err := base64.StdEncoding.Strict().DecodeString(v.Salt)
+	if err != nil || len(salt) != 32 {
+		return errors.New("invalid Agora encryption salt")
+	}
+	return nil
+}
+
+func (v *AgoraConfig) UnmarshalJSON(data []byte) error {
+	type raw AgoraConfig
+	present, err := decodeObject(data, (*raw)(v))
+	if err != nil {
+		return errors.New("invalid Agora config object")
+	}
+	if err := present.require("appId", "channel", "uid", "token", "codec", "publisherUid", "audienceLevel", "encryption"); err != nil {
+		return err
+	}
+	if !agoraAppIDPattern.MatchString(v.AppID) || !agoraChannelPattern.MatchString(v.Channel) {
+		return errors.New("invalid Agora App ID or channel")
+	}
+	if !inRangeInt(v.UID, 1, 0xffff_ffff) || !inRangeInt(v.PublisherUID, 1, 0xffff_ffff) {
+		return errors.New("Agora UID is out of range")
+	}
+	if len(v.Token) == 0 || len(utf16.Encode([]rune(v.Token))) > 2048 {
+		return errors.New("invalid Agora token length")
+	}
+	if !enumOf(v.Codec, "h264", "vp8") || !inRangeInt(v.AudienceLevel, 1, 2) {
+		return errors.New("invalid Agora codec or audience level")
+	}
+	return nil
+}
+
+// RelayQuotaMessage tells a Host that its Agora share switched to P2P because
+// this month's Agora budget is spent.
+type RelayQuotaMessage struct {
+	Type      string `json:"type"`
+	Exhausted bool   `json:"exhausted"`
 }
 
 // QualitySettingsMessage broadcasts the host's quality settings.
@@ -237,6 +320,7 @@ func (RouteUpdateActiveMessage) isServerMessage()           {}
 func (RouteStatusMessage) isServerMessage()                 {}
 func (RouteDiagnosticSnapshotMessage) isServerMessage()     {}
 func (SfuConfigMessage) isServerMessage()                   {}
+func (RelayQuotaMessage) isServerMessage()                  {}
 func (QualitySettingsMessage) isServerMessage()             {}
 func (RoutePolicyMessage) isServerMessage()                 {}
 func (PauseSharingSourceMessage) isServerMessage()          {}
@@ -317,6 +401,8 @@ func DecodeServerMessage(data []byte) (ServerMessage, error) {
 		return decodeRouteDiagnosticSnapshotMessage(data)
 	case "sfu-config":
 		return decodeSfuConfig(data)
+	case "relay-quota":
+		return decodeRelayQuota(data)
 	case "sfu-signal":
 		return decodeSfuSignal(data)
 	case "quality-settings":
@@ -616,11 +702,29 @@ func decodeSfuConfig(data []byte) (ServerMessage, error) {
 	if err := present.require("type", "revision", "publicationGeneration", "connectionId"); err != nil {
 		return nil, err
 	}
+	if err := present.optional("agora"); err != nil {
+		return nil, err
+	}
 	if !validRevision(message.Revision) {
 		return nil, errors.New("revision is out of range")
 	}
 	if !ValidOpaqueID(message.PublicationGeneration) || !ValidOpaqueID(message.ConnectionID) {
 		return nil, errors.New("invalid SFU connection fence")
+	}
+	return message, nil
+}
+
+func decodeRelayQuota(data []byte) (ServerMessage, error) {
+	var message RelayQuotaMessage
+	present, err := decodeObject(data, &message)
+	if err != nil {
+		return nil, err
+	}
+	if err := present.require("type", "exhausted"); err != nil {
+		return nil, err
+	}
+	if message.Type != "relay-quota" {
+		return nil, errUnknownVariant
 	}
 	return message, nil
 }

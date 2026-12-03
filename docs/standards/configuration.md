@@ -87,6 +87,21 @@ use the existing bounded SFU admission/recovery path, never a P2P escape.
 This policy needs sufficient server bandwidth and a working UDP route; it is not
 a TURN/TCP fallback. App Local/public-link and the public Demo remain P2P-only.
 
+#### Agora picture relay
+
+Hosted private sites can enable Agora as a per-share picture fallback. Set
+`SFU_UDP_PORT` and leave `SFU_ONLY` off. The embedded SFU still carries room
+voice. App Local and public-link mode use their existing P2P configuration.
+
+| Variable | Contract |
+| --- | --- |
+| `AGORA_APP_ID` | Agora project App ID, 32 hexadecimal characters. Set alongside `AGORA_APP_CERTIFICATE`. Leave both unset to disable Agora. |
+| `AGORA_APP_CERTIFICATE` | Agora project primary certificate, 32 hexadecimal characters. Inject it through the deployment's secret environment. |
+| `AGORA_MONTHLY_MINUTES` | Monthly budget in standard minutes, default `10000`. |
+| `AGORA_USAGE_PATH` | Absolute usage file path, default `agora-usage.json` beside `ROOM_DATABASE_PATH`. Required when `ROOM_DATABASE_PATH=:memory:`. |
+
+See [the Agora configuration and console setup](../private/adr/p0001-agora-rtc-sfu-video.zh-CN.md#配置与控制台).
+
 The SQLite parent directory must exist and be writable. The systemd template
 sets `/var/lib/piik/rooms.sqlite` under its managed state directory; the
 container image sets `/home/nonroot/rooms.sqlite` under its writable data

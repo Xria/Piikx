@@ -170,6 +170,21 @@ type RoutePolicy struct {
 	PeerOnly             bool `json:"peerOnly"`
 	TopologyOptimization bool `json:"topologyOptimization"`
 	NatPrediction        bool `json:"natPrediction"`
+	// Relay names the Agora relay a Host chose for the share's SFU picture
+	// (private ADR-P0001). Omission defaults to the embedded server relay.
+	Relay string `json:"relay,omitempty"`
+}
+
+// Share relays.
+const (
+	RelayServer        = "server"
+	RelayAgoraEconomy  = "agora-economy"
+	RelayAgoraRealtime = "agora-realtime"
+)
+
+// AgoraRelay reports whether the policy carries SFU pictures on Agora.
+func (v RoutePolicy) AgoraRelay() bool {
+	return v.Relay == RelayAgoraEconomy || v.Relay == RelayAgoraRealtime
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -180,6 +195,12 @@ func (v *RoutePolicy) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
+	if err := present.optional("relay"); err != nil {
+		return err
+	}
+	if present.has("relay") && v.Relay != RelayServer && !v.AgoraRelay() {
+		return fmt.Errorf("unknown relay %q", v.Relay)
+	}
 	return present.require("peerOnly", "topologyOptimization", "natPrediction")
 }
 
@@ -187,6 +208,7 @@ func (v *RoutePolicy) UnmarshalJSON(data []byte) error {
 type RuntimeCapabilities struct {
 	Sfu                        bool     `json:"sfu"`
 	SfuOnly                    bool     `json:"sfuOnly,omitempty"`
+	AgoraRelay                 bool     `json:"agoraRelay,omitempty"`
 	NatPrediction              bool     `json:"natPrediction"`
 	RoomInteractions           bool     `json:"roomInteractions,omitempty"`
 	RoomVoice                  bool     `json:"roomVoice,omitempty"`
@@ -213,8 +235,7 @@ func (v *RuntimeCapabilities) UnmarshalJSON(data []byte) error {
 	if present == nil {
 		return errors.New("runtime capabilities must be an object")
 	}
-	if err := present.optional("sfu", "sfuOnly", "roomInteractions", "roomVoice", "roomVoiceListeningPresence", "roomVoiceBitrate", "relayVolunteer", "roomRelayCapacity", "hostRoomSession", "natPrediction", "remoteInput", "viewerRouteSelection", "viewerReportUpload", "audioPresence", "coPlayPresence", "roomReactionIds"); err != nil {
-
+	if err := present.optional("sfu", "sfuOnly", "roomInteractions", "roomVoice", "roomVoiceListeningPresence", "roomVoiceBitrate", "relayVolunteer", "roomRelayCapacity", "hostRoomSession", "natPrediction", "remoteInput", "viewerRouteSelection", "viewerReportUpload", "audioPresence", "coPlayPresence", "agoraRelay", "roomReactionIds"); err != nil {
 		return err
 	}
 	for key, target := range map[string]*bool{
@@ -230,6 +251,7 @@ func (v *RuntimeCapabilities) UnmarshalJSON(data []byte) error {
 		"viewerReportUpload":         &v.ViewerReportUpload,
 		"audioPresence":              &v.AudioPresence,
 		"coPlayPresence":             &v.CoPlayPresence,
+		"agoraRelay":                 &v.AgoraRelay,
 	} {
 		if value, ok := present[key]; ok {
 			if err := json.Unmarshal(value, target); err != nil {
