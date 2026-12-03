@@ -1,7 +1,7 @@
 import type { SfuMedia, SfuSignalMessage } from "../../shared/protocol";
 import type { MediaFailure } from "../ui/media-failure";
 import { debugError } from "../lib/debug";
-import { debugRtcFailure, debugRtcStats, debugTrack } from "../lib/debug-webrtc";
+import { debugRtcFailure, debugRtcStats } from "../lib/debug-webrtc";
 import {
   audioSenderParameterWarning,
   applyVideoCaptureProfile,
@@ -17,7 +17,7 @@ import {
   type QualityProfile,
   type VideoSenderParameterReadback,
 } from "../media/quality";
-import { cloneSenderVideoTrack, senderCaptureTrack, stopSenderVideoTrack } from "../media/sender-video-track";
+import { cloneSenderVideoTrack, debugSenderInput, senderCaptureTrack, stopSenderVideoTrack } from "../media/sender-video-track";
 import type { ConnectionMetrics } from "../types";
 import {
   applyVideoCodecPreference,
@@ -557,7 +557,7 @@ export class SfuPublisher {
       if (this.peer !== peer || this.video !== video || this.stats !== stats)
         return;
       debugRtcStats(peer.pc, report);
-      debugTrack(senderCaptureTrack(video), { event: "sfu-sample", role: "sender-input", senderTrackId: video.id });
+      debugSenderInput(video, { event: "sfu-sample" });
       const native = collectNativeSenderQualityFromReport(
         report,
         video.id,

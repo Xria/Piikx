@@ -10,7 +10,7 @@ import {
   needsStartupVideoProfile, startupVideoProfile, STARTUP_VIDEO_ENCODED_FRAMES,
   videoQualitySettingsEqual, type QualityProfile,
 } from "./quality";
-import { cloneSenderVideoTrack, senderCaptureTrack, stopSenderVideoTrack } from "./sender-video-track";
+import { cloneSenderVideoTrack, debugSenderInput, stopSenderVideoTrack } from "./sender-video-track";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
 
 // Leave time for ordinary encoding before the outer Viewer/route deadline.
@@ -172,7 +172,7 @@ export class BrowserEncodingProducer {
     if (this.disposed) return report;
     debugRtcStats(connection, report);
     debugTrack(this.source, { producerId: this.id, role: "source", senderTrackId: input.id });
-    debugTrack(senderCaptureTrack(input), { producerId: this.id, role: "sender-input", senderTrackId: input.id });
+    debugSenderInput(input, { producerId: this.id });
     if (this.startupPending &&
       (this.startupFrames ?? 0) >= STARTUP_VIDEO_ENCODED_FRAMES) {
       this.startupPending = false;

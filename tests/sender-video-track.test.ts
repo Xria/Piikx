@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cloneSenderVideoTrack, senderCaptureTrack, stopSenderVideoTrack } from "../src/client/media/sender-video-track";
+import { cloneSenderVideoTrack, senderCaptureTrack, senderFramePipe, stopSenderVideoTrack } from "../src/client/media/sender-video-track";
 import { applyVideoCaptureProfile, configureVideoSender, QUALITY_PROFILES } from "../src/client/media/quality";
 import { captureMetrics } from "../src/client/webrtc/stats";
 
@@ -94,6 +94,20 @@ describe("sender display-frame ownership", () => {
     expect(parameters.encodings[0]!.scaleResolutionDownBy).toBe(1);
   });
 
+  it("counts frames the isolation pipe reads and writes", async () => {
+    const p = platform(), source = new Track(), track = clone(source);
+    expect(senderFramePipe(track)).toEqual({ read: 0, written: 0 });
+    for (let index = 0; index < 3; index++) p.frames().enqueue({ close: vi.fn(), timestamp: index } as unknown as VideoFrame);
+    await flush();
+    expect(p.write).toHaveBeenCalledTimes(3);
+    expect(senderFramePipe(track)).toEqual({ read: 3, written: 3 });
+    // The ordinary clone path has no pipe to count.
+    const camera = new Track();camera.settings = { width: 640, height: 480 };
+    expect(senderFramePipe(clone(camera))).toBeNull();
+    stopSenderVideoTrack(track);await flush();
+    expect(senderFramePipe(track)).toBeNull();
+  });
+
   it.each(["ended", "failed"])("retires the generated output when its input %s", async (end) => {
     const p = platform(), source = new Track(), ended = vi.fn(), track = clone(source, ended);
     if (end === "ended") p.frames().close();
@@ -137,6 +151,7 @@ describe("sender display-frame ownership", () => {
     expect(oriented.close).toHaveBeenCalledOnce();
     expect(bitmap.close).toHaveBeenCalledOnce();
     expect((p.write.mock.calls[1]![0] as VideoFrame).close).toHaveBeenCalledOnce();
+    expect(senderFramePipe(track)).toEqual({ read: 2, written: 2 });
     stopSenderVideoTrack(track);await flush();
     expect(p.cancel).toHaveBeenCalledOnce();
     expect(source.stop).not.toHaveBeenCalled();

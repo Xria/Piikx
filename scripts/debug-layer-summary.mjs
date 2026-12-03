@@ -19,6 +19,10 @@ const DROPS = { dropRate: "droppedRateLimiter", dropQueue: "droppedQueue", dropC
 const SEND_ROLES = new Set(["send", "pool-producer"]);
 const RECEIVE_ROLES = new Set(["receive", "native-preview"]);
 const COLUMNS = {
+  // Browser display capture: frames the capture track delivered, the isolation
+  // pipe read from its Processor and wrote to the sender track. capFps needs the
+  // browser's MediaStreamTrack video stats; pipeDrop is delivered minus read.
+  "browser-pipe": ["capFps", "readFps", "outFps", "pipeDrop", "discarded"],
   "browser-send": ["codec", "encoder", "srcFps", "encFps", "sentFps", "size", "kbps", "targetKbps", "availOutKbps",
     "qp", "encMs", "sendDelayMs", "limit", "lossPct", "rttMs", "nack", "pli", "path"],
   "browser-receive": ["codec", "decoder", "recvFps", "decFps", "dropFps", "size", "kbps", "qp", "decMs", "jbMs",
@@ -27,8 +31,12 @@ const COLUMNS = {
     "usagePct", ...Object.keys(DROPS), "limit", "qualityAdapt", "cpuAdapt"],
   "native-transport": ["targetKbps", "pending", "capacity", "pacerDrop"],
 };
-const FPS_KEY = { "browser-send": "encFps", "browser-receive": "decFps", "native-encoder": "encFps" };
-const CHAIN = [["capture", "browser-send", "srcFps"], ["capture", "native-encoder", "inFps"],
+const FPS_KEY = { "browser-pipe": "outFps", "browser-send": "encFps", "browser-receive": "decFps", "native-encoder": "encFps" };
+// capture: frames the capturer produced. source: frames reaching the encoder,
+// after the Browser isolation pipe; native capture feeds its encoder directly.
+const STAGES = ["capture", "source", "encode", "send", "decode"];
+const CHAIN = [["capture", "browser-pipe", "capFps"], ["capture", "native-encoder", "inFps"],
+  ["source", "browser-pipe", "outFps"], ["source", "browser-send", "srcFps"],
   ["encode", "browser-send", "encFps"], ["encode", "native-encoder", "encFps"],
   ["send", "browser-send", "sentFps"], ["decode", "browser-receive", "decFps"]];
 
@@ -48,10 +56,32 @@ function codecName(codec) {
   return codec.mimeType.split("/").at(-1) + (profile ? `(${profile[1].toLowerCase()})` : "");
 }
 
+function pipeRow(details, at, source, previous) {
+  const owner = String(details.connectionId ?? details.producerId ?? "?").slice(0, 8);
+  const key = `${source}|pipe|${owner}|${details.senderTrackId ?? ""}`;
+  const current = { stats: details.videoFrameStats ?? {}, pipe: details.framePipe ?? {} };
+  const prior = previous.get(key);
+  previous.set(key, { at, ...current });
+  const seconds = prior ? (at - prior.at) / 1000 : 0;
+  if (seconds <= 0 || !details.framePipe) return null;
+  const delivered = delta(current.stats, prior.stats, "deliveredFrames"), read = delta(current.pipe, prior.pipe, "read");
+  return { at, source, layer: "browser-pipe", stream: `sender-input:${owner}`, values: {
+    capFps: ratio(delivered, seconds), readFps: ratio(read, seconds),
+    outFps: ratio(delta(current.pipe, prior.pipe, "written"), seconds),
+    pipeDrop: delivered === null || read === null ? null : Math.max(0, delivered - read),
+    discarded: delta(current.stats, prior.stats, "discardedFrames"),
+  } };
+}
+
 function browserRows(report, source) {
   const rows = [], previous = new Map();
   for (const event of report.events ?? []) {
     const details = event.details ?? {}, at = time(event.at);
+    if (event.scope === "capture" && event.event === "track" && details.role === "sender-input" && at !== null) {
+      const row = pipeRow(details, at, source, previous);
+      if (row) rows.push(row);
+      continue;
+    }
     if (event.scope !== "webrtc" || event.event !== "stats" || at === null) continue;
     const role = details.role;
     if (!SEND_ROLES.has(role) && !RECEIVE_ROLES.has(role)) continue;
@@ -207,7 +237,7 @@ function printSummary(rows, threshold) {
   for (const items of groupRows(rows).values()) {
     const { layer, stream } = items[0], values = items.map((row) => row.values);
     const parts = [`${layer.padEnd(17)} ${stream.slice(0, 30).padEnd(30)} samples=${items.length}`];
-    for (const key of ["srcFps", "inFps", "encFps", "sentFps", "recvFps", "decFps", "kbps", "targetKbps", "qp", "encMs", "jbMs", "lossPct", "rttMs"]) {
+    for (const key of ["capFps", "readFps", "outFps", "srcFps", "inFps", "encFps", "sentFps", "recvFps", "decFps", "kbps", "targetKbps", "qp", "encMs", "jbMs", "lossPct", "rttMs"]) {
       const value = median(values.map((entry) => entry[key]));
       if (value !== null) parts.push(`${key}~${format(key, value)}`);
     }
@@ -215,7 +245,7 @@ function printSummary(rows, threshold) {
     if (fps.length) parts.push(`below${threshold}=${Math.round(100 * fps.filter((value) => value < threshold).length / fps.length)}%`);
     // Drop counters are interval deltas: report run totals, not medians.
     const total = (key) => values.reduce((sum, entry) => sum + (num(entry[key]) ?? 0), 0);
-    const drops = [...Object.keys(DROPS), "pacerDrop"].filter((key) => key in values[0] && total(key) > 0);
+    const drops = [...Object.keys(DROPS), "pacerDrop", "pipeDrop"].filter((key) => key in values[0] && total(key) > 0);
     if (drops.length) parts.push(`drops=${drops.map((key) => `${key}:${total(key)}`).join(",")}`);
     const distinct = (key) => [...new Set(values.map((entry) => entry[key]).filter((value) => value && value !== "none"))];
     if (distinct("size").length) parts.push(`sizes=${distinct("size").join(",")}`);
@@ -238,10 +268,10 @@ function printSummary(rows, threshold) {
   }
   const counts = {};
   for (const bucket of windows.values()) {
-    const first = ["capture", "encode", "send", "decode"].find((name) => name in bucket && bucket[name] < threshold);
+    const first = STAGES.find((name) => name in bucket && bucket[name] < threshold);
     if (first) counts[first] = (counts[first] ?? 0) + 1;
   }
-  console.log("\nFirst layer below threshold per 2 s window (capture -> encode -> send -> decode):");
+  console.log(`\nFirst layer below threshold per 2 s window (${STAGES.join(" -> ")}):`);
   if (!Object.keys(counts).length) console.log(`  none below ${threshold} fps in ${windows.size} windows`);
   for (const [name, count] of Object.entries(counts)) console.log(`  ${name.padEnd(8)} ${count} of ${windows.size} windows`);
   console.log("  Layers missing from the supplied files are skipped; supply Host, Viewer and App reports from one run.");

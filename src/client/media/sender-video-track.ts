@@ -1,4 +1,5 @@
 import { debugError } from "../lib/debug";
+import { debugTrack } from "../lib/debug-webrtc";
 
 type FrameTrack = MediaStreamTrack & { writable: WritableStream<VideoFrame> };
 type FrameAPIs = {
@@ -7,7 +8,11 @@ type FrameAPIs = {
   };
   MediaStreamTrackGenerator?: new (options: { kind: "video" }) => FrameTrack;
 };
-const inputs = new WeakMap<MediaStreamTrack, { track: MediaStreamTrack; abort: AbortController }>();
+/** Frames the isolation pipe took from its Processor and handed to its Generator. */
+export interface SenderFramePipeCounts { read: number; written: number }
+const inputs = new WeakMap<MediaStreamTrack, {
+  track: MediaStreamTrack; abort: AbortController; counts: SenderFramePipeCounts;
+}>();
 
 export function supportsFrameOrientationNormalization(): boolean {
   const api = globalThis as typeof globalThis & FrameAPIs;
@@ -49,26 +54,32 @@ export function cloneSenderVideoTrack(
   input.enabled = true;
   track.contentHint = input.contentHint;
   track.enabled = source.enabled;
-  inputs.set(track, { track: input, abort });
+  const counts: SenderFramePipeCounts = { read: 0, written: 0 };
+  inputs.set(track, { track: input, abort, counts });
   void applySenderCaptureConstraints(track, input.getConstraints())
-    .then(() => {
-      const normalized = normalizeOrientation ? frames.pipeThrough(new TransformStream<VideoFrame, VideoFrame>({
-        async transform(frame, controller) {
-          const oriented = frame as VideoFrame & { readonly rotation: number; readonly flip: boolean };
-          if (!oriented.rotation && !oriented.flip) { controller.enqueue(frame); return; }
-          let bitmap: ImageBitmap | undefined;
-          try {
-            // VideoFrame display dimensions already include quarter-turn rotation.
-            bitmap = await createImageBitmap(frame, {
-              resizeWidth: frame.displayWidth, resizeHeight: frame.displayHeight,
-            });
-            const next = new VideoFrame(bitmap, { timestamp: frame.timestamp, ...(frame.duration === null ? {} : { duration: frame.duration }) });
-            try { controller.enqueue(next); } catch (error) { next.close(); throw error; }
-          } finally { bitmap?.close(); frame.close(); }
-        },
-      }), { signal: abort.signal }) : frames;
-      return normalized.pipeTo(track.writable, { signal: abort.signal });
-    })
+    .then(() => frames.pipeThrough(new TransformStream<VideoFrame, VideoFrame>({
+      // Counting shares the transform orientation already needs. Comparing
+      // input-track delivery with reads shows Processor drops on a busy page.
+      async transform(frame, controller) {
+        counts.read++;
+        const oriented = frame as VideoFrame & { readonly rotation?: number; readonly flip?: boolean };
+        if (!normalizeOrientation || (!oriented.rotation && !oriented.flip)) {
+          controller.enqueue(frame);
+          counts.written++;
+          return;
+        }
+        let bitmap: ImageBitmap | undefined;
+        try {
+          // VideoFrame display dimensions already include quarter-turn rotation.
+          bitmap = await createImageBitmap(frame, {
+            resizeWidth: frame.displayWidth, resizeHeight: frame.displayHeight,
+          });
+          const next = new VideoFrame(bitmap, { timestamp: frame.timestamp, ...(frame.duration === null ? {} : { duration: frame.duration }) });
+          try { controller.enqueue(next); } catch (error) { next.close(); throw error; }
+          counts.written++;
+        } finally { bitmap?.close(); frame.close(); }
+      },
+    }), { signal: abort.signal }).pipeTo(track.writable, { signal: abort.signal }))
     .catch((error) => {
       if (!abort.signal.aborted) debugError("capture", "sender-frame-isolation-failed", error);
     }).finally(() => {
@@ -80,6 +91,20 @@ export function cloneSenderVideoTrack(
       if (!abort.signal.aborted) onEnded(track);
     });
   return track;
+}
+
+/** Pipe counters of an isolated sender track; null when it has no isolation pipe. */
+export function senderFramePipe(track: MediaStreamTrack): SenderFramePipeCounts | null {
+  const counts = inputs.get(track)?.counts;
+  return counts ? { ...counts } : null;
+}
+
+/** Diagnostic sample of a sender's capture input and its isolation pipe. */
+export function debugSenderInput(track: MediaStreamTrack, details: object): void {
+  const pipe = senderFramePipe(track);
+  debugTrack(senderCaptureTrack(track), {
+    ...details, role: "sender-input", senderTrackId: track.id, ...(pipe ? { framePipe: pipe } : {}),
+  });
 }
 
 /** Capture settings belong to the input, before sender-owned adaptation. */

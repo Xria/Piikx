@@ -6,7 +6,7 @@ import { waitForConnectionOperation } from "./connection-operation";
 import type { BrowserEncodingPool, BrowserPooledSender } from "../media/browser-encoding-pool";
 import { BrowserEncodingOutput, encodedStreams, supportsBrowserEncoding } from "../media/browser-encoding-output";
 import { debugError, debugEvent } from "../lib/debug";
-import { debugTrack, observeDebugConnection } from "../lib/debug-webrtc";
+import { observeDebugConnection } from "../lib/debug-webrtc";
 import {
   applyVideoCaptureProfile,
   configureAudioSender,
@@ -21,7 +21,7 @@ import {
   type AudioSenderParameterReadback,
   type QualityProfile,
 } from "../media/quality";
-import { cloneSenderVideoTrack, senderCaptureTrack, stopSenderVideoTrack } from "../media/sender-video-track";
+import { cloneSenderVideoTrack, debugSenderInput, stopSenderVideoTrack } from "../media/sender-video-track";
 import { retireSenderQualityEvidence } from "../media/sender-quality-evidence";
 import { EMPTY_METRICS, type PeerSnapshot } from "../types";
 import {
@@ -845,9 +845,7 @@ export class HostPeer {
         },
       ));
       const capture = captureMetrics(captureTrack);
-      debugTrack(senderCaptureTrack(captureTrack), {
-        connectionId: this.connectionId, event: "sample", role: "sender-input", senderTrackId: captureTrack.id,
-      });
+      debugSenderInput(captureTrack, { connectionId: this.connectionId, event: "sample" });
       const metrics = { ...(await metricsPromise), ...capture };
       if (
         this.disposed ||
