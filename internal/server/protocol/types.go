@@ -170,6 +170,7 @@ type RoutePolicy struct {
 	PeerOnly             bool `json:"peerOnly"`
 	TopologyOptimization bool `json:"topologyOptimization"`
 	NatPrediction        bool `json:"natPrediction"`
+	SfuOnly              bool `json:"sfuOnly,omitempty"`
 	// Relay names the Agora relay a Host chose for the share's SFU picture
 	// (private ADR-P0001). Omission defaults to the embedded server relay.
 	Relay string `json:"relay,omitempty"`
@@ -195,8 +196,11 @@ func (v *RoutePolicy) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
-	if err := present.optional("relay"); err != nil {
+	if err := present.optional("relay", "sfuOnly"); err != nil {
 		return err
+	}
+	if v.PeerOnly && v.SfuOnly {
+		return fmt.Errorf("routePolicy cannot set both peerOnly and sfuOnly")
 	}
 	if present.has("relay") && v.Relay != RelayServer && !v.AgoraRelay() {
 		return fmt.Errorf("unknown relay %q", v.Relay)

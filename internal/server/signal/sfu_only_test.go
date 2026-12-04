@@ -27,8 +27,9 @@ func TestSFUOnlyRejectsPeerOnlyBeforeAcquiringShareAuthority(t *testing.T) {
 		"routePolicy": policy})
 	expectMatch(t, host.next("sharing-start-failed").raw, `{"code":"FORBIDDEN"}`)
 	policy.PeerOnly = false
+	policy.Relay = protocol.RelayAgoraEconomy
 	host.sendJSON(map[string]any{"type": "start-sharing", "shareGeneration": "sfu_only_share_generation",
 		"routePolicy": policy})
 	expectMatch(t, host.next("sharing-started").raw,
-		`{"routePolicy":{"peerOnly":false,"topologyOptimization":false,"natPrediction":false}}`)
+		`{"routePolicy":{"peerOnly":false,"sfuOnly":true,"topologyOptimization":false,"natPrediction":false,"relay":"server"}}`)
 }

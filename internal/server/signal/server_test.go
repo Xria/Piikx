@@ -1380,8 +1380,12 @@ func expectTrue(t *testing.T, name string, condition bool) {
 
 func TestSignalEchoesExactPerShareRoutePolicyAuthority(t *testing.T) {
 	for _, sfuEnabled := range []bool{false, true} {
-		for _, peerOnly := range []bool{false, true} {
-			t.Run(fmt.Sprintf("sfu=%t/peerOnly=%t", sfuEnabled, peerOnly), func(t *testing.T) {
+		for _, requested := range []protocol.RoutePolicy{
+			{TopologyOptimization: true, NatPrediction: true},
+			{PeerOnly: true, TopologyOptimization: true, NatPrediction: true},
+			{SfuOnly: true, TopologyOptimization: true, NatPrediction: true},
+		} {
+			t.Run(fmt.Sprintf("sfu=%t/peerOnly=%t/sfuOnly=%t", sfuEnabled, requested.PeerOnly, requested.SfuOnly), func(t *testing.T) {
 				options := harnessOptions{natPredictionEnabled: true}
 				if sfuEnabled {
 					options.sfu = &SfuFallback{
@@ -1396,17 +1400,23 @@ func TestSignalEchoesExactPerShareRoutePolicyAuthority(t *testing.T) {
 					t.Fatalf("waiting policy: %+v", waiting.RoutePolicy)
 				}
 				host := openClient(t, h)
-				requested := protocol.RoutePolicy{PeerOnly: peerOnly, TopologyOptimization: true, NatPrediction: true}
 				expected := requested
-				expected.PeerOnly = !sfuEnabled || peerOnly
+				if !sfuEnabled || requested.PeerOnly {
+					expected.PeerOnly, expected.SfuOnly, expected.Relay = true, false, protocol.RelayServer
+				} else if requested.SfuOnly {
+					expected.TopologyOptimization, expected.NatPrediction = false, false
+				}
 				authenticated := authenticate(t, host, h.room, protocol.RoleHost, "route-policy-host", 1,
 					"route_policy_share_generation_12345678", presenceOptions{routePolicy: &requested})
 				if authenticated.RoutePolicy != expected {
 					t.Fatalf("routePolicy: %+v; want %+v", authenticated.RoutePolicy, expected)
 				}
 				expectTrue(t, "sfuStandbyUrl must be absent", !hasKey(t, authenticated.raw, "sfuStandbyUrl"))
-				expectEqual(t, viewer.next("route-policy").raw, fmt.Sprintf(
-					`{"type":"route-policy","shareGeneration":"route_policy_share_generation_12345678","routePolicy":{"peerOnly":%t,"topologyOptimization":true,"natPrediction":true}}`, expected.PeerOnly))
+				message, err := protocol.DecodeServerMessage(viewer.next("route-policy").raw)
+				if err != nil || message != (protocol.RoutePolicyMessage{Type: "route-policy",
+					ShareGeneration: "route_policy_share_generation_12345678", RoutePolicy: expected}) {
+					t.Fatalf("broadcast policy = %+v, %v; want %+v", message, err, expected)
+				}
 			})
 		}
 	}
@@ -1427,6 +1437,7 @@ func TestSignalBroadcastsConfiguredNatPredictionInLightweightRooms(t *testing.T)
 	hostAuth := authenticate(t, host, h.room, protocol.RoleHost, "ordinary-nat-host", -1,
 		"ordinary_nat_share_generation_12345678", presenceOptions{routePolicy: &routePolicy})
 	routePolicy.PeerOnly = true
+	routePolicy.Relay = protocol.RelayServer
 	if hostAuth.RoutePolicy != routePolicy {
 		t.Fatalf("routePolicy: %+v", hostAuth.RoutePolicy)
 	}

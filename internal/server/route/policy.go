@@ -6,14 +6,17 @@ import "github.com/TNTcraftHIM/Piik/internal/server/protocol"
 // retained room controller. Existing routes stay physical while the ordinary
 // operation proves their replacement; disallowed routes cannot attach video.
 func (c *Controller) SetRoutePolicy(policy protocol.RoutePolicy, nowMs int64) []*Resource {
-	sfuEnabled := !policy.PeerOnly
-	if c.sfuEnabled == sfuEnabled && c.qualityConvergenceEnabled == policy.TopologyOptimization &&
-		c.natPredictionEnabled == policy.NatPrediction {
+	sfuEnabled := !policy.PeerOnly || c.siteSfuOnly
+	sfuOnly := c.siteSfuOnly || (sfuEnabled && policy.SfuOnly)
+	qualityConvergence := policy.TopologyOptimization && !sfuOnly
+	natPrediction := policy.NatPrediction && !sfuOnly
+	if c.sfuEnabled == sfuEnabled && c.sfuOnly == sfuOnly &&
+		c.qualityConvergenceEnabled == qualityConvergence && c.natPredictionEnabled == natPrediction {
 		return nil
 	}
 	released := c.abortOperation(&nowMs, RejectionAborted)
-	c.sfuEnabled, c.qualityConvergenceEnabled, c.natPredictionEnabled =
-		sfuEnabled, policy.TopologyOptimization, policy.NatPrediction
+	c.sfuEnabled, c.sfuOnly = sfuEnabled, sfuOnly
+	c.qualityConvergenceEnabled, c.natPredictionEnabled = qualityConvergence, natPrediction
 	for _, current := range c.participants.Values() {
 		if current.role != protocol.RoleViewer {
 			continue

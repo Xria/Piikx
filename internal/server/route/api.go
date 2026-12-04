@@ -473,21 +473,20 @@ type Options struct {
 	EndpointMediaCopyCapacity int
 	OperationTimeoutMs        int64
 	SfuEnabled                bool
-	SfuOnly                   bool
+	SfuOnly                   bool // Site-wide requirement.
+	ShareSfuOnly              bool
 	QualityConvergenceEnabled bool
 	NatPredictionEnabled      bool
 }
 
 // Controller never locks: the caller holds signal.Server.mu around every call.
 type Controller struct {
-	// hostPeerID is its own mutable field because RebindHostIdentity
-	// reassigns it; the other
-	// options are copied once and never change.
 	hostPeerID                string
 	debugRoomID               string
 	debugLog                  func(string, ...any)
 	endpointMediaCopyCapacity int
 	operationTimeoutMs        int64
+	siteSfuOnly               bool // Fixed for the controller's lifetime.
 	sfuEnabled                bool
 	sfuOnly                   bool
 	qualityConvergenceEnabled bool

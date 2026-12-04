@@ -223,7 +223,7 @@ func (s *Server) syncVoiceDemand(roomID string) {
 		return
 	}
 	participant := routeParticipant(hostSession, hostSession.authenticated)
-	policy := s.routePolicyOf(roomID)
+	policy := s.effectiveRoutePolicyOf(roomID)
 	participant.routePolicy = &policy
 	s.router.connectParticipant(participant)
 	generation := s.activeHostShareGeneration(roomID)

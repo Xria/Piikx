@@ -211,6 +211,8 @@ export function ControlsPreview() {
                 note={t("host.advanced.route.topoHint")} hint="hint-topology" />
               <SwitchItem checked={false} disabled onChange={notify} label={t("host.advanced.route.peerOnly")}
                 note={t("host.advanced.route.peerOnlyHint")} hint="hint-route-p2p" />
+              <SwitchItem checked={false} disabled onChange={notify} label={t("host.advanced.route.forceRelay")}
+                note={t("host.advanced.route.forceRelayHint")} hint="hint-route-sfu" />
             </div>
           }
         />

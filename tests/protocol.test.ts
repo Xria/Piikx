@@ -121,6 +121,13 @@ it("validates the optional Agora route policy, SFU credentials and quota notific
   expect(serverMessageSchema.safeParse({ ...quota, exhausted: "true" }).success).toBe(false);
 });
 
+it("accepts an optional SFU-only share policy and rejects conflicting policies", () => {
+  const policy = { ...DEFAULT_ROUTE_POLICY, sfuOnly: true };
+  expect(routePolicySchema.parse(policy)).toEqual(policy);
+  expect(routePolicySchema.safeParse({ ...policy, peerOnly: true }).success).toBe(false);
+  expect(routePolicySchema.safeParse({ ...policy, sfuOnly: null }).success).toBe(false);
+});
+
 it("validates opt-in capacity settings without changing legacy messages", () => {
   const base = { type: "set-relay-volunteer", enabled: true, capacity: 0 };
   expect(clientMessageSchema.parse(base)).toEqual(base);

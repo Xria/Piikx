@@ -31,14 +31,18 @@ The page advertises this site policy and prevents inapplicable P2P choices.
 
 ## Per-Share Route Policy
 
-On a P2P-first site, the Host chooses privacy and topology preferences before
-sharing. The server-validated route policy remains fixed for that share generation:
+On a P2P-first site, the Host chooses routing preferences before sharing. The
+requested route policy remains fixed for that share generation:
 
 - when SFU is available, default hybrid mode keeps P2P first and permits the
   bounded SFU suffix;
 - peer-only mode excludes SFU publication, subscription, bootstrap, and quality
   candidates, while retaining the same bounded Peer graph and clear exhausted
-  failure; and
+  failure;
+- when SFU is available, Force Relay (`RoutePolicy.sfuOnly`) sends Viewers
+  directly through the chosen relay. It is mutually exclusive with peer-only
+  mode and disables topology convergence and NAT traversal enhancement.
+  Force Relay defaults off on each page load;
 - native-edge topology convergence is enabled by default. The Host may disable
   it before sharing; when disabled, quality evidence stays diagnostic and
   availability routing is unchanged;
@@ -68,8 +72,9 @@ sharing. The server-validated route policy remains fixed for that share generati
   [ADR-0009](../adr/0009-optional-nat-prediction.md) owns the bounded behavior
   and evidence boundary.
 
-These are route-policy gates, not new routing algorithms. Changing any
-policy requires stopping the current share and starting another generation.
+The Host changes routing preferences by stopping the current share and starting
+another generation. [Agora quota exhaustion](#sfu-fallback) can change the
+effective policy during a share.
 Voice can establish the room graph before a picture share, using the site's
 default route policy. Starting a share applies its Host-selected policy to that
 same room controller; voice has no separate policy or route planner.
@@ -78,7 +83,7 @@ same room controller; voice has no separate policy or route planner.
 
 A capable Site offers `auto | p2p | sfu` for the current viewing session.
 Auto keeps ordinary P2P-first routing; the other choices allow only that kind of
-incoming hop. Host peer-only and site SFU-only policy take precedence. A choice
+incoming hop. Host and site route policies take precedence. A choice
 does not change room privacy: a P2P parent may itself receive through SFU.
 The server acknowledges the choice and reuses the same bounded serial operation,
 capacity ledger and first-frame commit. Existing media remains during permitted
@@ -324,10 +329,10 @@ Host, with independently admitted Viewer subscriptions. The controller may
 create it through the same bounded transition when Host capacity is occupied.
 No Viewer creates a second publication.
 
-When a private Hosted site enables Agora, the Host can choose it before sharing
-to carry SFU picture edges for availability fallback. Exhausting the monthly
-quota retires the Agora publication and returns the share to P2P. Remote input
-is unavailable over Agora edges. See [Private ADR-P0001](../private/adr/p0001-agora-rtc-sfu-video.zh-CN.md).
+On sites with Agora enabled, the Host can choose an Agora relay for fallback or
+Force Relay. Exhausting the monthly quota immediately retires the Agora
+publication and makes the share P2P-only in either mode. Remote input is
+unavailable over Agora edges. See [Private ADR-P0001](../private/adr/p0001-agora-rtc-sfu-video.zh-CN.md).
 
 Embedded SFU offer/answer, ICE and output demand use the existing authenticated room
 WebSocket. The server binds each physical connection to the current participant,

@@ -397,7 +397,8 @@ export function HostPage({
   const [routePolicy, setRoutePolicy] = useState<RoutePolicy>(
     () => ({
       ...DEFAULT_ROUTE_POLICY,
-      peerOnly: !sfuAvailable,
+      peerOnly: !sfuAvailable && !sfuOnly,
+      sfuOnly,
       topologyOptimization: !sfuOnly,
       natPrediction: natPredictionAvailable && !sfuOnly,
     }),
@@ -654,6 +655,7 @@ export function HostPage({
   const qualityPreferenceEditedRef = useRef(false);
   const pendingAppQualityPreferenceRef = useRef<QualitySettings | null>(null);
   const routePolicyRef = useRef<RoutePolicy>(routePolicy);
+  const routePolicyDraftRef = useRef<RoutePolicy | null>(null);
   const advancedQualityRef = useRef<QualitySettings>(advancedQuality);
   const videoCodecModeRef = useRef<BrowserVideoCodecMode>(videoCodecMode);
   const roomMutationRef = useRef<object | null>(null);
@@ -946,6 +948,10 @@ export function HostPage({
 
   function disposeResources(notifyServer: boolean, keepRoomSession = false): void {
     setAgoraQuotaExhausted(false);
+    if (routePolicyDraftRef.current) {
+      applyRoutePolicy(routePolicyDraftRef.current);
+      routePolicyDraftRef.current = null;
+    }
     closeCaptureSourcePicker();
     sharingPauseOperationRef.current = null;
     sourceSwitchRef.current = null;
@@ -1891,13 +1897,19 @@ export function HostPage({
     setResolvedVideoCodec(null);
   }
 
-  function changeRoutePolicy(patch: Partial<Pick<RoutePolicy, "peerOnly" | "topologyOptimization">>): void {
+  function changeRoutePolicy(patch: Partial<Pick<RoutePolicy, "peerOnly" | "sfuOnly" | "topologyOptimization">>): void {
     if (phase === "starting" || phase === "live") {
       return;
     }
     const next = { ...routePolicyRef.current, ...patch };
-    routePolicyRef.current = next;
-    setRoutePolicy(next);
+    if (patch.sfuOnly === true) next.peerOnly = false;
+    if (patch.peerOnly === true) next.sfuOnly = false;
+    applyRoutePolicy(next);
+  }
+
+  function applyRoutePolicy(policy: RoutePolicy): void {
+    routePolicyRef.current = policy;
+    setRoutePolicy(policy);
   }
 
   function changeHostRelay(relay: RouteRelay): void {
@@ -1908,10 +1920,15 @@ export function HostPage({
   }
 
   function shareRoutePolicy(): RoutePolicy {
-    const { peerOnly, topologyOptimization, natPrediction } = routePolicyRef.current;
+    const policy = routePolicyRef.current;
+    const peerOnly = !sfuOnly && (!sfuAvailable || policy.peerOnly);
+    const forceRelay = sfuOnly || (sfuAvailable && !peerOnly && policy.sfuOnly === true);
     const relay = hostRelayRef.current;
     return {
-      peerOnly, topologyOptimization, natPrediction,
+      peerOnly,
+      topologyOptimization: policy.topologyOptimization && !forceRelay,
+      natPrediction: policy.natPrediction && !forceRelay,
+      ...(forceRelay ? { sfuOnly: true } : {}),
       ...(agoraRelayAvailable && !sfuOnly && !peerOnly && relay !== "server" ? { relay } : {}),
     };
   }
@@ -2621,8 +2638,7 @@ export function HostPage({
     }
     if (message.type === "authenticated" && message.role === "host") {
       discardPreparedHostChild();
-      routePolicyRef.current = { ...message.routePolicy };
-      setRoutePolicy({ ...message.routePolicy });
+      applyRoutePolicy(message.routePolicy);
       const currentQualitySettings =
         pendingQualitySettings ?? message.qualitySettings;
       activeRouteRevisionRef.current = message.routeRevision;
@@ -2669,8 +2685,7 @@ export function HostPage({
     if (message.type === "sharing-started") {
       if (message.shareGeneration !== shareGenerationRef.current) return;
       serverShareGenerationRef.current = message.shareGeneration;
-      routePolicyRef.current = { ...message.routePolicy };
-      setRoutePolicy({ ...message.routePolicy });
+      applyRoutePolicy(message.routePolicy);
       commitQuality(message.qualitySettings);
       activeRouteRevisionRef.current = message.routeRevision;
       sharingPausedRef.current = message.paused;
@@ -2684,6 +2699,10 @@ export function HostPage({
           assignment: message.routeAssignment,
         })
         .then(() => syncHostSfuQualityWarning(route, generation));
+      return;
+    }
+    if (message.type === "route-policy") {
+      if (message.shareGeneration === shareGenerationRef.current) applyRoutePolicy(message.routePolicy);
       return;
     }
     if (message.type === "pause-sharing-source") {
@@ -3058,6 +3077,7 @@ export function HostPage({
     generationRef.current = generation;
     activeGenerationRef.current = generation;
     shareGenerationRef.current = shareGeneration;
+    routePolicyDraftRef.current = routePolicyRef.current;
     closeCaptureSourcePicker();
     setNoticeValue(null);
     setCopiedRoomLink(null);
@@ -4440,8 +4460,8 @@ export function HostPage({
                   hint="hint-route-sfu"
                 /> : <>
                   <SwitchItem
-                    checked={routePolicy.topologyOptimization}
-                    disabled={phase === "starting" || phase === "live"}
+                    checked={routePolicy.topologyOptimization && !routePolicy.sfuOnly}
+                    disabled={phase === "starting" || phase === "live" || routePolicy.sfuOnly === true}
                     onChange={(checked) =>
                       changeRoutePolicy({ topologyOptimization: checked })
                     }
@@ -4466,6 +4486,16 @@ export function HostPage({
                     )}
                     hint={sfuAvailable ? "hint-route-p2p" : "hint-route-p2p-required"}
                   />
+                  {sfuAvailable && <SwitchItem
+                    checked={routePolicy.sfuOnly === true}
+                    disabled={phase === "starting" || phase === "live"}
+                    onChange={(checked) => changeRoutePolicy({ sfuOnly: checked })}
+                    label={t("host.advanced.route.forceRelay")}
+                    note={t(agoraRelayAvailable && hostRelay !== "server"
+                      ? "host.advanced.route.forceRelayAgoraHint"
+                      : "host.advanced.route.forceRelayHint")}
+                    hint="hint-route-sfu"
+                  />}
                 </>}
               </div>
               {canChooseRelay && <div className="lr-door-group">

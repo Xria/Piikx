@@ -25,7 +25,7 @@ import { hostActionErrorKey, hostServerErrorKey, hostFailureCode, isCapturePermi
 import { say, setCopy } from "../src/client/ui/copy";
 import { nativeRelayCapacity } from "../src/client/native/wire";
 import { relayPhysicalCapacity } from "../src/client/media/relay-capability";
-import { MAX_VIEWERS_PER_ROOM_LIMIT } from "../src/shared/protocol";
+import { MAX_VIEWERS_PER_ROOM_LIMIT, type RoutePolicy } from "../src/shared/protocol";
 
 // Exercise the actual page owners without mounting capture hardware or a Browser.
 const source = ts.createSourceFile("HostPage.tsx", readFileSync(
@@ -37,7 +37,7 @@ const owners = new Set(["changeQuality", "commitQuality", "rememberQuality", "lo
   "createNativePreview", "failNativePreview", "reconnectNativePreview", "reportHostChildFailure", "hostChildIsAssigned", "prepareHostChild",
   "connectNativeClient", "handleNativeClientClosed", "releaseUnusedNativeClient", "closeCaptureSourcePicker",
   "openCaptureSourcePicker", "startBrowserShareFromPicker", "startNativeShareFromPicker",
-  "changeShareVolume", "startSharing", "connectRoomSignal", "shareRoutePolicy", "createReplacementRoom", "beginRoomMutation", "finishRoomMutation", "setCaptureError", "toggleSharingPause",
+  "changeShareVolume", "startSharing", "connectRoomSignal", "shareRoutePolicy", "changeRoutePolicy", "applyRoutePolicy", "createReplacementRoom", "beginRoomMutation", "finishRoomMutation", "setCaptureError", "toggleSharingPause",
   "startPeer", "reconcileHostChildren", "setNotice", "setNoticeKey", "setStatusNotice", "setNoticeError", "setNoticeErrorKey", "endSharing", "disposeResources", "hostTerminationKey", "copyRoomLink", "isCurrentRoomAuthority",
   "handleRoomAccessFailure", "replaceCurrentRoom", "forgetRoom", "endRoomSession", "endNativeSharing", "readableError", "confirmNativePermission", "updateHostRelayCapacity"]);
 
@@ -148,7 +148,8 @@ function fixture(launchedByClient = true, nativeConnected = true) {
     setStream: vi.fn(),
     nativePreviewTailRef: ref(Promise.resolve()), setSourceSwitch: vi.fn(),
     invalidateSenderQualityEvidence: vi.fn(), routePolicyRef: ref({ peerOnly: false, topologyOptimization: false, natPrediction: false }),
-    agoraRelayAvailable: false, sfuOnly: false, hostRelayRef: ref("server"),
+    routePolicyDraftRef: ref<RoutePolicy | null>(null),
+    agoraRelayAvailable: false, sfuAvailable: true, sfuOnly: false, hostRelayRef: ref("server"),
     setHostRelay: vi.fn(), setAgoraQuotaExhausted: vi.fn(), setHostSfuQualityWarning: vi.fn(),
     sourceSwitchNotice: () => "source-switch-result", hostPeerIdRef: ref(null), endpointMediaCopyCapacityRef: ref(2),
     creationProfileRef: ref({ roomPassword: null }), saveCreationProfile: vi.fn(), setCreationProfile: vi.fn(),
@@ -201,6 +202,42 @@ function fixture(launchedByClient = true, nativeConnected = true) {
     switchSource: () => context.switchNativeSource(client, {}, false, {}),
   };
 }
+
+it("locks Force Relay into the share policy while keeping the chosen relay", () => {
+  const host = fixture();
+  host.context.phase = "idle";
+  host.context.agoraRelayAvailable = true;
+  host.hostRelayRef.current = "agora-economy";
+  host.routePolicyRef.current = { peerOnly: true, topologyOptimization: true, natPrediction: true };
+
+  host.context.changeRoutePolicy({ sfuOnly: true });
+  expect(host.context.shareRoutePolicy()).toEqual({
+    peerOnly: false, sfuOnly: true, topologyOptimization: false, natPrediction: false, relay: "agora-economy",
+  });
+  host.context.phase = "starting";
+  host.context.changeRoutePolicy({ peerOnly: true });
+  expect(host.context.shareRoutePolicy().sfuOnly).toBe(true);
+  host.context.phase = "idle";
+  host.context.changeRoutePolicy({ peerOnly: true });
+  expect(host.context.shareRoutePolicy()).toEqual({
+    peerOnly: true, topologyOptimization: true, natPrediction: true,
+  });
+  host.context.changeRoutePolicy({ peerOnly: false });
+  expect(host.context.shareRoutePolicy()).not.toHaveProperty("sfuOnly");
+});
+
+it("applies the effective route policy only to the current Host share", () => {
+  const host = fixture();
+  const policy = { peerOnly: false, sfuOnly: true, topologyOptimization: false, natPrediction: false };
+  host.context.handleSignalMessage({ type: "route-policy", shareGeneration: "share", routePolicy: policy }, 1, false, null);
+  expect(host.routePolicyRef.current).toEqual(policy);
+
+  const fallback = { peerOnly: true, topologyOptimization: false, natPrediction: false };
+  host.context.handleSignalMessage({ type: "route-policy", shareGeneration: "old", routePolicy: fallback }, 1, false, null);
+  expect(host.routePolicyRef.current).toEqual(policy);
+  host.context.handleSignalMessage({ type: "route-policy", shareGeneration: "share", routePolicy: fallback }, 1, false, null);
+  expect(host.routePolicyRef.current).toEqual(fallback);
+});
 
 function useRealResourceDisposal(current: ReturnType<typeof fixture>): void {
   current.peersRef.current.clear();

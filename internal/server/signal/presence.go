@@ -187,7 +187,9 @@ func (s *Server) handleDisconnect(sess *session) {
 // stopSharing sends sharing-stopped then host-status to each viewer.
 // The share generation deliberately survives.
 func (s *Server) stopSharing(roomID string) {
+	var restoreRoomPolicy bool
 	if current, ok := s.shares[roomID]; ok {
+		restoreRoomPolicy = current.routePolicy != nil && current.routePolicy.SfuOnly && !s.router.sfuOnly
 		if host, connected := s.store.GetConnectedHost(roomID); connected {
 			if sess := s.sessionsByID[host.SessionID]; sess != nil && sess.authenticated != nil &&
 				sess.authenticated.shareGeneration == current.generation {
@@ -200,6 +202,9 @@ func (s *Server) stopSharing(roomID string) {
 	s.broadcastCoPlayPresence(roomID)
 	s.clearRoomViewerEvidence(roomID)
 	s.router.stopRoom(roomID)
+	if restoreRoomPolicy {
+		s.router.setRoutePolicy(roomID, s.routePolicyOf(roomID))
+	}
 	for _, viewer := range s.store.GetConnectedViewers(roomID) {
 		s.sendToSession(viewer.SessionID, protocol.SharingStoppedMessage{Type: "sharing-stopped"})
 		s.sendToSession(viewer.SessionID, protocol.HostStatusMessage{

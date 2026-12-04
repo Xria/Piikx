@@ -793,8 +793,12 @@ func (r *router) viewerRouteAllowed(roomID string, preference protocol.ViewerRou
 	if rm, ok := r.rooms.Get(roomID); ok && rm.controller != nil {
 		return rm.controller.AllowsViewerRoutePreference(preference)
 	}
-	return (preference != protocol.ViewerRouteSfu || r.sfu != nil) &&
-		(preference != protocol.ViewerRoutePeer || !r.sfuOnly)
+	var policy protocol.RoutePolicy
+	if r.hooks.routePolicy != nil {
+		policy = r.effectiveRoutePolicy(r.hooks.routePolicy(roomID))
+	}
+	return (preference != protocol.ViewerRouteSfu || (r.sfu != nil && (!policy.PeerOnly || r.sfuOnly))) &&
+		(preference != protocol.ViewerRoutePeer || !(r.sfuOnly || policy.SfuOnly))
 }
 
 func (r *router) setViewerRoutePreference(participant authenticatedRouteParticipant, preference protocol.ViewerRoutePreference) {
@@ -1176,6 +1180,7 @@ func (r *router) createController(roomID string, rm *roomRuntime, host authentic
 	if r.sfu != nil && r.sfu.prepareTimeoutMs != 0 {
 		operationTimeoutMs = r.sfu.prepareTimeoutMs
 	}
+	sfuEnabled := r.sfu != nil && (!policy.PeerOnly || r.sfuOnly)
 	rm.controller = route.New(route.Options{
 		HostPeerID:                host.peerID,
 		Revisions:                 rm.revisions,
@@ -1183,10 +1188,11 @@ func (r *router) createController(roomID string, rm *roomRuntime, host authentic
 		DebugLog:                  routeDebugSink(),
 		EndpointMediaCopyCapacity: r.capacity,
 		OperationTimeoutMs:        operationTimeoutMs,
-		SfuEnabled:                r.sfu != nil && !policy.PeerOnly,
+		SfuEnabled:                sfuEnabled,
 		SfuOnly:                   r.sfuOnly,
-		QualityConvergenceEnabled: policy.TopologyOptimization,
-		NatPredictionEnabled:      policy.NatPrediction,
+		ShareSfuOnly:              sfuEnabled && policy.SfuOnly,
+		QualityConvergenceEnabled: policy.TopologyOptimization && !policy.SfuOnly,
+		NatPredictionEnabled:      policy.NatPrediction && !policy.SfuOnly,
 	})
 	if rm.roomMedia {
 		rm.controller.SetVideoPublication(r.videoGeneration(roomID), false, r.now())

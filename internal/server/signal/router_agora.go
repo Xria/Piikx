@@ -22,6 +22,7 @@ func agoraOperationAllowed(reason route.DemandReason) bool {
 func (r *router) effectiveRoutePolicy(policy protocol.RoutePolicy) protocol.RoutePolicy {
 	if policy.AgoraRelay() && (r.sfu == nil || r.sfu.agora == nil || r.sfu.agora.Exhausted()) {
 		policy.PeerOnly = true
+		policy.SfuOnly = false
 	}
 	return policy
 }
@@ -116,8 +117,9 @@ func (r *router) applyAgoraExhaustion(roomID string) {
 		return
 	}
 	controller := rm.controller
-	effective := r.effectiveRoutePolicy(r.hooks.routePolicy(roomID))
+	effective := r.hooks.routePolicy(roomID)
 	effective.PeerOnly = true
+	effective.SfuOnly = false
 	r.setRoutePolicy(roomID, effective)
 	if publication := controller.Publication(); publication != nil && publication.Resource != nil &&
 		r.agoraCarries(resourceFence(publication.Resource), publication.ConnectionID) {

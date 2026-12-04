@@ -131,6 +131,22 @@ func TestAgoraRelayWireContract(t *testing.T) {
 	}
 }
 
+func TestRoutePolicySfuOnlyWireContract(t *testing.T) {
+	want := RoutePolicy{SfuOnly: true, Relay: RelayAgoraEconomy}
+	wire, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got RoutePolicy
+	if err := json.Unmarshal(wire, &got); err != nil || got != want {
+		t.Fatalf("route policy round trip = %+v, %v; want %+v", got, err, want)
+	}
+	err = json.Unmarshal([]byte(`{"peerOnly":true,"topologyOptimization":false,"natPrediction":false,"sfuOnly":true}`), &got)
+	if err == nil || err.Error() != "routePolicy cannot set both peerOnly and sfuOnly" {
+		t.Fatalf("conflicting route policy error = %v", err)
+	}
+}
+
 func TestRelayCapacitySettingsAreExplicitAndOptional(t *testing.T) {
 	for _, sample := range []struct {
 		data  string

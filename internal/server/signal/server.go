@@ -944,7 +944,7 @@ func (s *Server) completeAuthentication(sess *session, request authRequest, part
 	routeParticipant := routeParticipant(sess, authenticated)
 	routeParticipant.routePreference = request.routePreference
 	if participant.Role == protocol.RoleHost && mediaActive {
-		policy := s.routePolicyOf(roomID)
+		policy := s.effectiveRoutePolicyOf(roomID)
 		routeParticipant.routePolicy = &policy
 	}
 	hybridState := hybridAuthenticationState{routeAssignment: emptyAssignment()}
@@ -973,7 +973,7 @@ func (s *Server) completeAuthentication(sess *session, request authRequest, part
 		connectedViewers = s.store.GetConnectedViewers(roomID)
 	}
 	share := s.shares[roomID]
-	routePolicy := s.routePolicyOf(roomID)
+	routePolicy := s.effectiveRoutePolicyOf(roomID)
 
 	qualitySettings := protocol.DefaultQualitySettings
 	if share.qualitySettings != nil {
@@ -1133,20 +1133,12 @@ func (s *Server) settleHostShare(roomID, sessionID string, request authRequest) 
 			})
 		}
 	}
-	if currentGeneration != shareGeneration || share.routePolicy == nil {
+	routePolicyChanged := currentGeneration != shareGeneration || share.routePolicy == nil
+	if routePolicyChanged {
 		share.agoraExhausted = false
 		share.agoraQuotaSessionID = ""
 		routePolicy := s.configuredRoutePolicy(request.routePolicy)
 		share.routePolicy = &routePolicy
-		for _, viewer := range s.store.GetConnectedViewers(roomID) {
-			message := protocol.RoutePolicyMessage{
-				Type:            "route-policy",
-				ShareGeneration: shareGeneration,
-				RoutePolicy:     routePolicy,
-			}
-			// No `has(roomId)` term here, unlike `authenticated`.
-			s.sendToSession(viewer.SessionID, message)
-		}
 	}
 	share.generation = shareGeneration
 	share.pausedGeneration = ""
@@ -1154,6 +1146,9 @@ func (s *Server) settleHostShare(roomID, sessionID string, request authRequest) 
 		share.pausedGeneration = shareGeneration
 	}
 	s.shares[roomID] = share
+	if routePolicyChanged {
+		s.sendViewerRoutePolicy(roomID, s.shareRoutePolicyMessage(roomID))
+	}
 	if currentGeneration != shareGeneration {
 		share.coPlayGrants = nil
 		s.shares[roomID] = share
@@ -1189,13 +1184,8 @@ func (s *Server) connectRouteParticipant(participant authenticatedRouteParticipa
 		}
 	}()
 	if participant.role == protocol.RoleHost && participant.routePolicy != nil {
-		policy := s.router.effectiveRoutePolicy(*participant.routePolicy)
-		if s.shares[participant.roomID].agoraExhausted {
-			policy.PeerOnly = true
-		}
-		participant.routePolicy = &policy
 		if rm, _ := s.router.rooms.Get(participant.roomID); rm != nil && rm.roomMedia && rm.controller != nil {
-			s.router.setRoutePolicy(participant.roomID, policy)
+			s.router.setRoutePolicy(participant.roomID, *participant.routePolicy)
 		}
 	}
 	return s.router.connectParticipant(participant), true
@@ -1206,6 +1196,27 @@ func (s *Server) routePolicyOf(roomID string) protocol.RoutePolicy {
 		return *policy
 	}
 	return s.configuredRoutePolicy(protocol.DefaultRoutePolicy)
+}
+
+func (s *Server) effectiveRoutePolicyOf(roomID string) protocol.RoutePolicy {
+	policy := s.routePolicyOf(roomID)
+	if s.shares[roomID].agoraExhausted {
+		policy.PeerOnly = true
+		policy.SfuOnly = false
+		return policy
+	}
+	return s.router.effectiveRoutePolicy(policy)
+}
+
+func (s *Server) shareRoutePolicyMessage(roomID string) protocol.RoutePolicyMessage {
+	return protocol.RoutePolicyMessage{Type: "route-policy", ShareGeneration: s.shares[roomID].generation,
+		RoutePolicy: s.effectiveRoutePolicyOf(roomID)}
+}
+
+func (s *Server) sendViewerRoutePolicy(roomID string, message protocol.RoutePolicyMessage) {
+	for _, viewer := range s.store.GetConnectedViewers(roomID) {
+		s.sendToSession(viewer.SessionID, message)
+	}
 }
 
 // activeHostShareGeneration is the media truth for a room. The room share
@@ -1232,12 +1243,20 @@ func (s *Server) activeHostShareGeneration(roomID string) string {
 
 // configuredRoutePolicy restricts share preferences to the services this runtime owns.
 func (s *Server) configuredRoutePolicy(policy protocol.RoutePolicy) protocol.RoutePolicy {
-	policy.PeerOnly = s.router.sfu == nil || policy.PeerOnly
-	policy.NatPrediction = s.natPredictionEnabled && !s.router.sfuOnly && policy.NatPrediction
-	policy.TopologyOptimization = !s.router.sfuOnly && policy.TopologyOptimization
-	if policy.AgoraRelay() && (policy.PeerOnly || s.router.sfuOnly || s.router.sfu.agora == nil) {
+	switch {
+	case s.router.sfu == nil || policy.PeerOnly && !s.router.sfuOnly:
+		policy.PeerOnly = true
+		policy.SfuOnly = false
+		policy.Relay = protocol.RelayServer
+	case s.router.sfuOnly:
+		policy.PeerOnly = false
+		policy.SfuOnly = true
+		policy.Relay = protocol.RelayServer
+	case policy.AgoraRelay() && s.router.sfu.agora == nil:
 		policy.Relay = protocol.RelayServer
 	}
+	policy.TopologyOptimization = policy.TopologyOptimization && !policy.SfuOnly
+	policy.NatPrediction = s.natPredictionEnabled && policy.NatPrediction && !policy.SfuOnly
 	return policy
 }
 
@@ -1259,12 +1278,18 @@ func (s *Server) handleAgoraExhaustedLocked() {
 		if share.routePolicy == nil || !share.routePolicy.AgoraRelay() {
 			continue
 		}
+		host, connected := s.store.GetConnectedHost(roomID)
 		newlyExhausted := !share.agoraExhausted
 		if newlyExhausted {
 			share.agoraExhausted = true
 			s.shares[roomID] = share
+			message := s.shareRoutePolicyMessage(roomID)
+			if connected {
+				s.sendToSession(host.SessionID, message)
+			}
+			s.sendViewerRoutePolicy(roomID, message)
 		}
-		if host, connected := s.store.GetConnectedHost(roomID); connected {
+		if connected {
 			s.sendAgoraQuota(s.sessionsByID[host.SessionID], roomID)
 		}
 		if newlyExhausted {
@@ -1549,7 +1574,7 @@ func (s *Server) startSharing(sess *session, authenticated *authenticatedSession
 	shareGeneration := s.settleHostShare(authenticated.roomID, sess.sessionID, request)
 	authenticated.shareGeneration = shareGeneration
 	routeParticipant := routeParticipant(sess, authenticated)
-	policy := s.routePolicyOf(authenticated.roomID)
+	policy := s.effectiveRoutePolicyOf(authenticated.roomID)
 	routeParticipant.routePolicy = &policy
 	routeState, assigned := s.connectRouteParticipant(routeParticipant)
 	if !assigned {
@@ -1568,7 +1593,7 @@ func (s *Server) startSharing(sess *session, authenticated *authenticatedSession
 	s.send(sess, protocol.SharingStartedMessage{
 		Type:            "sharing-started",
 		ShareGeneration: shareGeneration,
-		RoutePolicy:     s.routePolicyOf(authenticated.roomID),
+		RoutePolicy:     s.effectiveRoutePolicyOf(authenticated.roomID),
 		RouteRevision:   protocol.Int(routeState.routeRevision),
 		RouteAssignment: routeState.routeAssignment,
 		QualitySettings: qualitySettings,

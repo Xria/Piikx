@@ -37,6 +37,52 @@ func TestRoomPolicyPeerOnlyRepairsRetainedSfuBeforeVideoAttachment(t *testing.T)
 	noOperation(t, routes.Reconcile(8).Operation)
 }
 
+func TestRoomPolicySfuOnlyMovesRetainedPeerBeforeVideoAttachment(t *testing.T) {
+	routes := newController(2, Options{SfuEnabled: true})
+	addViewer(routes, A, 0, nil)
+	routes.hydrateEdge(A, peerEdge(HOST, "room-a"))
+	routes.SetViewerRoutePreference(A, sessionOf(A), protocol.ViewerRoutePeer, ms(0))
+	routes.SetVideoPublication("", false, 1)
+	routes.SetVoiceListeners([]string{HOST, A}, 2)
+	routes.SetRoutePolicy(protocol.RoutePolicy{SfuOnly: true}, 3)
+	viewer, _ := routes.participants.Get(A)
+	eq(t, viewer.routePreference, protocol.ViewerRouteAuto)
+	eq(t, routes.AllowsViewerRoutePreference(protocol.ViewerRoutePeer), false)
+	routes.SetVideoPublication("relay-only-share", false, 4)
+	op := must(t, routes.Reconcile(5).Operation)
+	eq(t, op.Reason, DemandEdgeUnavailable)
+	eq(t, len(op.Candidates), 1)
+	eq(t, op.Candidates[0].Tuple.Kind, UpstreamSfu)
+	eq(t, edgeOf(t, routes, A).ConnectionID, "room-a")
+	prepared := beginOperation(t, routes, BeginInput{
+		NowMs: 6, ConnectionID: "relay-a", PublicationGeneration: "publication",
+		PublicationConnectionID: "publisher", Reservation: sfuCreate("subscription", "publication"),
+	})
+	guard := guardFor(A, prepared.Current.Revision, "relay-a")
+	settled := routes.CandidateReady(guard, 7, nil, CandidateProof{VideoGeneration: "relay-only-share"})
+	eq(t, settled.Committed, true)
+	eq(t, edgeOf(t, routes, A).Kind, UpstreamSfu)
+	eq(t, edgeOf(t, routes, A).VideoGeneration, "relay-only-share")
+
+	routes.SetRoutePolicy(protocol.RoutePolicy{}, 8)
+	eq(t, routes.AllowsViewerRoutePreference(protocol.ViewerRoutePeer), true)
+}
+
+func TestSfuOnlyDisablesPeerFeaturesAndPreservesSiteRequirement(t *testing.T) {
+	for _, siteSfuOnly := range []bool{false, true} {
+		routes := newController(2, Options{SfuEnabled: true, SfuOnly: siteSfuOnly, ShareSfuOnly: true,
+			QualityConvergenceEnabled: true, NatPredictionEnabled: true})
+		eq(t, routes.AllowsViewerRoutePreference(protocol.ViewerRoutePeer), false)
+		eq(t, routes.qualityConvergenceEnabled, false)
+		eq(t, routes.natPredictionEnabled, false)
+		routes.SetRoutePolicy(protocol.RoutePolicy{PeerOnly: true, TopologyOptimization: true, NatPrediction: true}, 1)
+		eq(t, routes.AllowsViewerRoutePreference(protocol.ViewerRouteSfu), siteSfuOnly)
+		eq(t, routes.AllowsViewerRoutePreference(protocol.ViewerRoutePeer), !siteSfuOnly)
+		eq(t, routes.qualityConvergenceEnabled, !siteSfuOnly)
+		eq(t, routes.natPredictionEnabled, !siteSfuOnly)
+	}
+}
+
 func TestRoomPolicyChangeCancelsOldAttachmentAndSamePolicyDoesNotCancelWork(t *testing.T) {
 	routes := newController(2, Options{SfuEnabled: true})
 	addViewer(routes, A, 0, nil)

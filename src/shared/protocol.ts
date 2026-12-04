@@ -221,9 +221,13 @@ export const routePolicySchema = z
     peerOnly: z.boolean(),
     topologyOptimization: z.boolean(),
     natPrediction: z.boolean(),
+    sfuOnly: z.boolean().optional(),
     relay: routeRelaySchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine(policy => !(policy.peerOnly && policy.sfuOnly), {
+    message: "Route policy cannot enable both peerOnly and sfuOnly",
+  });
 export type RoutePolicy = z.infer<typeof routePolicySchema>;
 export const viewerRoutePreferenceSchema = z.enum(["auto", "p2p", "sfu"]);
 export type ViewerRoutePreference = z.infer<typeof viewerRoutePreferenceSchema>;

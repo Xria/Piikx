@@ -273,6 +273,7 @@ func New(options Options) *Controller {
 	if options.Revisions == nil {
 		options.Revisions = &RevisionSequence{}
 	}
+	sfuOnly := options.SfuOnly || (options.SfuEnabled && options.ShareSfuOnly)
 	c := &Controller{
 		hostPeerID:                      options.HostPeerID,
 		debugRoomID:                     options.DebugRoomID,
@@ -280,9 +281,10 @@ func New(options Options) *Controller {
 		endpointMediaCopyCapacity:       options.EndpointMediaCopyCapacity,
 		operationTimeoutMs:              options.OperationTimeoutMs,
 		sfuEnabled:                      options.SfuEnabled,
-		sfuOnly:                         options.SfuOnly,
-		qualityConvergenceEnabled:       options.QualityConvergenceEnabled && !options.SfuOnly,
-		natPredictionEnabled:            options.NatPredictionEnabled && !options.SfuOnly,
+		siteSfuOnly:                     options.SfuOnly,
+		sfuOnly:                         sfuOnly,
+		qualityConvergenceEnabled:       options.QualityConvergenceEnabled && !sfuOnly,
+		natPredictionEnabled:            options.NatPredictionEnabled && !sfuOnly,
 		revisions:                       options.Revisions,
 		routeTimings:                    make(map[string]*routeTimingRecord),
 		qualityObservations:             make(map[string]*routeQualityObservation),
@@ -295,8 +297,8 @@ func New(options Options) *Controller {
 		"endpointCapacity", options.EndpointMediaCopyCapacity,
 		"operationTimeoutMs", options.OperationTimeoutMs,
 		"sfuEnabled", options.SfuEnabled,
-		"sfuOnly", options.SfuOnly,
-		"qualityConvergenceEnabled", options.QualityConvergenceEnabled)
+		"sfuOnly", c.sfuOnly,
+		"qualityConvergenceEnabled", c.qualityConvergenceEnabled)
 	return c
 }
 

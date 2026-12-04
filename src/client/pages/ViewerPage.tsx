@@ -306,6 +306,7 @@ export function ViewerPage({
   const [relayVolunteerLimits, setRelayVolunteerLimits] = useState(() => relayVolunteerLimit(null, MAX_ENDPOINT_MEDIA_CHILDREN, MAX_VIEWERS_PER_ROOM_LIMIT));
   const requestRelayVolunteerRef = useRef<((enabled: boolean, capacity?: number) => void) | null>(null);
   const [peerOnly, setPeerOnly] = useState(false);
+  const [shareSfuOnly, setShareSfuOnly] = useState(false);
   useEffect(() => {
     if (signalStatus !== "connected") {
       setRoutePreferencePending(false);
@@ -734,7 +735,8 @@ export function ViewerPage({
       }
       if (active && capabilities.viewerRouteSelection) {
         const saved = readRoomPreferences().routePreference;
-        const allowed = saved === "sfu" ? capabilities.sfu : saved !== "p2p" || !capabilities.sfuOnly;
+        const allowed = saved === "sfu" ? capabilities.sfu && !currentRoutePolicy.peerOnly
+          : saved !== "p2p" || !(capabilities.sfuOnly || currentRoutePolicy.sfuOnly);
         signal.enableViewerRouteSelection(allowed ? saved : "auto");
         setRouteOptions({ sfu: capabilities.sfu, sfuOnly: capabilities.sfuOnly === true });
       }
@@ -1649,6 +1651,7 @@ export function ViewerPage({
           message.viewerAuthorizationGeneration;
         currentRoutePolicy = message.routePolicy;
         setPeerOnly(message.routePolicy.peerOnly);
+        setShareSfuOnly(message.routePolicy.sfuOnly === true);
         const nextRouteRevision = message.routeRevision;
         if (nextRouteRevision !== currentRouteRevision) {
           relayChildEvidenceStore.clear();
@@ -1821,6 +1824,7 @@ export function ViewerPage({
           currentShareGeneration = message.shareGeneration;
           currentRoutePolicy = message.routePolicy;
           setPeerOnly(message.routePolicy.peerOnly);
+          setShareSfuOnly(message.routePolicy.sfuOnly === true);
         }
         return;
       }
@@ -1931,6 +1935,8 @@ export function ViewerPage({
         pendingRouteConnection = null;
         currentShareGeneration = null;
         currentRoutePolicy = DEFAULT_ROUTE_POLICY;
+        setPeerOnly(false);
+        setShareSfuOnly(false);
         setAssignedRoute(null);
         currentHostPaused = false;
         clearViewerSfuRoute();
@@ -2407,7 +2413,7 @@ export function ViewerPage({
                 } : undefined,
                 route: routeOptions ? {
                   preference: routePreference, sfuAvailable: routeOptions.sfu && !peerOnly,
-                  sfuOnly: routeOptions.sfuOnly, peerOnly,
+                  sfuOnly: routeOptions.sfuOnly || shareSfuOnly, peerOnly,
                   disabled: signalStatus !== "connected" || routePreferencePending,
                   rejected: routePreferenceRejected,
                   onChange: preference => {

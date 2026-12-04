@@ -73,14 +73,12 @@ func TestAgoraCarrierSelectionAndRenewal(t *testing.T) {
 			h := newRouterHarness(t, routerHarnessOptions{capacity: 2, withSfu: true})
 			defer h.close()
 			relay, advance := signalTestAgora(t, h.media.FakeMedia, 100, false, nil)
-			policy := protocol.RoutePolicy{Relay: tt.relay}
+			policy := protocol.RoutePolicy{Relay: tt.relay, SfuOnly: true}
 			h.router.hooks.routePolicy = func(string) protocol.RoutePolicy { return policy }
 			h.router.sfu.media, h.router.sfu.agora = relay, relay
 			created := h.createRoom()
 			host := h.connectHost(created, &policy, "", "")
 			viewer := h.connectViewer(created, "first")
-			preference := protocol.ViewerRouteSfu
-			viewer.routePreference = &preference
 			h.complete(host)
 			h.complete(viewer)
 			prep := h.waitPreparedTransport(viewer.sessionID, "sfu")
@@ -138,7 +136,6 @@ func TestAgoraCarrierSelectionAndRenewal(t *testing.T) {
 			h.settle()
 			h.locked(func() { policy.Relay = protocol.RelayServer })
 			second := h.connectViewer(created, "second")
-			second.routePreference = &preference
 			h.complete(second)
 			secondPrep := h.waitPreparedTransport(second.sessionID, "sfu")
 			secondConfig := lastAgoraTestConfig(t, h.messages(second.sessionID))
@@ -284,8 +281,17 @@ func expectAgoraQuota(t *testing.T, host *testClient) {
 }
 
 func TestAgoraMidShareExhaustionRetiresVideoAndReplans(t *testing.T) {
-	for _, mode := range []string{"standard", "room media", "P2P unavailable"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tt := range []struct {
+		name                    string
+		roomMedia, noP2P, force bool
+	}{
+		{name: "standard"},
+		{name: "room media", roomMedia: true},
+		{name: "P2P unavailable", noP2P: true},
+		{name: "force relay", force: true},
+		{name: "force relay with room media", roomMedia: true, force: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			var signaling atomic.Pointer[Server]
 			relay, advance := signalTestAgora(t, sfutest.New(), 1, false, func() {
 				if s := signaling.Load(); s != nil {
@@ -297,19 +303,32 @@ func TestAgoraMidShareExhaustionRetiresVideoAndReplans(t *testing.T) {
 			signaling.Store(h.server)
 			host, viewer := openClient(t, h), openClient(t, h)
 			policy := protocol.RoutePolicy{Relay: protocol.RelayAgoraRealtime}
-			authenticate(t, host, h.room, protocol.RoleHost, "agora_exhaustion_host", 2, testShareGeneration, presenceOptions{routePolicy: &policy})
-			if mode == "room media" {
+			preference := protocol.ViewerRouteSfu
+			if tt.force {
+				policy.SfuOnly = true
+				policy.Relay = protocol.RelayAgoraEconomy
+				preference = protocol.ViewerRouteAuto
+			}
+			if auth := authenticate(t, host, h.room, protocol.RoleHost, "agora_exhaustion_host", 2, testShareGeneration,
+				presenceOptions{routePolicy: &policy}); auth.RoutePolicy != policy {
+				t.Fatalf("authenticated policy = %+v; want %+v", auth.RoutePolicy, policy)
+			}
+			if tt.roomMedia {
 				h.locked(func() {
 					rm, _ := h.server.router.rooms.Get(h.room.RoomID)
 					rm.roomMedia, rm.mediaGeneration = true, "room_media_12345678"
 					rm.controller.SetVideoPublication(testShareGeneration, false, h.server.now())
 				})
 			}
-			preference := protocol.ViewerRouteSfu
 			viewerID := authenticate(t, viewer, h.room, protocol.RoleViewer, "agora_exhaustion_viewer", 0, "", presenceOptions{routePreference: &preference})
+			if tt.force {
+				expectMatch(t, viewer.next("viewer-route-preference").raw, `{"preference":"auto","accepted":true}`)
+				viewer.sendJSON(map[string]any{"type": "set-viewer-route-preference", "preference": "p2p"})
+				expectMatch(t, viewer.next("viewer-route-preference").raw, `{"preference":"auto","accepted":false}`)
+			}
 			prepared := nextPreparedRoute(t, viewer)
 			if prepared.Candidate.Transport != "sfu" {
-				t.Fatal("viewer preference did not select SFU")
+				t.Fatal("first candidate did not use SFU")
 			}
 			publisher := nextAgoraConfig(t, host)
 			_ = nextAgoraConfig(t, viewer)
@@ -335,6 +354,13 @@ func TestAgoraMidShareExhaustionRetiresVideoAndReplans(t *testing.T) {
 				t.Fatal("meter did not exhaust during the share")
 			}
 			expectAgoraQuota(t, host)
+			for _, client := range []*testClient{host, viewer} {
+				message, err := protocol.DecodeServerMessage(client.next("route-policy").raw)
+				updated, ok := message.(protocol.RoutePolicyMessage)
+				if err != nil || !ok || !updated.RoutePolicy.PeerOnly || updated.RoutePolicy.SfuOnly || updated.RoutePolicy.Relay != policy.Relay {
+					t.Fatalf("quota recovery policy = %+v, %v", updated, err)
+				}
+			}
 			for {
 				message, err := protocol.DecodeServerMessage(host.next("route-update").raw)
 				if err != nil {
@@ -354,7 +380,7 @@ func TestAgoraMidShareExhaustionRetiresVideoAndReplans(t *testing.T) {
 					h.server.routePolicyOf(h.room.RoomID) != policy || relay.Carries(fence, publisher.ConnectionID) {
 					t.Fatal("quota recovery did not retire the Agora picture and preserve the requested policy")
 				}
-				if mode != "room media" && rm.controller.Publication() != nil {
+				if !tt.roomMedia && rm.controller.Publication() != nil {
 					t.Fatal("standard SFU retained the Host publication")
 				}
 			})
@@ -362,7 +388,7 @@ func TestAgoraMidShareExhaustionRetiresVideoAndReplans(t *testing.T) {
 			if replacement.Candidate.Transport != "direct" {
 				t.Fatal("quota recovery did not prepare a P2P replacement")
 			}
-			if mode == "P2P unavailable" {
+			if tt.noP2P {
 				viewer.sendJSON(map[string]any{"type": "route-failed", "revision": replacement.Revision, "phase": "prepare",
 					"connectionId": replacement.Candidate.ConnectionID})
 				for {
@@ -385,6 +411,16 @@ func TestAgoraMidShareExhaustionRetiresVideoAndReplans(t *testing.T) {
 			if _, duplicate := host.tryNext("relay-quota", 20*time.Millisecond); duplicate {
 				t.Fatal("repeated exhaustion sent a duplicate notice")
 			}
+			if tt.force && tt.roomMedia {
+				host.sendJSON(map[string]any{"type": "stop-sharing", "shareGeneration": testShareGeneration})
+				viewer.next("sharing-stopped")
+				h.locked(func() {
+					rm, _ := h.server.router.rooms.Get(h.room.RoomID)
+					if !rm.controller.AllowsViewerRoutePreference(protocol.ViewerRouteSfu) {
+						t.Fatal("stopped share left the retained room on the exhausted policy")
+					}
+				})
+			}
 		})
 	}
 }
@@ -403,10 +439,14 @@ func TestAgoraPreShareQuotaAndPrivacy(t *testing.T) {
 	host := openClient(t, h)
 	hostID := "agora_pre_share_host"
 	authenticate(t, host, h.room, protocol.RoleHost, hostID, -1, "", presenceOptions{roomSession: true, roomOnly: true})
-	policy := protocol.RoutePolicy{Relay: protocol.RelayAgoraEconomy}
+	policy := protocol.RoutePolicy{SfuOnly: true, Relay: protocol.RelayAgoraEconomy}
 	host.sendJSON(map[string]any{"type": "start-sharing", "shareGeneration": testShareGeneration,
 		"qualitySettings": protocol.DefaultQualitySettings, "routePolicy": policy, "sharingPaused": false})
-	host.next("sharing-started")
+	want := protocol.RoutePolicy{PeerOnly: true, Relay: protocol.RelayAgoraEconomy}
+	message, err := protocol.DecodeServerMessage(host.next("sharing-started").raw)
+	if started, ok := message.(protocol.SharingStartedMessage); err != nil || !ok || started.RoutePolicy != want {
+		t.Fatalf("pre-exhausted share policy = %+v, %v; want %+v", started.RoutePolicy, err, want)
+	}
 	expectAgoraQuota(t, host)
 	h.locked(func() {
 		rm, _ := h.server.router.rooms.Get(h.room.RoomID)
@@ -422,13 +462,48 @@ func TestAgoraPreShareQuotaAndPrivacy(t *testing.T) {
 		t.Fatal("meter did not reset at the next month")
 	}
 	replacement := openClient(t, h)
-	authenticate(t, replacement, h.room, protocol.RoleHost, hostID, -1, testShareGeneration, presenceOptions{roomSession: true})
+	if auth := authenticate(t, replacement, h.room, protocol.RoleHost, hostID, -1, testShareGeneration,
+		presenceOptions{roomSession: true}); auth.RoutePolicy != want {
+		t.Fatalf("reconnected Host policy = %+v; want %+v", auth.RoutePolicy, want)
+	}
 	expectAgoraQuota(t, replacement)
 	viewer := openClient(t, h)
 	preference := protocol.ViewerRouteSfu
-	authenticate(t, viewer, h.room, protocol.RoleViewer, "agora_pre_share_viewer", 0, "", presenceOptions{routePreference: &preference})
+	if auth := authenticate(t, viewer, h.room, protocol.RoleViewer, "agora_pre_share_viewer", 0, "",
+		presenceOptions{routePreference: &preference}); auth.RoutePolicy != want {
+		t.Fatalf("joining Viewer policy = %+v; want %+v", auth.RoutePolicy, want)
+	}
 	if prepared := nextPreparedRoute(t, viewer); prepared.Candidate.Transport != "direct" {
 		t.Fatal("Host reconnect reenabled Agora in the exhausted share")
+	}
+}
+
+func TestForceRelayStartsShareOnEmbeddedSfu(t *testing.T) {
+	relay, _ := signalTestAgora(t, sfutest.New(), 100, false, nil)
+	h := startHarness(t, harnessOptions{natPredictionEnabled: true, sfu: &SfuFallback{Media: relay, Agora: relay,
+		Admission: sfu.NewAdmission(sfu.AdmissionOptions{IngressCapacity: 1, EgressCapacity: 4})}})
+	host, viewer := openClient(t, h), openClient(t, h)
+	authenticate(t, host, h.room, protocol.RoleHost, "force-relay-host", -1, "", presenceOptions{roomOnly: true, roomSession: true})
+	preference := protocol.ViewerRoutePeer
+	authenticate(t, viewer, h.room, protocol.RoleViewer, "force-relay-viewer", 0, "", presenceOptions{routePreference: &preference})
+	expectMatch(t, viewer.next("viewer-route-preference").raw, `{"preference":"p2p","accepted":true}`)
+	policy := protocol.RoutePolicy{SfuOnly: true, Relay: protocol.RelayServer, TopologyOptimization: true, NatPrediction: true}
+	host.sendJSON(map[string]any{"type": "start-sharing", "shareGeneration": testShareGeneration, "routePolicy": policy})
+	expectMatch(t, host.next("sharing-started").raw, `{"routePolicy":{"peerOnly":false,"sfuOnly":true,"topologyOptimization":false,"natPrediction":false,"relay":"server"}}`)
+	expectMatch(t, viewer.next("viewer-route-preference").raw, `{"preference":"auto","accepted":true}`)
+	prepared := nextPreparedRoute(t, viewer)
+	if prepared.Candidate.Transport != "sfu" {
+		t.Fatal("forced server relay did not prepare SFU first")
+	}
+	for _, client := range []*testClient{host, viewer} {
+		message, err := protocol.DecodeServerMessage(client.next("sfu-config").raw)
+		if config, ok := message.(protocol.SfuConfigMessage); err != nil || !ok || config.Agora != nil {
+			t.Fatal("did not receive embedded SFU config")
+		}
+	}
+	viewer.sendJSON(map[string]any{"type": "route-ready", "revision": prepared.Revision, "phase": "prepare"})
+	if active := nextActiveRouteRevision(t, viewer, prepared.Revision); active.Assignment.Upstream.Kind != "sfu" {
+		t.Fatal("forced server relay did not commit SFU")
 	}
 }
 
