@@ -15,7 +15,10 @@ namespace piik::capture {
 
 constexpr DWORD kMaxProductAccessUnitBytes = 4 * 1024 * 1024;
 constexpr DWORD kMaxStatusBytes = 4 * 1024;
-enum class OutputKind : UINT8 { pcm = 1, h264 = 2, status = 3, vp8 = 4, begin = 5, unavailable = 6 };
+constexpr DWORD kMaxSnapshotBytes = 16 * 1024 * 1024;
+enum class OutputKind : UINT8 {
+  pcm = 1, h264 = 2, status = 3, vp8 = 4, begin = 5, unavailable = 6, snapshot = 8
+};
 
 // The caller owns the handle. One lock keeps each SMED envelope contiguous.
 class ProtocolWriter final {
@@ -30,15 +33,7 @@ class ProtocolWriter final {
     const DWORD maximum = diagnostic ? kMaxStatusBytes : kMaxProductAccessUnitBytes;
     if (size > maximum || (kind == OutputKind::begin ? size != 0 : data == nullptr || size == 0) ||
         (!diagnostic && duration100ns == 0)) return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-    std::array<BYTE, 32> header{'S', 'M', 'E', 'D', 2, static_cast<BYTE>(kind), flags, layer};
-    PutBE(header.data() + 8, timestamp100ns, 8);
-    PutBE(header.data() + 16, duration100ns, 8);
-    PutBE(header.data() + 24, width, 2);
-    PutBE(header.data() + 26, height, 2);
-    PutBE(header.data() + 28, size, 4);
-    std::lock_guard<std::mutex> lock(mutex_);
-    const HRESULT result = WriteAll(header.data(), static_cast<DWORD>(header.size()));
-    return SUCCEEDED(result) ? WriteAll(data, size) : result;
+    return WriteFrame(kind, flags, timestamp100ns, duration100ns, data, size, layer, width, height);
   }
 
   HRESULT WriteStatus(const std::string& value) {
@@ -48,6 +43,14 @@ class ProtocolWriter final {
 
   HRESULT WriteBegin(UINT64 timestamp100ns, UINT64 duration100ns) {
     return Write(OutputKind::begin, 0, timestamp100ns, duration100ns, nullptr, 0);
+  }
+
+  HRESULT WriteSnapshot(UINT64 sequence, bool hdr, UINT16 width, UINT16 height,
+                        const BYTE* data, DWORD size) {
+    if (size > kMaxSnapshotBytes || (size != 0 && data == nullptr))
+      return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    if (size == 0) return WriteFrame(OutputKind::snapshot, 0, sequence, 0, nullptr, 0, 0, 0, 0);
+    return WriteFrame(OutputKind::snapshot, hdr ? 1 : 0, sequence, 0, data, size, 0, width, height);
   }
 
   HRESULT WriteUnavailable(UINT8 layer, std::string detail) {
@@ -61,6 +64,29 @@ class ProtocolWriter final {
   }
 
  private:
+  HRESULT WriteFrame(OutputKind kind, UINT8 flags, UINT64 timestamp_or_sequence,
+                     UINT64 duration100ns, const BYTE* data, DWORD size,
+                     UINT8 layer, UINT16 width, UINT16 height) {
+    // SMED v2 keeps kind at [5], flags at [6], and payload length at [28..31].
+    // For snapshots only, [8..15] is the little-endian request sequence
+    // instead of a big-endian 100 ns timestamp. Other fields keep their layout.
+    std::array<BYTE, 32> header{'S', 'M', 'E', 'D', 2, static_cast<BYTE>(kind), flags, layer};
+    if (kind == OutputKind::snapshot) {
+      for (int index = 0; index < 8; ++index) {
+        header[8 + index] = static_cast<BYTE>(timestamp_or_sequence >> (8 * index));
+      }
+    } else {
+      PutBE(header.data() + 8, timestamp_or_sequence, 8);
+    }
+    PutBE(header.data() + 16, duration100ns, 8);
+    PutBE(header.data() + 24, width, 2);
+    PutBE(header.data() + 26, height, 2);
+    PutBE(header.data() + 28, size, 4);
+    std::lock_guard<std::mutex> lock(mutex_);
+    const HRESULT result = WriteAll(header.data(), static_cast<DWORD>(header.size()));
+    return SUCCEEDED(result) ? WriteAll(data, size) : result;
+  }
+
   static void PutBE(BYTE* output, UINT64 value, int size) {
     for (int index = size - 1; index >= 0; --index) {
       output[index] = static_cast<BYTE>(value & 0xff);

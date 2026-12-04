@@ -75,8 +75,9 @@ export function RemoteTouchSettings({ mode, onChange }: NonNullable<PlaybackSett
 }
 
 // Local display and connection intent; media and routing keep their owners.
-export function PlaybackSettings({ picture, preview, remoteTouch, route, relayVolunteer, buffering, overlaySettings, reconnect }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "route" | "relayVolunteer" | "buffering"> & {
+export function PlaybackSettings({ picture, pictureActions, preview, remoteTouch, route, relayVolunteer, buffering, overlaySettings, reconnect }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "route" | "relayVolunteer" | "buffering"> & {
   picture?: PlaybackSettingsProps;
+  pictureActions?: ReactNode;
   overlaySettings?: ReactNode; reconnect: ReactNode;
 }) {
   const { t, vis } = useCopy();
@@ -85,11 +86,14 @@ export function PlaybackSettings({ picture, preview, remoteTouch, route, relayVo
     : `playback.routeHint.${route.preference}` as const;
   const detailedSections = [preview, buffering, remoteTouch, overlaySettings, route || relayVolunteer || reconnect].filter(Boolean).length;
   return <div className={`lr-viewer-settings${detailedSections <= 1 ? " is-single" : ""}`}>
-    {picture && <section className="lr-playback-compact-picture" aria-label={t("playback.viewControls")}>
+    {(picture || pictureActions) && <section className="lr-playback-compact-picture" aria-label={t("playback.viewControls")}>
       <div className="lr-viewer-settings-heading">
         <h3><Glyph name="tv" size={17} /><span className={vis ? "visually-hidden" : undefined}>{t("playback.viewControls")}</span></h3>
       </div>
-      <div className="lr-playback-picture-options"><PlaybackPictureControls settings={picture} captions /></div>
+      <div className="lr-playback-picture-options">
+        {picture && <PlaybackPictureControls settings={picture} captions />}
+        {pictureActions}
+      </div>
     </section>}
     {preview && <section aria-label={t("host.preview")}>
       <div className="lr-viewer-settings-heading">

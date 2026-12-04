@@ -149,7 +149,7 @@ var videoCodecParameterRules = map[string]codecParameterRule{
 	},
 }
 
-var videoMimeTypePattern = regexp.MustCompile(`(?i)^video/[A-Za-z0-9.+-]{1,32}$`)
+var videoMimeTypePattern = regexp.MustCompile(`^(?i:video)/[A-Za-z0-9.+-]{1,32}$`)
 
 // IsCanonicalVideoCodecEvidence uses empty strings for TypeScript nulls;
 // the schema rejects an empty codec string before this refinement runs.

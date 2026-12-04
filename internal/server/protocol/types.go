@@ -226,6 +226,7 @@ type RuntimeCapabilities struct {
 	ViewerReportUpload         bool     `json:"viewerReportUpload,omitempty"`
 	AudioPresence              bool     `json:"audioPresence,omitempty"`
 	CoPlayPresence             bool     `json:"coPlayPresence,omitempty"`
+	DebugScreenshot            bool     `json:"debugScreenshot,omitempty"`
 	RoomReactionIDs            []string `json:"roomReactionIds,omitempty"`
 }
 
@@ -239,7 +240,7 @@ func (v *RuntimeCapabilities) UnmarshalJSON(data []byte) error {
 	if present == nil {
 		return errors.New("runtime capabilities must be an object")
 	}
-	if err := present.optional("sfu", "sfuOnly", "roomInteractions", "roomVoice", "roomVoiceListeningPresence", "roomVoiceBitrate", "relayVolunteer", "roomRelayCapacity", "hostRoomSession", "natPrediction", "remoteInput", "viewerRouteSelection", "viewerReportUpload", "audioPresence", "coPlayPresence", "agoraRelay", "roomReactionIds"); err != nil {
+	if err := present.optional("sfu", "sfuOnly", "roomInteractions", "roomVoice", "roomVoiceListeningPresence", "roomVoiceBitrate", "relayVolunteer", "roomRelayCapacity", "hostRoomSession", "natPrediction", "remoteInput", "viewerRouteSelection", "viewerReportUpload", "audioPresence", "coPlayPresence", "debugScreenshot", "agoraRelay", "roomReactionIds"); err != nil {
 		return err
 	}
 	for key, target := range map[string]*bool{
@@ -255,6 +256,7 @@ func (v *RuntimeCapabilities) UnmarshalJSON(data []byte) error {
 		"viewerReportUpload":         &v.ViewerReportUpload,
 		"audioPresence":              &v.AudioPresence,
 		"coPlayPresence":             &v.CoPlayPresence,
+		"debugScreenshot":            &v.DebugScreenshot,
 		"agoraRelay":                 &v.AgoraRelay,
 	} {
 		if value, ok := present[key]; ok {

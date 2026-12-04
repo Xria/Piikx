@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type { RemoteControlMode } from "../remote-control/protocol";
 import { debugError, debugEvent } from "../lib/debug";
 import { clientRuntimePort } from "../lib/session";
+import { fetchDebugScreenshotPng } from "../media/video-screenshot";
 import { NATIVE_CLIENT_PORT_START, NATIVE_CLIENT_PORT_END } from "./discovery-ports";
 
 import type {
@@ -18,6 +19,7 @@ import {
 } from "./capture-selection";
 import {
   captureOptionsResponseSchema,
+  debugSnapshotCapturedResponseSchema,
   edgeOfferResponseSchema,
   nativeAckResponseSchema,
   remoteStopShortcutResponseSchema,
@@ -342,6 +344,21 @@ export class NativeClient {
     return response.data
       ? `data:${response.mime};base64,${response.data}`
       : null;
+  }
+
+  async captureDebugSnapshot(
+    shareId: string, signal?: AbortSignal,
+  ): Promise<{ blob: Blob; width: number; height: number; hdr: boolean }> {
+    const operation = "capture-debug-snapshot";
+    if (!this.health.nativeMedia.debugSnapshot) throw new NativeRequestError("unavailable", operation);
+    const { snapshotToken, width, height, hdr } = await this.request(
+      operation, { shareId }, debugSnapshotCapturedResponseSchema, undefined, undefined, signal,
+    );
+    const blob = await fetchDebugScreenshotPng(
+      `http://127.0.0.1:${this.health.port}/debug-snapshot`, snapshotToken, signal,
+      isLoopbackPage() ? undefined : "loopback",
+    );
+    return { blob, width, height, hdr };
   }
 
   async startShare(

@@ -79,3 +79,17 @@ func TestCaptureBorderCapabilityRequiresCaptureAndExplicitSupport(t *testing.T) 
 		}
 	}
 }
+
+func TestDebugSnapshotCapabilityRequiresWindowsVideoCapture(t *testing.T) {
+	for _, platform := range []string{"windows", "linux", "darwin"} {
+		payload := strings.Replace(validProbe, "windows", platform, 1)
+		capabilities, err := decodeProbe([]byte(payload))
+		if err != nil || capabilities.Summary().DebugSnapshot != (platform == "windows") {
+			t.Fatalf("%s snapshot support = %v, error = %v", platform, capabilities.Summary().DebugSnapshot, err)
+		}
+		capabilities.VideoCapture = false
+		if capabilities.Summary().DebugSnapshot {
+			t.Fatalf("%s advertised snapshot support without video capture", platform)
+		}
+	}
+}

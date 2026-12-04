@@ -1,5 +1,6 @@
 #pragma once
 
+#include <charconv>
 #include <cstdint>
 #include <sstream>
 #include <stdexcept>
@@ -14,6 +15,7 @@ struct CaptureControl final {
   char kind = 'Q';
   int layer = -1;
   uint32_t value = 0;
+  uint64_t sequence = 0;
 };
 
 // Control payload grammar inside one SMED input envelope.
@@ -47,6 +49,14 @@ class CaptureControls final {
                 value <= UINT32_MAX;
         control.value = static_cast<uint32_t>(value);
         break;
+      case 'S': {
+        std::string sequence;
+        valid = valid && static_cast<bool>(input >> sequence);
+        const auto end = sequence.data() + sequence.size();
+        const auto parsed = std::from_chars(sequence.data(), end, control.sequence);
+        valid = valid && parsed.ec == std::errc{} && parsed.ptr == end;
+        break;
+      }
       default: valid = false;
     }
     input >> std::ws;

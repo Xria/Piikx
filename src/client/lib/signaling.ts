@@ -86,6 +86,7 @@ export class SignalingClient {
   private hostAudioAvailable: boolean | null = null;
   private coPlayPresenceEnabled = false;
   private coPlayGrants: CoPlayGrant[] = [];
+  private debugScreenshotEnabled = false;
   interactions: RoomInteractionSession | null = null;
   roomVoice: RoomVoiceSession | null = null;
   private voiceIceConfig: IceConfig = { iceServers: [] };
@@ -173,6 +174,23 @@ export class SignalingClient {
     if (this.stopped) return;
     this.audioPresenceEnabled = true;
     this.flushAudioPresence();
+  }
+
+  enableDebugScreenshot(): void {
+    if (this.stopped || this.identity.role !== "viewer" || this.debugScreenshotEnabled) return;
+    this.debugScreenshotEnabled = true;
+    this.send({ type: "subscribe-debug-screenshot" });
+  }
+
+  requestDebugScreenshot(requestId: string): boolean {
+    return this.send({ type: "request-debug-screenshot", requestId });
+  }
+
+  sendDebugScreenshotFailed(
+    requestId: string,
+    reason: Extract<ClientMessage, { type: "debug-screenshot-failed" }>["reason"],
+  ): void {
+    this.send({ type: "debug-screenshot-failed", requestId, reason });
   }
 
   setAudioAvailable(available: boolean): void {
@@ -506,6 +524,7 @@ export class SignalingClient {
         this.reconcileHostShareState(message);
         this.flushAudioPresence();
         this.flushCoPlayPresence();
+        if (this.debugScreenshotEnabled) this.send({ type: "subscribe-debug-screenshot" });
       }
       if ((message.type === "sharing-started" || message.type === "sharing-start-failed") &&
         this.pendingShareGeneration === message.shareGeneration) {

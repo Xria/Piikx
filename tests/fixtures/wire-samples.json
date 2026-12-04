@@ -44,6 +44,48 @@
   },
   "clientMessages": [
     {
+      "name": "debug screenshot viewer opts in",
+      "schema": "client",
+      "json": "{\"type\":\"subscribe-debug-screenshot\"}",
+      "valid": true
+    },
+    {
+      "name": "debug screenshot subscription rejects unknown fields",
+      "schema": "client",
+      "json": "{\"type\":\"subscribe-debug-screenshot\",\"supported\":true}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot host requests a round",
+      "schema": "client",
+      "json": "{\"type\":\"request-debug-screenshot\",\"requestId\":\"screenshot-round_01\"}",
+      "valid": true
+    },
+    {
+      "name": "debug screenshot request rejects short identifiers",
+      "schema": "client",
+      "json": "{\"type\":\"request-debug-screenshot\",\"requestId\":\"short\"}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot request rejects foreign room field",
+      "schema": "client",
+      "json": "{\"type\":\"request-debug-screenshot\",\"requestId\":\"screenshot-round_01\",\"roomId\":\"1234\"}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot viewer reports no frame",
+      "schema": "client",
+      "json": "{\"type\":\"debug-screenshot-failed\",\"requestId\":\"screenshot-round_01\",\"reason\":\"no-frame\"}",
+      "valid": true
+    },
+    {
+      "name": "debug screenshot viewer cannot report disconnection",
+      "schema": "client",
+      "json": "{\"type\":\"debug-screenshot-failed\",\"requestId\":\"screenshot-round_01\",\"reason\":\"disconnected\"}",
+      "valid": false
+    },
+    {
       "name": "voice listening subscription opt in",
       "schema": "client",
       "json": "{\"type\":\"subscribe-room-voice\",\"deafened\":false}",
@@ -1395,6 +1437,113 @@
     }
   ],
   "serverMessages": [
+    {
+      "name": "debug screenshot cooldown rejection",
+      "json": "{\"type\":\"debug-screenshot-rejected\",\"requestId\":\"screenshot-round_01\",\"reason\":\"cooldown\",\"retryAfterMs\":5000}"
+    },
+    {
+      "name": "debug screenshot busy rejection without a retry hint",
+      "json": "{\"type\":\"debug-screenshot-rejected\",\"requestId\":\"screenshot-round_01\",\"reason\":\"busy\"}"
+    },
+    {
+      "name": "debug screenshot retry hint rejects a fraction",
+      "json": "{\"type\":\"debug-screenshot-rejected\",\"requestId\":\"screenshot-round_01\",\"reason\":\"cooldown\",\"retryAfterMs\":0.5}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot retry hint rejects null",
+      "json": "{\"type\":\"debug-screenshot-rejected\",\"requestId\":\"screenshot-round_01\",\"reason\":\"cooldown\",\"retryAfterMs\":null}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot start includes an unsubscribed viewer",
+      "json": "{\"type\":\"debug-screenshot-started\",\"requestId\":\"screenshot-round_01\",\"targets\":[{\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\",\"supported\":false}]}"
+    },
+    {
+      "name": "debug screenshot start supports an empty room",
+      "json": "{\"type\":\"debug-screenshot-started\",\"requestId\":\"screenshot-round_01\",\"targets\":[]}"
+    },
+    {
+      "name": "debug screenshot start rejects null targets",
+      "json": "{\"type\":\"debug-screenshot-started\",\"requestId\":\"screenshot-round_01\",\"targets\":null}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot start rejects extra target fields",
+      "json": "{\"type\":\"debug-screenshot-started\",\"requestId\":\"screenshot-round_01\",\"targets\":[{\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\",\"supported\":false,\"sessionId\":\"screenshot-viewer_01\"}]}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot start requires a support flag",
+      "json": "{\"type\":\"debug-screenshot-started\",\"requestId\":\"screenshot-round_01\",\"targets\":[{\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\"}]}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot start rejects more than 20 targets",
+      "json": "{\"type\":\"debug-screenshot-started\",\"requestId\":\"screenshot-round_01\",\"targets\":[{\"peerId\":\"viewer-10\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-11\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-12\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-13\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-14\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-15\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-16\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-17\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-18\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-19\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-20\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-21\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-22\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-23\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-24\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-25\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-26\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-27\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-28\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-29\",\"displayName\":\"观众\",\"supported\":false},{\"peerId\":\"viewer-30\",\"displayName\":\"观众\",\"supported\":false}]}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot viewer receives an upload credential",
+      "json": "{\"type\":\"debug-screenshot-request\",\"requestId\":\"screenshot-round_01\",\"uploadToken\":\"AAAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\"}"
+    },
+    {
+      "name": "debug screenshot upload credential requires two 22-character parts",
+      "json": "{\"type\":\"debug-screenshot-request\",\"requestId\":\"screenshot-round_01\",\"uploadToken\":\"AAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\"}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot ready at byte and dimension limits",
+      "json": "{\"type\":\"debug-screenshot-ready\",\"requestId\":\"screenshot-round_01\",\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\",\"downloadToken\":\"AAAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\",\"bytes\":12582912,\"width\":16384,\"height\":1080}"
+    },
+    {
+      "name": "debug screenshot ready includes optional metadata",
+      "json": "{\"type\":\"debug-screenshot-ready\",\"requestId\":\"screenshot-round_01\",\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\",\"downloadToken\":\"AAAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\",\"bytes\":12582912,\"width\":16384,\"height\":1080,\"codec\":\"VIDEO/H264\",\"route\":\"agora\",\"colorSpace\":{\"primaries\":\"smpte170m\",\"transfer\":\"bt709\",\"matrix\":\"bt709\",\"fullRange\":false}}"
+    },
+    {
+      "name": "debug screenshot ready rejects dimensions beyond the limit",
+      "json": "{\"type\":\"debug-screenshot-ready\",\"requestId\":\"screenshot-round_01\",\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\",\"downloadToken\":\"AAAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\",\"bytes\":12582912,\"width\":16385,\"height\":1080}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot ready rejects bytes beyond the limit",
+      "json": "{\"type\":\"debug-screenshot-ready\",\"requestId\":\"screenshot-round_01\",\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\",\"downloadToken\":\"AAAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\",\"bytes\":12582913,\"width\":16384,\"height\":1080}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot ready rejects a non-ASCII codec",
+      "json": "{\"type\":\"debug-screenshot-ready\",\"requestId\":\"screenshot-round_01\",\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\",\"downloadToken\":\"AAAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\",\"bytes\":12582912,\"width\":16384,\"height\":1080,\"codec\":\"video/K\"}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot ready rejects an unknown route",
+      "json": "{\"type\":\"debug-screenshot-ready\",\"requestId\":\"screenshot-round_01\",\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\",\"downloadToken\":\"AAAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\",\"bytes\":12582912,\"width\":16384,\"height\":1080,\"route\":\"relay\"}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot ready rejects an unknown color field",
+      "json": "{\"type\":\"debug-screenshot-ready\",\"requestId\":\"screenshot-round_01\",\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\",\"downloadToken\":\"AAAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\",\"bytes\":12582912,\"width\":16384,\"height\":1080,\"colorSpace\":{\"primaries\":\"smpte170m\",\"transfer\":\"bt709\",\"matrix\":\"bt709\",\"fullRange\":false,\"hdr\":false}}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot ready rejects a null color field",
+      "json": "{\"type\":\"debug-screenshot-ready\",\"requestId\":\"screenshot-round_01\",\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\",\"downloadToken\":\"AAAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\",\"bytes\":12582912,\"width\":16384,\"height\":1080,\"colorSpace\":{\"primaries\":\"smpte170m\",\"transfer\":\"bt709\",\"matrix\":null,\"fullRange\":false}}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot ready bounds color labels",
+      "json": "{\"type\":\"debug-screenshot-ready\",\"requestId\":\"screenshot-round_01\",\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\",\"downloadToken\":\"AAAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\",\"bytes\":12582912,\"width\":16384,\"height\":1080,\"colorSpace\":{\"transfer\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}}",
+      "valid": false
+    },
+    {
+      "name": "debug screenshot viewer departed",
+      "json": "{\"type\":\"debug-screenshot-failed\",\"requestId\":\"screenshot-round_01\",\"reason\":\"disconnected\",\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\"}"
+    },
+    {
+      "name": "debug screenshot failure rejects unknown fields",
+      "json": "{\"type\":\"debug-screenshot-failed\",\"requestId\":\"screenshot-round_01\",\"reason\":\"disconnected\",\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\",\"retryAfterMs\":5000}",
+      "valid": false
+    },
     {
       "name": "viewer-route-selection-accepted",
       "json": "{\"type\":\"viewer-route-preference\",\"preference\":\"sfu\",\"accepted\":true}"

@@ -1,4 +1,24 @@
-import type { TitleFrameCatalog } from "./zh";
+import type { CopyKey, TitleFrameCatalog } from "./zh";
+
+export const visualScreenshotCopy = {
+  "debug.screenshot.action": "📷",
+  "debug.screenshot.cooldown": "⏳ {seconds}″",
+  "debug.screenshot.results": "📷",
+  "debug.screenshot.hostSource": "🖼️",
+  "debug.screenshot.hostPreview": "🖥️",
+  "debug.screenshot.viewer": "👤 {name}",
+  "debug.screenshot.waiting": "⏳",
+  "debug.screenshot.downloadStarted": "⬇️",
+  "debug.screenshot.noFrame": "—",
+  "debug.screenshot.timeout": "🕒",
+  "debug.screenshot.failed": "⚠️",
+  "debug.screenshot.legacyUnsupported": "🌐 ⊘",
+  "debug.screenshot.appUnsupported": "🖥️ ⊘",
+  "debug.screenshot.sourceUnavailable": "🖼️ ⊘",
+  "debug.screenshot.noViewers": "👥 0",
+  "debug.screenshot.redownload": "↻",
+  "debug.screenshot.close": "×",
+} satisfies Record<Extract<CopyKey, `debug.screenshot.${string}`>, string>;
 
 // Visual mode expresses the same title states without language-specific copy.
 export const visualTitleFrames = {

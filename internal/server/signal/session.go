@@ -59,6 +59,7 @@ type session struct {
 	roomVoiceBitrate           bool
 	audioPresence              bool
 	coPlayPresence             bool
+	debugScreenshot            bool
 	remoteInput                bool
 	inputEndpoint              string
 	inputSecret                string

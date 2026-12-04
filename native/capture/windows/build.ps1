@@ -35,7 +35,7 @@ $includeFlags = @('', 'third_party\abseil-cpp', 'third_party\boringssl\src\inclu
     '/external:I "{0}"' -f (Join-Path $webrtc.Include $_).TrimEnd('\')
 }
 $compileFlags = '/nologo /c /std:c++20 /EHsc /GR /O2 /W4 /WX /MT /D_ITERATOR_DEBUG_LEVEL=0 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0A00 /DNTDDI_VERSION=0x0A00000A /external:W0 ' + ($includeFlags -join ' ')
-$systemLibraries = 'ole32.lib mmdevapi.lib runtimeobject.lib user32.lib gdi32.lib dwmapi.lib shell32.lib mfplat.lib mf.lib mfuuid.lib d3d11.lib d2d1.lib dxgi.lib dxguid.lib evr.lib oleaut32.lib windowsapp.lib winmm.lib ws2_32.lib strmiids.lib crypt32.lib dmoguids.lib iphlpapi.lib msdmo.lib secur32.lib wmcodecdspuuid.lib'
+$systemLibraries = 'ole32.lib mmdevapi.lib runtimeobject.lib user32.lib gdi32.lib dwmapi.lib shell32.lib mfplat.lib mf.lib mfuuid.lib d3d11.lib d2d1.lib dxgi.lib dxguid.lib evr.lib oleaut32.lib windowsapp.lib windowscodecs.lib winmm.lib ws2_32.lib strmiids.lib crypt32.lib dmoguids.lib iphlpapi.lib msdmo.lib secur32.lib wmcodecdspuuid.lib'
 # The linker and CRT must be at least as new as every input's toolchain.
 # Keep the pinned WebRTC minimum for older local installations, but do not
 # override a newer compiler's runtime on current Visual Studio/CI images.
@@ -69,7 +69,7 @@ Invoke-CaptureBuild ('{0} /out:"{1}" {2} "{3}" {4}' -f $linkCommand,$executableP
 if ($Check) {
     $vp8Object = Join-Path $outputPath 'vp8_encoder.obj'
     Invoke-CaptureBuild ('cl.exe {0} /DNDEBUG "{1}" /Fo:"{2}"' -f $compileFlags,(Join-Path $helperDirectory 'vp8_encoder.cpp'),$vp8Object)
-    foreach ($name in @('audio_chunks', 'capture_geometry', 'capture_control', 'capture_target', 'output_worker', 'mft_event_reader', 'adaptive_encoder')) {
+    foreach ($name in @('audio_chunks', 'capture_geometry', 'capture_control', 'capture_target', 'capture_snapshot', 'output_worker', 'mft_event_reader', 'adaptive_encoder')) {
         $source = Join-Path $helperDirectory ($name + '.test.cpp')
         $object = Join-Path $outputPath ($name + '.test.obj')
         $executable = Join-Path $outputPath ($name + '.test.exe')

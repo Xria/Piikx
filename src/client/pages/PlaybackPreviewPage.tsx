@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { VideoFit, VideoRotation } from "../media/video-geometry";
 import { AppHeader } from "../components/living/Header";
 import { PlaybackControls } from "../components/living/PlaybackControls";
+import type { DebugScreenshotControl, DebugScreenshotEntry } from "../components/living/DebugScreenshotPopover";
 import { RemoteControl } from "../components/living/RemoteControl";
 import { RoomChatOverlay, RoomChatOverlaySettings, RoomChatToggle } from "../components/living/RoomChatOverlay";
 import { StageOverlay, StageTv } from "../components/living/Stage";
@@ -9,6 +10,7 @@ import { StatusIndicator } from "../components/living/StatusIndicator";
 import { useTheaterMode } from "../components/living/use-theater-mode";
 import { useHostPreviewPlayback } from "../components/living/use-host-preview-playback";
 import { readRoomPreferences, saveRoomPreferences } from "../lib/room-preferences";
+import { downloadBlob } from "../lib/download";
 import { STATUS_CATALOG } from "../ui/media-status";
 import { useCopy } from "../ui/copy";
 import { usePreviewInteractions } from "./use-preview-interactions";
@@ -18,6 +20,58 @@ import { DEFAULT_ENDPOINT_MEDIA_COPY_CAPACITY } from "../../shared/media-copy-ac
 import { MAX_VIEWERS_PER_ROOM_LIMIT } from "../../shared/protocol";
 
 type PreviewRole = "host" | "viewer";
+
+const SCREENSHOT_SAMPLE: readonly DebugScreenshotEntry[] = [
+  { id: "1-host-source", role: "host-source", status: "download-started", width: 1920, height: 1080, sourceKind: "sdr" },
+  { id: "2-host-preview", role: "host-preview", status: "download-started", width: 1920, height: 1080 },
+  { id: "3-viewer-mika", role: "viewer", viewerName: "Mika", status: "download-started",
+    width: 1920, height: 1080, codec: "video/H264", route: "p2p", colorSpace: { matrix: "smpte170m", fullRange: false } },
+  { id: "3-viewer-ren", role: "viewer", viewerName: "Ren", status: "waiting" },
+  { id: "3-viewer-yun", role: "viewer", viewerName: "Yun", status: "legacy-unsupported" },
+];
+
+function usePreviewDebugScreenshot(): DebugScreenshotControl {
+  const [entries, setEntries] = useState<readonly DebugScreenshotEntry[]>([]);
+  const [resultsOpen, setResultsOpen] = useState(false);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  useEffect(() => {
+    if (cooldownSeconds === 0) return;
+    const timer = window.setTimeout(() => setCooldownSeconds(seconds => seconds - 1), 1_000);
+    return () => window.clearTimeout(timer);
+  }, [cooldownSeconds]);
+
+  return {
+    entries, resultsOpen, cooldownSeconds,
+    onCapture: () => {
+      setCooldownSeconds(5);
+      const canvas = document.createElement("canvas");
+      canvas.width = 1920;
+      canvas.height = 1080;
+      const paint = canvas.getContext("2d");
+      if (paint) {
+        paint.fillStyle = "#172c3b";
+        paint.fillRect(0, 0, 1920, 1080);
+        paint.fillStyle = "#29475b";
+        paint.fillRect(0, 765, 1920, 315);
+        paint.fillStyle = "#9de8bf";
+        paint.beginPath();
+        paint.arc(960, 540, 64, 0, Math.PI * 2);
+        paint.fill();
+      }
+      canvas.toBlob(blob => {
+        setEntries(SCREENSHOT_SAMPLE.map(entry => entry.status === "download-started" && blob
+          ? { ...entry, blob, filename: `piik-preview-${entry.id}.png` } : entry));
+        setResultsOpen(true);
+      }, "image/png");
+    },
+    onToggleResults: () => setResultsOpen(open => !open),
+    onCloseResults: () => setResultsOpen(false),
+    onRedownload: id => {
+      const entry = entries.find(entry => entry.id === id);
+      if (entry?.blob && entry.filename) downloadBlob(entry.blob, entry.filename);
+    },
+  };
+}
 
 export function testMedia(withAudio: boolean, portrait: boolean) {
   const canvas = document.createElement("canvas");
@@ -110,6 +164,7 @@ function PlaybackSample({ role }: { role: PreviewRole }) {
   const { lang, t } = useCopy();
   const english = lang === "en";
   const viewer = role === "viewer";
+  const debugScreenshot = usePreviewDebugScreenshot();
   useLayoutEffect(() => {
     if (!viewer || !["relay", "buffering"].includes(new URLSearchParams(location.search).get("settings") ?? "")) return;
     const settings = document.querySelector<HTMLButtonElement>(".lr-playback-more button");
@@ -231,6 +286,7 @@ function PlaybackSample({ role }: { role: PreviewRole }) {
             : previewPlayback.suspended && <StageOverlay dim icon="pause" message={t("host.localPreviewPaused")} comic="preview-paused" />}
           <RoomChatOverlay session={session} visible={Boolean(stream) && !waiting && !previewPlayback.suspended} />
           <PlaybackControls videoRef={videoRef} stream={stream} audioAvailable={audioAvailable}
+            debugScreenshot={viewer ? undefined : debugScreenshot}
             sharingAudio={viewer ? undefined : { ...shareVolume, available: true, onChange: (level, muted) => {
               sourceAudio.current?.setVolume(muted ? 0 : level); setShareVolume({ level, muted });
             } }}

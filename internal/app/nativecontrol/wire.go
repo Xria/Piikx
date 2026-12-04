@@ -29,6 +29,20 @@ type requestFailedResponse struct {
 type captureOptionsRequest requestEnvelope
 type listSourcesRequest requestEnvelope
 
+type captureDebugSnapshotRequest struct {
+	requestEnvelope
+	ShareID string `json:"shareId"`
+}
+
+type captureDebugSnapshotResponse struct {
+	responseEnvelope
+	OK            bool   `json:"ok"`
+	SnapshotToken string `json:"snapshotToken"`
+	Width         int    `json:"width"`
+	Height        int    `json:"height"`
+	HDR           bool   `json:"hdr"`
+}
+
 type sourcePreviewRequest struct {
 	Version int                         `json:"version"`
 	ID      string                      `json:"id"`

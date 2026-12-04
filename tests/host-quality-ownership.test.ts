@@ -245,7 +245,7 @@ function useRealResourceDisposal(current: ReturnType<typeof fixture>): void {
   Object.assign(current.context, {
     codecProbeAbortRef: ref(null), VP8_ONLY_VIDEO_CODEC: { primary: "vp8" },
     setResolvedVideoCodec: vi.fn(), setHostSfuQualityWarning: vi.fn(),
-    setInteractionSession: vi.fn(), browserVideoPoolRef: ref(null),
+    setInteractionSession: vi.fn(), resetDebugScreenshot: vi.fn(), browserVideoPoolRef: ref(null),
     setMicrophonePending: vi.fn(), retiringStreamRef: ref(null), iceConfigRef: ref(null),
     commentaryOperationRef: ref(null), setCommentary: vi.fn(), setCommentaryBusy: vi.fn(), setCommentaryInput: vi.fn(),
     setStream: vi.fn(), setPeerSnapshots: vi.fn(), setParticipantPresence: vi.fn(),
@@ -946,7 +946,7 @@ describe("Host room ownership", () => {
       visRef: ref(false), hostClientIdRef: ref(null), displayNameRef: ref("Host"),
       getStableClientId: () => "host-client", defaultHostDisplayName: () => "Host", readDisplayName: () => "Host",
       setDisplayName: vi.fn(), setDisplayNameDraft: vi.fn(), setDisplayNameError: vi.fn(),
-      setInteractionSession: vi.fn(), setSignalStatus: vi.fn(), forgetRoom,
+      setInteractionSession: vi.fn(), resetDebugScreenshot: vi.fn(), handleDebugScreenshotMessage: vi.fn(), setServerDebugScreenshot: vi.fn(), setSignalStatus: vi.fn(), forgetRoom,
       onAuthorizationRequired: vi.fn(), clearHostRoom: vi.fn(), writePreferredRoom: vi.fn(),
     });
     return { ...current, room, signals, forgetRoom, connect: (value = room) => current.context.connectRoomSignal(value) as Signal };

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strings"
 	"unicode/utf16"
 )
 
@@ -87,12 +86,6 @@ type SignalingChallengeResponseMessage struct {
 type ViewerReportUploadMessage struct {
 	Type        string `json:"type"`
 	UploadToken string `json:"uploadToken"`
-}
-
-func ViewerReportTokenParts(token string) (sessionID, nonce string, valid bool) {
-	sessionID, nonce, _ = strings.Cut(token, ".")
-	return sessionID, nonce, len(sessionID) == 22 && len(nonce) == 22 &&
-		ValidOpaqueID(sessionID) && ValidOpaqueID(nonce)
 }
 
 // ServerSignalMessage is the forwarded "signal" message.
@@ -358,6 +351,16 @@ func DecodeServerMessage(data []byte) (ServerMessage, error) {
 		return decodeViewerRoutePreference(data)
 	case "audio-presence":
 		return decodeAudioPresence(data)
+	case "debug-screenshot-rejected":
+		return decodeDebugScreenshotRejected(data)
+	case "debug-screenshot-started":
+		return decodeDebugScreenshotStarted(data)
+	case "debug-screenshot-request":
+		return decodeDebugScreenshotRequest(data)
+	case "debug-screenshot-ready":
+		return decodeDebugScreenshotReady(data)
+	case "debug-screenshot-failed":
+		return decodeDebugScreenshotFailed(data)
 	case "co-play-presence":
 		return decodeCoPlayPresence(data)
 	case "remote-input-peers":
@@ -385,7 +388,7 @@ func DecodeServerMessage(data []byte) (ServerMessage, error) {
 		if err := present.require("type", "uploadToken"); err != nil {
 			return nil, err
 		}
-		if _, _, valid := ViewerReportTokenParts(message.UploadToken); !valid {
+		if _, _, valid := SessionTokenParts(message.UploadToken); !valid {
 			return nil, errors.New("invalid report upload credential")
 		}
 		return message, nil

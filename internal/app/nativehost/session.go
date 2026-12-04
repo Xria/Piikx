@@ -109,6 +109,8 @@ type Session struct {
 	captureApplied     chan struct{}
 	captureChanged     chan struct{}
 	captureUnavailable []int
+	snapshotSeq        uint64
+	snapshotPending    chan nativecapture.Frame
 
 	audioChanged chan struct{}
 	paused       bool
@@ -795,6 +797,7 @@ func (session *Session) commitCapture(
 			options.RestoreToken = state.RestoreToken
 		}
 		state.applyBackend(&options)
+		session.retireDebugSnapshotLocked()
 		session.stream = replacement
 		applied = make(chan struct{})
 		session.captureApplied = applied
@@ -1045,6 +1048,11 @@ func (session *Session) runVideo() error {
 		// Preserve that read/validation error and the selected helper's exit cause.
 		if current != nil {
 			err = errors.Join(err, current.Close())
+			session.mu.Lock()
+			if session.stream == current {
+				session.retireDebugSnapshotLocked()
+			}
+			session.mu.Unlock()
 		}
 		if !ready {
 			session.ready <- err
@@ -1090,6 +1098,8 @@ func (session *Session) runVideo() error {
 				continue
 			}
 			switch frame.Kind {
+			case nativecapture.FrameSnapshot:
+				session.deliverDebugSnapshot(current, frame)
 			case nativecapture.FrameStatus:
 				status, statusErr := decodeCaptureState(frame.Data)
 				if statusErr != nil {

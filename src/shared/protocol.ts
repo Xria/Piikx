@@ -66,6 +66,9 @@ const opaqueIdSchema = z
   .max(128)
   .regex(/^[A-Za-z0-9_-]+$/);
 
+const sessionTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/);
+const videoMimeTypeSchema = z.string().regex(/^video\/[A-Za-z0-9.+-]{1,32}$/i);
+
 const coPlayGrantSchema = z.object({
   endpointId: z.string().regex(/^[0-9a-f]{32}$/),
 }).strict();
@@ -255,6 +258,7 @@ export const runtimeCapabilitiesSchema = z.object({
   viewerReportUpload: z.boolean().optional(),
   audioPresence: z.boolean().default(false),
   coPlayPresence: z.boolean().default(false),
+  debugScreenshot: z.boolean().default(false),
 });
 export type RuntimeCapabilities = z.infer<typeof runtimeCapabilitiesSchema>;
 
@@ -719,11 +723,7 @@ export const viewerQualityEvidenceMetricsSchema = z
     freezeDurationMsDelta: nullableSafeEvidenceNumber,
     pauseCountDelta: nullableSafeEvidenceInteger,
     pauseDurationMsDelta: nullableSafeEvidenceNumber,
-    codec: z
-      .string()
-      .max(64)
-      .regex(/^video\/[A-Za-z0-9.+-]{1,32}$/i)
-      .nullable(),
+    codec: videoMimeTypeSchema.nullable(),
     codecProfile: z
       .string()
       .max(64)
@@ -943,8 +943,17 @@ const signalingChallengeSequenceSchema = z
   .min(0)
   .max(Number.MAX_SAFE_INTEGER);
 
+const debugScreenshotViewerFailureReasons = ["no-frame", "capture-failed", "upload-failed"] as const;
+
 export const clientMessageSchema = z.union([
   z.object({ type: z.literal("request-viewer-report-upload") }).strict(),
+  z.object({ type: z.literal("subscribe-debug-screenshot") }).strict(),
+  z.object({ type: z.literal("request-debug-screenshot"), requestId: opaqueIdSchema }).strict(),
+  z.object({
+    type: z.literal("debug-screenshot-failed"),
+    requestId: opaqueIdSchema,
+    reason: z.enum(debugScreenshotViewerFailureReasons),
+  }).strict(),
   z.object({ type: z.literal("set-relay-volunteer"), enabled: z.boolean(),
     capacity: z.number().int().min(0).max(MAX_VIEWERS_PER_ROOM_LIMIT),
     settings: z.boolean().optional(), physicalCapacity: z.number().int().min(0).max(MAX_VIEWERS_PER_ROOM_LIMIT).optional(),
@@ -1170,7 +1179,57 @@ export const agoraConfigSchema = z
   .strict();
 export type AgoraConfig = z.infer<typeof agoraConfigSchema>;
 
+const debugScreenshotTargetSchema = z.object({
+  peerId: opaqueIdSchema,
+  displayName: displayNameSchema,
+  supported: z.boolean(),
+}).strict();
+const debugScreenshotDimensionSchema = z.number().int().min(1).max(16_384);
+const debugScreenshotColorValueSchema = z.string().regex(/^[a-z0-9-]{1,32}$/);
+const debugScreenshotColorSpaceSchema = z.object({
+  primaries: debugScreenshotColorValueSchema.optional(),
+  transfer: debugScreenshotColorValueSchema.optional(),
+  matrix: debugScreenshotColorValueSchema.optional(),
+  fullRange: z.boolean().optional(),
+}).strict();
+
 export const serverMessageSchema = z.union([
+  z.object({
+    type: z.literal("debug-screenshot-rejected"),
+    requestId: opaqueIdSchema,
+    reason: z.enum(["cooldown", "no-active-share", "busy"]),
+    retryAfterMs: z.number().int().min(0).max(60_000).optional(),
+  }).strict(),
+  z.object({
+    type: z.literal("debug-screenshot-started"),
+    requestId: opaqueIdSchema,
+    targets: z.array(debugScreenshotTargetSchema).max(MAX_VIEWERS_PER_ROOM_LIMIT),
+  }).strict(),
+  z.object({
+    type: z.literal("debug-screenshot-request"),
+    requestId: opaqueIdSchema,
+    uploadToken: sessionTokenSchema,
+  }).strict(),
+  z.object({
+    type: z.literal("debug-screenshot-ready"),
+    requestId: opaqueIdSchema,
+    peerId: opaqueIdSchema,
+    displayName: displayNameSchema,
+    downloadToken: sessionTokenSchema,
+    bytes: z.number().int().min(1).max(12 * 1024 * 1024),
+    width: debugScreenshotDimensionSchema,
+    height: debugScreenshotDimensionSchema,
+    codec: videoMimeTypeSchema.optional(),
+    route: z.enum(["p2p", "sfu", "agora"]).optional(),
+    colorSpace: debugScreenshotColorSpaceSchema.optional(),
+  }).strict(),
+  z.object({
+    type: z.literal("debug-screenshot-failed"),
+    requestId: opaqueIdSchema,
+    peerId: opaqueIdSchema,
+    displayName: displayNameSchema,
+    reason: z.enum([...debugScreenshotViewerFailureReasons, "disconnected"]),
+  }).strict(),
   z.object({ type: z.literal("relay-volunteer"), enabled: z.boolean(),
     capacity: z.number().int().min(0).max(MAX_VIEWERS_PER_ROOM_LIMIT),
     roomCapacity: z.number().int().min(1).max(MAX_VIEWERS_PER_ROOM_LIMIT).optional(),
@@ -1218,7 +1277,7 @@ export const serverMessageSchema = z.union([
     .strict(),
   z.object({
     type: z.literal("viewer-report-upload"),
-    uploadToken: z.string().regex(/^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/),
+    uploadToken: sessionTokenSchema,
   }).strict(),
   z
     .object({

@@ -22,6 +22,8 @@ var (
 	roomAccessPath      = regexp.MustCompile(`^/api/rooms/([1-9][0-9]{3})/access$`)
 )
 
+const debugScreenshotPath = "/api/debug-screenshot"
+
 // ServeHTTP dispatches requests and contains handler panics at the HTTP boundary.
 func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
@@ -42,6 +44,9 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if !s.acceptingTraffic.Load() {
 		// No traffic is accepted until startup completes; /healthz also returns 503.
 		recorder.Header().Set("Cache-Control", "no-store")
+		if requestPath(request) == debugScreenshotPath {
+			noStoreJSON(recorder)
+		}
 		recorder.Header().Set("Retry-After", "1")
 		sendJSON(recorder, http.StatusServiceUnavailable, errorBody{"Service starting"})
 		return
@@ -93,6 +98,7 @@ func (s *Server) route(
 			ViewerReportUpload:         s.viewerReports != nil,
 			AudioPresence:              true,
 			CoPlayPresence:             true,
+			DebugScreenshot:            true,
 			HostRoomSession:            true,
 		})
 		return
@@ -104,6 +110,10 @@ func (s *Server) route(
 	}
 	if path == "/api/viewer-debug-report" && s.viewerReports != nil {
 		s.handleViewerReport(writer, request, signaling)
+		return
+	}
+	if path == debugScreenshotPath {
+		s.handleDebugScreenshot(writer, request, signaling)
 		return
 	}
 

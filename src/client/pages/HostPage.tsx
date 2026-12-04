@@ -35,6 +35,7 @@ import { PlaybackControls } from "../components/living/PlaybackControls";
 import { CopyRoomInvite, RoomInviteField } from "../components/living/RoomInviteControls";
 import { useTheaterMode } from "../components/living/use-theater-mode";
 import { useHostPreviewPlayback } from "../components/living/use-host-preview-playback";
+import { useHostDebugScreenshot } from "../media/use-host-debug-screenshot";
 import { readRoomPreferences, saveRoomPreferences } from "../lib/room-preferences";
 import type { VideoFit } from "../media/video-geometry";
 import type { RoomInteractionSession } from "../lib/room-interactions";
@@ -108,7 +109,7 @@ import {
 import { readPreferredQuality, savePreferredQuality } from "../lib/quality-preference";
 import { AppQualityPreference } from "../native/quality-preference";
 import { createOpaqueId } from "../lib/opaque-id";
-import { debugError, debugEvent, debugOperation } from "../lib/debug";
+import { browserDebugEnabled, debugError, debugEvent, debugOperation } from "../lib/debug";
 import { observeDebugPlayback } from "../lib/debug-webrtc";
 import {
   defaultHostDisplayName,
@@ -690,6 +691,21 @@ export function HostPage({
   const nativePreviewTailRef = useRef<Promise<void>>(Promise.resolve());
   const nativeSourcePathRef = useRef<NativeCapturePath | null>(null);
   const nativeShareCleanupRef = useRef<Promise<void>>(Promise.resolve());
+  const [serverDebugScreenshot, setServerDebugScreenshot] = useState(false);
+  const { control: debugScreenshot, handleMessage: handleDebugScreenshot, reset: resetDebugScreenshot } = useHostDebugScreenshot(
+    browserDebugEnabled && serverDebugScreenshot && phase === "live",
+    () => {
+      const roomId = roomRef.current?.roomId;
+      if (!roomId || !shareGenerationRef.current) return null;
+      return {
+        roomId,
+        video: videoRef.current,
+        signal: signalRef.current,
+        native: nativeModeRef.current
+          ? { client: nativeConnection.current, shareId: nativeShareGenerationRef.current } : null,
+      };
+    },
+  );
 
   const { host: labeledHostPresence, viewers } = useMemo(
     () => labelParticipantSnapshot(participantPresence),
@@ -947,6 +963,7 @@ export function HostPage({
   }
 
   function disposeResources(notifyServer: boolean, keepRoomSession = false): void {
+    resetDebugScreenshot();
     setAgoraQuotaExhausted(false);
     if (routePolicyDraftRef.current) {
       applyRoutePolicy(routePolicyDraftRef.current);
@@ -2820,6 +2837,8 @@ export function HostPage({
       return previous;
     }
     previous?.stop();
+    resetDebugScreenshot();
+    setServerDebugScreenshot(false);
     hostRelayAvailableRef.current = false;
     requestedRelayCapacityRef.current = null;
     setHostRelaySupported(false);
@@ -2867,6 +2886,11 @@ export function HostPage({
         },
         onMessage: (message) => {
           if (signalRef.current !== signal || !isCurrentRoomAuthority(activeRoom)) return;
+          if (message.type === "debug-screenshot-started" || message.type === "debug-screenshot-ready" ||
+            message.type === "debug-screenshot-failed" || message.type === "debug-screenshot-rejected") {
+            handleDebugScreenshot(message);
+            return;
+          }
           if (message.type === "relay-volunteer") {
             if (message.roomCapacity === undefined) return;
             ordinaryRelayCapacityRef.current = message.roomCapacity;
@@ -3010,6 +3034,7 @@ export function HostPage({
     remoteInputPeersRef.current = [];
     void getRuntimeCapabilities().then(capabilities => {
       if (signalRef.current === signal) {
+        setServerDebugScreenshot(capabilities.debugScreenshot === true);
         hostRelayAvailableRef.current = capabilities.roomRelayCapacity === true && !capabilities.sfuOnly;
         setHostRelaySupported(hostRelayAvailableRef.current);
         updateHostRelayCapacity();
@@ -4124,6 +4149,7 @@ export function HostPage({
                 style={{ objectFit: pictureFit }} aria-label={t("host.stageAria")} />
             ) : null}
             {(stream || nativeActive) && <PlaybackControls videoRef={videoRef} stream={stream}
+              debugScreenshot={debugScreenshot}
               sharingAudio={{ ...shareVolume, switchingSource, available: nativeActive
                 ? !!nativeConnection.current?.health.nativeMedia.shareVolume : hostAudioRef.current?.commentaryAvailable === true,
                 onChange: changeShareVolume }}

@@ -25,7 +25,7 @@ func (s *Server) issueViewerReportToken(sess *session, authenticated *authentica
 // ViewerReportRoom checks authority before reading the body and consumes it
 // after the read. Either check can fail after the Viewer leaves or is replaced.
 func (s *Server) ViewerReportRoom(token string, consume bool) string {
-	sessionID, nonce, valid := protocol.ViewerReportTokenParts(token)
+	sessionID, nonce, valid := protocol.SessionTokenParts(token)
 	if !valid {
 		return ""
 	}

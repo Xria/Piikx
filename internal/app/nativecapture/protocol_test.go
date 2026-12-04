@@ -40,6 +40,63 @@ func TestReadFrameUsesTheBoundedVersionedEnvelope(t *testing.T) {
 	}
 }
 
+func TestReadSnapshotEnvelope(t *testing.T) {
+	const seq = 0xfedcba9876543210
+	header := [envelopeHeaderBytes]byte{'S', 'M', 'E', 'D', 2, 8, 1, 0,
+		0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe}
+	binary.BigEndian.PutUint16(header[24:26], MaxVideoDimension)
+	binary.BigEndian.PutUint16(header[26:28], 3)
+	data := []byte("\x89PNG\r\n\x1a\n")
+	binary.BigEndian.PutUint32(header[28:32], uint32(len(data)))
+	packet := append(header[:], data...)
+	frame, err := readFrame(bytes.NewReader(packet))
+	if err != nil || frame.Kind != FrameSnapshot || frame.SnapshotSeq != seq || !frame.HDR ||
+		frame.Width != MaxVideoDimension || frame.Height != 3 || frame.Timestamp != 0 ||
+		frame.Duration != 0 || frame.KeyFrame || !bytes.Equal(frame.Data, data) {
+		t.Fatalf("snapshot = %+v, %v", frame, err)
+	}
+	var encoded bytes.Buffer
+	if err := writeFrame(&encoded, frame); err != nil || !bytes.Equal(encoded.Bytes(), packet) {
+		t.Fatalf("snapshot differed from the C++ envelope: %v", err)
+	}
+
+	empty := header
+	empty[6] = 0
+	clear(empty[24:32])
+	frame, err = readFrame(bytes.NewReader(empty[:]))
+	if err != nil || frame.Kind != FrameSnapshot || frame.SnapshotSeq != seq || frame.HDR || len(frame.Data) != 0 {
+		t.Fatalf("empty snapshot = %+v, %v", frame, err)
+	}
+	empty[6] = FrameFlagHDR
+	if _, err := readFrame(bytes.NewReader(empty[:])); err == nil {
+		t.Fatal("empty snapshot advertised HDR")
+	}
+
+	atLimit := header
+	binary.BigEndian.PutUint32(atLimit[28:32], 16<<20)
+	if _, size, err := parseFrameHeader(atLimit[:]); err != nil || size != 16<<20 {
+		t.Fatalf("16 MiB snapshot: size = %d, error = %v", size, err)
+	}
+	for name, mutate := range map[string]func([]byte){
+		"unknown flag": func(value []byte) { value[6] |= 2 },
+		"layer":        func(value []byte) { value[7] = 1 },
+		"zero seq":     func(value []byte) { clear(value[8:16]) },
+		"duration":     func(value []byte) { value[23] = 1 },
+		"width limit":  func(value []byte) { binary.BigEndian.PutUint16(value[24:26], MaxVideoDimension+1) },
+		"height limit": func(value []byte) { binary.BigEndian.PutUint16(value[26:28], MaxVideoDimension+1) },
+		"no height":    func(value []byte) { clear(value[26:28]) },
+		"size limit":   func(value []byte) { binary.BigEndian.PutUint32(value[28:32], (16<<20)+1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := header
+			mutate(invalid[:])
+			if _, err := readFrame(bytes.NewReader(invalid[:])); err == nil || errors.Is(err, io.EOF) {
+				t.Fatalf("invalid snapshot header was not rejected before reading the payload: %v", err)
+			}
+		})
+	}
+}
+
 func TestReadFrameRejectsInvalidKindsFlagsAndBounds(t *testing.T) {
 	base := make([]byte, envelopeHeaderBytes+1)
 	copy(base, "SMED")

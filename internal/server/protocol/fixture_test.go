@@ -21,8 +21,9 @@ type wireFixture struct {
 		Valid  bool   `json:"valid"`
 	} `json:"clientMessages"`
 	ServerMessages []struct {
-		Name string `json:"name"`
-		JSON string `json:"json"`
+		Name  string `json:"name"`
+		JSON  string `json:"json"`
+		Valid *bool  `json:"valid"`
 	} `json:"serverMessages"`
 }
 
@@ -114,6 +115,12 @@ func TestFixtureServerSamplesRoundTrip(t *testing.T) {
 	for _, sample := range fixture.ServerMessages {
 		t.Run(sample.Name, func(t *testing.T) {
 			message, err := DecodeServerMessage([]byte(sample.JSON))
+			if sample.Valid != nil && !*sample.Valid {
+				if err == nil {
+					t.Fatal("expected the sample to be rejected")
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("decode: %v", err)
 			}

@@ -1,0 +1,521 @@
+import { Buffer } from "node:buffer";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PlaybackControls } from "../src/client/components/living/PlaybackControls";
+import type { DebugScreenshotControl } from "../src/client/components/living/DebugScreenshotPopover";
+import { downloadBlob } from "../src/client/lib/download";
+import { SignalingClient } from "../src/client/lib/signaling";
+import { useHostDebugScreenshot } from "../src/client/media/use-host-debug-screenshot";
+import { createViewerDebugScreenshotUpload } from "../src/client/media/viewer-debug-screenshot";
+import {
+  buildScreenshotFilename,
+  captureVideoFramePng,
+  fetchDebugScreenshotPng,
+  formatScreenshotBatchTimestamp,
+  isPngBlob,
+  sanitizeScreenshotFilenamePart,
+} from "../src/client/media/video-screenshot";
+import type { NativeClient } from "../src/client/native/client";
+import { say } from "../src/client/ui/copy";
+import type { ClientMessage, ServerMessage } from "../src/shared/protocol";
+import wireSamples from "./fixtures/wire-samples.json";
+
+vi.mock("../src/client/lib/download", () => ({ downloadBlob: vi.fn() }));
+
+const pngBytes = Uint8Array.from(Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64",
+));
+const png = new Blob([pngBytes], { type: "image/png" });
+const fakePng = new Blob(["fake PNG"], { type: "image/png" });
+const colorSpace = { primaries: "smpte170m", transfer: "bt709", matrix: "bt709", fullRange: false } as const;
+const roomId = "9527";
+const batchTime = new Date(2026, 0, 2, 3, 4, 5);
+const batchPrefix = "piik-20260102-030405-r9527-";
+
+let unmountHost: (() => Promise<void>) | undefined;
+
+afterEach(async () => {
+  await unmountHost?.();
+  unmountHost = undefined;
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+function video(readyState = 2, videoWidth = 1920, videoHeight = 1080): HTMLVideoElement {
+  return { readyState, videoWidth, videoHeight, paused: true } as HTMLVideoElement;
+}
+
+function stubCanvas() {
+  const drawImage = vi.fn();
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext: vi.fn(() => ({ drawImage })),
+    toBlob: vi.fn((callback: BlobCallback, _type: string) => callback(png)),
+  };
+  const createElement = vi.fn(() => canvas);
+  vi.stubGlobal("document", { createElement });
+  vi.stubGlobal("HTMLMediaElement", { HAVE_CURRENT_DATA: 2 });
+  vi.stubGlobal("VideoFrame", undefined);
+  return { canvas, createElement, drawImage };
+}
+
+function screenshotRequests(fetch: ReturnType<typeof vi.fn<typeof globalThis.fetch>>) {
+  return fetch.mock.calls.map(([url, init]) => ({
+    url, method: init?.method, authorization: new Headers(init?.headers).get("Authorization"),
+  }));
+}
+
+describe("video screenshot utilities", () => {
+  it("draws the current video frame at its original dimensions and exports a PNG", async () => {
+    const { canvas, createElement, drawImage } = stubCanvas();
+    const source = video();
+
+    const frame = await captureVideoFramePng(source);
+
+    expect(frame).toEqual({ blob: png, width: 1920, height: 1080 });
+    expect(frame?.blob.type).toBe("image/png");
+    expect(createElement).toHaveBeenCalledWith("canvas");
+    expect(canvas).toMatchObject({ width: 1920, height: 1080 });
+    expect(canvas.getContext).toHaveBeenCalledWith("2d", { colorSpace: "srgb" });
+    expect(drawImage).toHaveBeenCalledWith(source, 0, 0, 1920, 1080);
+    expect(canvas.toBlob).toHaveBeenCalledWith(expect.any(Function), "image/png");
+  });
+
+  it.each([
+    ["hasn't decoded a frame", 1, 1920, 1080],
+    ["has zero width", 2, 0, 1080],
+    ["has zero height", 2, 1920, 0],
+  ] as const)("skips a video that %s", async (_reason, readyState, width, height) => {
+    const { createElement } = stubCanvas();
+
+    await expect(captureVideoFramePng(video(readyState, width, height))).resolves.toBeNull();
+    expect(createElement).not.toHaveBeenCalled();
+  });
+
+  it("checks PNG bytes even when the Blob claims to be a PNG", async () => {
+    await expect(isPngBlob(png)).resolves.toBe(true);
+    await expect(isPngBlob(fakePng)).resolves.toBe(false);
+    await expect(isPngBlob(png.slice(0, 7, "image/png"))).resolves.toBe(false);
+  });
+
+  it("uses a common batch timestamp and cleans filename parts for each capture path", () => {
+    const timestamp = formatScreenshotBatchTimestamp(batchTime);
+    const batch = { timestamp, roomId, width: 1920, height: 1080 };
+    const displayName = '  观众/<A>:\\B*? "C"\t\n-D_2  ';
+    const viewer = {
+      ...batch, kind: "viewer", displayName, peerId: "1234/56789", codec: "VIDEO/H264", route: "p2p",
+    } as const;
+
+    expect(timestamp).toBe("20260102-030405");
+    expect(sanitizeScreenshotFilenamePart(displayName)).toBe("观众AB C -D_2");
+    expect(sanitizeScreenshotFilenamePart("/:*?")).toBe("viewer");
+    expect(buildScreenshotFilename({ ...batch, kind: "host-source", source: "hdr" }))
+      .toBe(batchPrefix + "1-host-source-1920x1080-hdr.png");
+    expect(buildScreenshotFilename({ ...batch, kind: "host-preview" }))
+      .toBe(batchPrefix + "2-host-preview-1920x1080.png");
+    expect(buildScreenshotFilename({ ...viewer, nativeCapture: true }))
+      .toBe(batchPrefix + "3-viewer-观众AB C -D_2-12345678-1920x1080-h264-p2p.png");
+    expect(buildScreenshotFilename({ ...viewer, nativeCapture: false, displayName: "/:*?", peerId: undefined }))
+      .toBe(batchPrefix + "2-viewer-viewer-1920x1080-h264-p2p.png");
+  });
+
+  it.each(["read", "throw"] as const)("closes the VideoFrame when colorSpace getters %s", async behavior => {
+    stubCanvas();
+    const source = video();
+    const close = vi.fn();
+    const construct = vi.fn();
+    vi.stubGlobal("VideoFrame", class {
+      constructor(input: HTMLVideoElement) { construct(input); }
+      close = close;
+      get colorSpace() {
+        return {
+          ...colorSpace,
+          get fullRange() {
+            if (behavior === "throw") throw new Error("Color space unavailable");
+            return colorSpace.fullRange;
+          },
+        };
+      }
+    });
+
+    const frame = await captureVideoFramePng(source);
+
+    expect(frame?.blob).toBe(png);
+    expect(frame?.colorSpace).toEqual(behavior === "read" ? colorSpace : undefined);
+    expect(construct).toHaveBeenCalledExactlyOnceWith(source);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries the first GET failure and acknowledges a validated PNG with DELETE", async () => {
+    const url = "/api/debug-screenshot";
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockRejectedValueOnce(new TypeError("Connection interrupted"))
+      .mockResolvedValueOnce(new Response(png))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await fetchDebugScreenshotPng(url, "download-token");
+
+    expect(await result.arrayBuffer()).toEqual(await png.arrayBuffer());
+    expect(screenshotRequests(fetch)).toEqual(["GET", "GET", "DELETE"].map(method => ({
+      url, method, authorization: "Bearer download-token",
+    })));
+  });
+
+  it("rejects invalid PNG downloads after the retry without sending DELETE", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => new Response(fakePng));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(fetchDebugScreenshotPng("/api/debug-screenshot", "download-token")).rejects.toThrow(/not a PNG/);
+    expect(screenshotRequests(fetch).map(({ method }) => method)).toEqual(["GET", "GET"]);
+  });
+});
+
+function renderControls(debugScreenshot?: DebugScreenshotControl) {
+  return renderToStaticMarkup(createElement(PlaybackControls, {
+    videoRef: { current: null },
+    stream: null,
+    canPlay: true,
+    theaterMode: false,
+    onPlay: () => {},
+    onToggleTheater: () => {},
+    ...(debugScreenshot ? { debugScreenshot } : {}),
+  }));
+}
+
+function buttonsWithLabel(markup: string, label: string) {
+  return (markup.match(/<button\b[^>]*>/g) ?? []).filter(button => button.includes(`aria-label="${label}"`));
+}
+
+type CaptureContext = NonNullable<ReturnType<Parameters<typeof useHostDebugScreenshot>[1]>>;
+
+async function mountHost(native: CaptureContext["native"] = null) {
+  const request = vi.fn((_id: string) => true);
+  const context: CaptureContext = { roomId, video: video(), signal: { requestDebugScreenshot: request }, native };
+  const page = Object.assign(new EventTarget(), {
+    nodeType: 9, defaultView: window, createElement: document.createElement,
+  });
+  const container = Object.assign(new EventTarget(), { nodeType: 1, tagName: "DIV", ownerDocument: page });
+  const root = createRoot(container as unknown as HTMLElement);
+  let state: ReturnType<typeof useHostDebugScreenshot> | undefined;
+
+  function Harness() {
+    state = useHostDebugScreenshot(true, () => context);
+    return null;
+  }
+
+  unmountHost = async () => {
+    await act(() => root.unmount());
+    state = undefined;
+    unmountHost = undefined;
+  };
+  await act(() => root.render(createElement(Harness)));
+
+  return {
+    get current() { return state!; },
+    get control() { return state!.control!; },
+    request,
+    async capture() {
+      await act(() => state!.control!.onCapture());
+      return request.mock.lastCall![0];
+    },
+  };
+}
+
+function nativeCapture(supported: boolean) {
+  const captureDebugSnapshot = vi.fn<NativeClient["captureDebugSnapshot"]>().mockResolvedValue({
+    blob: new Blob([png], { type: "image/png" }), width: 2560, height: 1440, hdr: true,
+  });
+  const client = { health: { nativeMedia: { debugSnapshot: supported } }, captureDebugSnapshot };
+  return { native: { client: client as unknown as NativeClient, shareId: "active-share" }, captureDebugSnapshot };
+}
+
+function readyMessage(requestId: string, peerId: string): Extract<ServerMessage, { type: "debug-screenshot-ready" }> {
+  return {
+    type: "debug-screenshot-ready", requestId, peerId, displayName: "Alice", downloadToken: "viewer-download-token",
+    bytes: png.size, width: 1280, height: 720, codec: "video/H264", route: "p2p", colorSpace,
+  };
+}
+
+describe("host debug screenshots", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(batchTime);
+    stubCanvas();
+    vi.stubGlobal("window", { setTimeout, clearTimeout, HTMLIFrameElement: class {} });
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  });
+
+  it("omits the screenshot button and results when the playback control prop is absent", () => {
+    const markup = renderControls();
+
+    expect(buttonsWithLabel(markup, say("debug.screenshot.action"))).toHaveLength(0);
+    expect(markup).not.toContain("lr-debug-screenshot");
+  });
+
+  it("disables the playback button for five seconds and shows the remaining time", async () => {
+    const host = await mountHost();
+    const expectButton = (seconds: number) => {
+      const markup = renderControls(host.control);
+      const buttons = buttonsWithLabel(markup, say("debug.screenshot.action"));
+      expect(buttons.length).toBeGreaterThan(0);
+      for (const button of buttons) expect(button.includes(' disabled=""')).toBe(seconds > 0);
+      if (seconds > 0) {
+        expect(markup).toContain(`data-cooldown="${say("debug.screenshot.cooldown", { seconds: String(seconds) })}"`);
+      } else {
+        expect(markup).not.toContain("data-cooldown");
+      }
+    };
+
+    expectButton(0);
+    await host.capture();
+    expectButton(5);
+    await act(() => vi.advanceTimersByTime(1_000));
+    expectButton(4);
+    await host.capture();
+    expect(host.request).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTime(3_999));
+    expectButton(1);
+    await act(() => vi.advanceTimersByTime(1));
+    expectButton(0);
+    await host.capture();
+    expect(host.request).toHaveBeenCalledTimes(2);
+  });
+
+  it("aligns local cooldown with the server retryAfterMs deadline", async () => {
+    const host = await mountHost();
+    const requestId = await host.capture();
+    await act(() => vi.advanceTimersByTime(1_000));
+
+    await act(() => host.current.handleMessage({
+      type: "debug-screenshot-rejected", requestId, reason: "cooldown", retryAfterMs: 1_250,
+    }));
+
+    expect(host.control.cooldownSeconds).toBe(2);
+    await act(() => vi.advanceTimersByTime(250));
+    expect(host.control.cooldownSeconds).toBe(1);
+    await act(() => vi.advanceTimersByTime(999));
+    expect(host.control.cooldownSeconds).toBe(1);
+    await act(() => vi.advanceTimersByTime(1));
+    expect(host.control.cooldownSeconds).toBe(0);
+    await host.capture();
+    expect(host.request).toHaveBeenCalledTimes(2);
+  });
+
+  it("captures the native source and preview, then resolves each viewer independently", async () => {
+    const { native, captureDebugSnapshot } = nativeCapture(true);
+    const host = await mountHost(native);
+    const requestId = await host.capture();
+    const status = () => Object.fromEntries(host.control.entries.map(entry => [entry.id, entry.status]));
+    const targets = [
+      { peerId: "ready-peer", displayName: "Alice", supported: true },
+      { peerId: "no-frame-peer", displayName: "Bob", supported: true },
+      { peerId: "disconnected-peer", displayName: "Carol", supported: true },
+      { peerId: "waiting-peer", displayName: "Dan", supported: true },
+      { peerId: "legacy-peer", displayName: "Eve", supported: false },
+    ];
+
+    expect(host.control.resultsOpen).toBe(true);
+    expect(captureDebugSnapshot).toHaveBeenCalledExactlyOnceWith(native.shareId, expect.any(AbortSignal));
+    expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), batchPrefix + "1-host-source-2560x1440-hdr.png");
+    expect(downloadBlob).toHaveBeenCalledWith(png, batchPrefix + "2-host-preview-1920x1080.png");
+    expect(status()).toEqual({ "host-source": "download-started", "host-preview": "download-started" });
+    await act(() => host.current.handleMessage({ type: "debug-screenshot-started", requestId, targets }));
+    expect(status()).toMatchObject({
+      "viewer:ready-peer": "waiting", "viewer:no-frame-peer": "waiting", "viewer:disconnected-peer": "waiting",
+      "viewer:waiting-peer": "waiting", "viewer:legacy-peer": "legacy-unsupported",
+    });
+
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(png))
+      .mockImplementationOnce(async () => {
+        expect(downloadBlob).toHaveBeenCalledTimes(2);
+        return new Response(null, { status: 204 });
+      });
+    vi.stubGlobal("fetch", fetch);
+    await act(() => host.current.handleMessage(readyMessage(requestId, "ready-peer")));
+    expect(screenshotRequests(fetch)).toEqual(["GET", "DELETE"].map(method => ({
+      url: "/api/debug-screenshot", method, authorization: "Bearer viewer-download-token",
+    })));
+    const entry = host.control.entries.find(item => item.id === "viewer:ready-peer")!;
+    const filename = batchPrefix + "3-viewer-Alice-ready-pe-1280x720-h264-p2p.png";
+    expect(entry).toMatchObject({
+      status: "download-started", width: 1280, height: 720, codec: "video/H264", route: "p2p",
+      colorSpace, filename, blob: expect.any(Blob),
+    });
+    expect(await entry.blob!.arrayBuffer()).toEqual(await png.arrayBuffer());
+    expect(vi.mocked(downloadBlob).mock.lastCall?.[0]).toBe(entry.blob);
+    expect(downloadBlob).toHaveBeenLastCalledWith(entry.blob, filename);
+    expect(buttonsWithLabel(renderControls(host.control), say("debug.screenshot.redownload"))).toHaveLength(3);
+
+    await act(() => host.control.onRedownload(entry.id));
+    expect(downloadBlob).toHaveBeenCalledTimes(4);
+    expect(vi.mocked(downloadBlob).mock.lastCall?.[0]).toBe(entry.blob);
+    expect(downloadBlob).toHaveBeenLastCalledWith(entry.blob, filename);
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    await act(() => {
+      host.current.handleMessage({
+        type: "debug-screenshot-failed", requestId, peerId: "no-frame-peer", displayName: "Bob", reason: "no-frame",
+      });
+      host.current.handleMessage({
+        type: "debug-screenshot-failed", requestId, peerId: "disconnected-peer", displayName: "Carol", reason: "disconnected",
+      });
+    });
+    await act(() => vi.advanceTimersByTime(9_999));
+    expect(status()).toMatchObject({
+      "viewer:no-frame-peer": "no-frame", "viewer:disconnected-peer": "failed", "viewer:waiting-peer": "waiting",
+    });
+    await act(() => vi.advanceTimersByTime(1));
+    expect(status()).toEqual({
+      "host-source": "download-started", "host-preview": "download-started", "viewer:ready-peer": "download-started",
+      "viewer:no-frame-peer": "no-frame", "viewer:disconnected-peer": "failed",
+      "viewer:waiting-peer": "timeout", "viewer:legacy-peer": "legacy-unsupported",
+    });
+  });
+
+  it("keeps the local preview available when the App cannot capture the native source", async () => {
+    const { native, captureDebugSnapshot } = nativeCapture(false);
+    const host = await mountHost(native);
+    const requestId = await host.capture();
+    await act(() => host.current.handleMessage({ type: "debug-screenshot-started", requestId, targets: [] }));
+
+    expect(captureDebugSnapshot).not.toHaveBeenCalled();
+    expect(host.control.entries).toMatchObject([
+      { id: "host-source", status: "app-unsupported" },
+      { id: "host-preview", status: "download-started", blob: png },
+    ]);
+    expect(host.control.noViewers).toBe(true);
+    expect(downloadBlob).toHaveBeenCalledExactlyOnceWith(png, batchPrefix + "2-host-preview-1920x1080.png");
+  });
+
+  it.each(["stopping sharing", "unmounting"] as const)("clears results and cancels pending work when %s", async action => {
+    const host = await mountHost();
+    const requestId = await host.capture();
+    const targets = ["ready-peer", "pending-peer", "waiting-peer"].map(peerId => ({
+      peerId, displayName: "Alice", supported: true,
+    }));
+    await act(() => host.current.handleMessage({ type: "debug-screenshot-started", requestId, targets }));
+    let finishGet!: (response: Response) => void;
+    const pendingGet = new Promise<Response>(resolve => { finishGet = resolve; });
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(png))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockReturnValueOnce(pendingGet);
+    vi.stubGlobal("fetch", fetch);
+    await act(() => host.current.handleMessage(readyMessage(requestId, "ready-peer")));
+    await act(() => host.current.handleMessage(readyMessage(requestId, "pending-peer")));
+    const signal = fetch.mock.lastCall?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    expect(host.control.entries.filter(entry => entry.blob).map(entry => entry.id))
+      .toEqual(["host-source", "viewer:ready-peer"]);
+    expect(downloadBlob).toHaveBeenCalledWith(png, batchPrefix + "1-host-source-1920x1080-browser.png");
+
+    if (action === "stopping sharing") await act(() => host.current.reset());
+    else await unmountHost!();
+
+    expect(signal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    await act(() => finishGet(new Response(png)));
+    const current = action === "unmounting" ? await mountHost() : host;
+    expect(current.control.entries).toEqual([]);
+    expect(current.control.resultsOpen).toBe(false);
+    expect(current.control.cooldownSeconds).toBe(0);
+    await act(() => current.control.onRedownload("viewer:ready-peer"));
+    expect(downloadBlob).toHaveBeenCalledTimes(2);
+  });
+});
+
+class ViewerSocket extends EventTarget {
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  readyState = ViewerSocket.OPEN;
+  sent: ClientMessage[] = [];
+
+  send(raw: string) { this.sent.push(JSON.parse(raw)); }
+  close() { this.readyState = ViewerSocket.CLOSING; }
+  open() { this.dispatchEvent(new Event("open")); }
+  receive(message: ServerMessage) {
+    this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(message) }));
+  }
+  disconnect() {
+    this.close();
+    this.dispatchEvent(Object.assign(new Event("close"), { code: 1006 }));
+  }
+}
+
+function startViewer(onMessage: (message: ServerMessage) => void = vi.fn()) {
+  vi.useFakeTimers();
+  const sockets: ViewerSocket[] = [];
+  vi.stubGlobal("WebSocket", class extends ViewerSocket {
+    constructor() { super(); sockets.push(this); }
+  });
+  vi.stubGlobal("window", { location: new URL("https://share.test/"), setTimeout, clearTimeout });
+  const signal = new SignalingClient({ role: "viewer", roomId, clientId: "viewer_client_12345678" }, {
+    onMessage, onStatus: vi.fn(), onAccessRequired: vi.fn(), onTerminated: vi.fn(),
+  });
+  signal.start();
+  sockets[0]!.open();
+  const authenticated: ServerMessage = JSON.parse(wireSamples.serverMessages.find(
+    sample => sample.name === "authenticated-viewer-minimal",
+  )!.json);
+  return { signal, sockets, authenticated };
+}
+
+describe("viewer debug screenshot signaling", () => {
+  it("subscribes only after authentication and resubscribes after reconnecting", async () => {
+    const { signal, sockets, authenticated } = startViewer();
+    const subscription = { type: "subscribe-debug-screenshot" };
+    const first = sockets[0]!;
+    try {
+      signal.enableDebugScreenshot();
+      expect(first.sent.map(message => message.type)).toEqual(["authenticate"]);
+      first.receive(authenticated);
+      expect(first.sent.filter(message => message.type === subscription.type)).toEqual([subscription]);
+
+      first.disconnect();
+      await vi.advanceTimersByTimeAsync(800);
+      expect(sockets).toHaveLength(2);
+      const second = sockets[1]!;
+      second.open();
+      expect(second.sent.map(message => message.type)).toEqual(["authenticate"]);
+      second.receive(authenticated);
+      expect(second.sent.filter(message => message.type === subscription.type)).toEqual([subscription]);
+    } finally {
+      signal.stop();
+    }
+  });
+
+  it("reports no-frame over signaling when a screenshot request arrives before a decoded frame", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("HTMLMediaElement", { HAVE_CURRENT_DATA: 2 });
+    const { signal, sockets, authenticated } = startViewer(message => {
+      if (message.type === "debug-screenshot-request") void uploader.upload(message);
+    });
+    const uploader = createViewerDebugScreenshotUpload({
+      getVideo: () => video(1),
+      readRoute: () => ({}),
+      sendFailure: signal.sendDebugScreenshotFailed.bind(signal),
+    });
+    const socket = sockets[0]!;
+    const requestId = "screenshot-round_01";
+    try {
+      socket.receive(authenticated);
+      signal.enableDebugScreenshot();
+      expect(socket.sent.at(-1)).toEqual({ type: "subscribe-debug-screenshot" });
+      socket.receive({
+        type: "debug-screenshot-request", requestId, uploadToken: "AAAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb",
+      });
+
+      expect(socket.sent.at(-1)).toEqual({ type: "debug-screenshot-failed", requestId, reason: "no-frame" });
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      signal.stop();
+    }
+  });
+});

@@ -5,6 +5,7 @@ import { useCopy } from "../../ui/copy";
 import { debugError } from "../../lib/debug";
 import { guideLink } from "../../lib/guide-link";
 import { Btn } from "./primitives";
+import { DebugScreenshotButtons, DebugScreenshotPopover, type DebugScreenshotControl } from "./DebugScreenshotPopover";
 import { PlaybackPictureControls, PlaybackSettings, type PlaybackSettingsProps } from "./PlaybackSettings";
 import { Tooltip } from "./Tooltip";
 import { useAnchoredPopover } from "./use-anchored-popover";
@@ -28,7 +29,7 @@ export type SharingAudioControl = Pick<ViewerAudioSnapshot, "level" | "muted"> &
 export function PlaybackControls({
   videoRef, stream, audioTrackKey, audioAvailable, canPlay, theaterMode, onPlay, onPause,
   onToggleTheater, onReconnect, reconnectAvailable,
-  overlayAction, overlaySettings, remoteActions, settings, sharingAudio,
+  overlayAction, overlaySettings, remoteActions, settings, sharingAudio, debugScreenshot,
 }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   stream: MediaStream | null;
@@ -46,6 +47,7 @@ export function PlaybackControls({
   remoteActions?: ReactNode;
   settings?: PlaybackSettingsProps;
   sharingAudio?: SharingAudioControl;
+  debugScreenshot?: DebugScreenshotControl;
 }) {
   const audioRef = useRef<ViewerAudio | null>(null);
   const controlsRef = useRef<HTMLDivElement | null>(null);
@@ -149,7 +151,8 @@ export function PlaybackControls({
       audioRef.current?.setLevel(level);
       audioRef.current?.setMuted(false);
     }} onToggleTheater={onToggleTheater} onReconnect={onReconnect}
-    reconnectAvailable={reconnectAvailable} overlayAction={overlayAction} overlaySettings={overlaySettings} remoteActions={remoteActions} settings={settings} />;
+    reconnectAvailable={reconnectAvailable} overlayAction={overlayAction} overlaySettings={overlaySettings} remoteActions={remoteActions}
+    settings={settings} debugScreenshot={debugScreenshot} />;
 }
 
 // The film shares the rendered controls; the component above alone owns media effects.
@@ -157,7 +160,7 @@ export function PlaybackControlsView({
   controlsRef, visibility, audio, paused, hasAudio, canPlay, theaterMode,
   fullscreen, fullscreenFailed, picture, togglePlayback, toggleFullscreen,
   toggleMute, setLevel, onToggleTheater, onReconnect, reconnectAvailable, overlayAction, overlaySettings, remoteActions, settings,
-  sharingAudio = false, audioControlAvailable = true, switchingAudioSource = false,
+  sharingAudio = false, audioControlAvailable = true, switchingAudioSource = false, debugScreenshot,
 }: {
   controlsRef?: RefObject<HTMLDivElement | null>; visibility?: PlaybackVisibility;
   audio: ViewerAudioSnapshot; paused: boolean; hasAudio: boolean; canPlay: boolean;
@@ -169,11 +172,13 @@ export function PlaybackControlsView({
   reconnectAvailable?: boolean; overlayAction?: ReactNode; overlaySettings?: ReactNode; remoteActions?: ReactNode;
   settings?: PlaybackSettingsProps;
   sharingAudio?: boolean; audioControlAvailable?: boolean; switchingAudioSource?: boolean;
+  debugScreenshot?: DebugScreenshotControl;
 }) {
   const { t, vis, lang } = useCopy();
   const showSoundHelp = canPlay && !hasAudio && !sharingAudio;
   const soundGuide = guideLink(lang, "sound-help", { en: "i-can-see-the-picture-but-cannot-hear-the-game", zh: "有画面但听不到游戏声音" });
   const controlsId = useId();
+  const screenshotResultsId = useId();
   const localControlsRef = useRef<HTMLDivElement>(null);
   const barRef = controlsRef ?? localControlsRef;
   const [chin, setChin] = useState<HTMLElement | null>(null);
@@ -236,8 +241,12 @@ export function PlaybackControlsView({
         {remoteActions}
         <span className="lr-playback-view" role="group" aria-label={t("playback.viewControls")}>
           {overlayAction}
-          {settings && <span className="lr-playback-picture-actions"><PlaybackPictureControls settings={settings} /></span>}
+          {(settings || debugScreenshot) && <span className="lr-playback-picture-actions">
+            {settings && <PlaybackPictureControls settings={settings} />}
+            {debugScreenshot && <DebugScreenshotButtons control={debugScreenshot} resultsId={screenshotResultsId} />}
+          </span>}
           <PlaybackMore anchor={barRef} settings={settings} overlaySettings={overlaySettings}
+            pictureActions={debugScreenshot && <DebugScreenshotButtons control={debugScreenshot} resultsId={screenshotResultsId} captions />}
             soundHelp={showSoundHelp ? soundGuide : undefined}
             onReconnect={onReconnect} reconnectAvailable={reconnectAvailable} />
         </span>
@@ -257,14 +266,16 @@ export function PlaybackControlsView({
             onClick={toggleFullscreen} />
         ) : null}
       </span>
+      {debugScreenshot && <DebugScreenshotPopover anchor={barRef} id={screenshotResultsId} control={debugScreenshot} />}
     </div>
     {chin && !theaterMode && !fullscreen.active ? createPortal(reveal, chin) : reveal}
   </>;
 }
 
-// Only detailed preferences belong here; direct playback actions stay outside.
-function PlaybackMore({ anchor, settings, overlaySettings, onReconnect, reconnectAvailable, soundHelp }: {
+// Narrow playback bars move picture actions into the settings popover.
+function PlaybackMore({ anchor, settings, overlaySettings, pictureActions, onReconnect, reconnectAvailable, soundHelp }: {
   anchor: RefObject<HTMLDivElement | null>; settings?: PlaybackSettingsProps; overlaySettings?: ReactNode;
+  pictureActions?: ReactNode;
   onReconnect?: () => void; reconnectAvailable?: boolean;
   soundHelp?: string;
 }) {
@@ -273,7 +284,7 @@ function PlaybackMore({ anchor, settings, overlaySettings, onReconnect, reconnec
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const detailed = Boolean(settings?.preview || settings?.buffering || settings?.remoteTouch || overlaySettings || settings?.route || settings?.relayVolunteer || onReconnect || soundHelp);
-  const available = detailed || Boolean(settings);
+  const available = detailed || Boolean(settings || pictureActions);
   useAnchoredPopover(anchor, panel, { align: "center", minVisibleHeight: 160, enabled: available });
   const reconnect = onReconnect ? <Btn icon="refresh" title="viewer.reconnect" size="dense" hint="hint-reconnect" draw="playback-reconnect"
     cap="viewer.reconnect" disabled={!reconnectAvailable} onClick={() => {
@@ -289,7 +300,8 @@ function PlaybackMore({ anchor, settings, overlaySettings, onReconnect, reconnec
         <h3>{t("playback.more")}</h3>
         <Btn icon="x" title="common.close" hint="hint-close" quiet size="compact" onClick={() => panel.current?.hidePopover()} />
       </header>
-      <PlaybackSettings {...settings} picture={settings} overlaySettings={overlaySettings} reconnect={reconnect} />
+      <PlaybackSettings {...settings} picture={settings} pictureActions={pictureActions}
+        overlaySettings={overlaySettings} reconnect={reconnect} />
       {soundHelp && <a className="lr-btn is-quiet" href={soundHelp} target="_blank" rel="noopener noreferrer">{t("playback.soundHelp")}</a>}
     </div>
   </span>;

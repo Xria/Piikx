@@ -37,6 +37,9 @@ const (
 )
 
 var (
+	// ErrSnapshotUnsupported means this capture mode cannot produce snapshots.
+	ErrSnapshotUnsupported = errors.New("native capture debug snapshot is unsupported")
+
 	captureStageCode = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 	captureHRESULT   = regexp.MustCompile(`^0x[0-9a-fA-F]{8}$`)
 )
@@ -176,7 +179,8 @@ func validVideoPreference(preference string) bool {
 }
 
 type Stream struct {
-	remoteInput bool
+	remoteInput   bool
+	debugSnapshot bool
 	cancel      context.CancelFunc
 	input       io.ReadCloser
 	key         io.WriteCloser
@@ -362,6 +366,7 @@ func StartVideo(parent context.Context, executable string, options VideoOptions)
 	}
 	stream.outputs = outputs
 	stream.remoteInput = options.RemoteInput
+	stream.debugSnapshot = runtime.GOOS == "windows"
 	for layer := range min(options.FormatCount(), len(outputs)) {
 		stream.active[layer] = true
 	}
@@ -683,6 +688,20 @@ func (stream *Stream) RequestKeyFrame(layer int) error {
 		return errors.New("native recovery output is invalid")
 	}
 	return stream.writeControl("K " + strconv.Itoa(layer))
+}
+
+// RequestSnapshot sends a control envelope. The caller receives the reply
+// through the same Read loop that consumes the media frames.
+func (stream *Stream) RequestSnapshot(seq uint64) error {
+	if !stream.debugSnapshot {
+		return ErrSnapshotUnsupported
+	}
+	if seq == 0 {
+		return errors.New("native capture snapshot sequence is invalid")
+	}
+	timer := time.AfterFunc(captureStopTimeout, stream.cancel)
+	defer timer.Stop()
+	return stream.writeControl("S " + strconv.FormatUint(seq, 10))
 }
 
 func (stream *Stream) SetOutputActive(layer int, active bool) error {

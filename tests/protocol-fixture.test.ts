@@ -46,6 +46,7 @@ interface ClientSample {
 interface ServerSample {
   name: string;
   json: string;
+  valid?: boolean;
 }
 
 interface WireFixture {
@@ -121,8 +122,10 @@ describe("shared wire fixture", () => {
       [
         "client:abandon-room",
         "client:authenticate",
+        "client:debug-screenshot-failed",
         "client:refresh-sfu",
         "client:relay-capacity",
+        "client:request-debug-screenshot",
         "client:request-route-diagnostic",
         "client:reset-sender-quality",
         "client:restart-request",
@@ -143,6 +146,7 @@ describe("shared wire fixture", () => {
         "client:signaling-challenge",
         "client:stop-sharing",
         "client:subscribe-co-play-presence",
+        "client:subscribe-debug-screenshot",
         "client:subscribe-room-interactions",
         "client:subscribe-room-voice",
         "client:room-voice-command",
@@ -168,13 +172,18 @@ describe("shared wire fixture", () => {
 
   it("covers every server message variant", () => {
     const covered = new Set(
-      fixture.serverMessages.map(
+      fixture.serverMessages.filter(sample => sample.valid !== false).map(
         (sample) => (JSON.parse(sample.json) as { type: string }).type,
       ),
     );
     expect([...covered].sort()).toEqual([
       "authenticated",
       "co-play-presence",
+      "debug-screenshot-failed",
+      "debug-screenshot-ready",
+      "debug-screenshot-rejected",
+      "debug-screenshot-request",
+      "debug-screenshot-started",
       "error",
       "host-status",
       "pause-sharing-source",
@@ -201,10 +210,10 @@ describe("shared wire fixture", () => {
   });
 
   it.each(fixture.serverMessages.map((sample) => [sample.name, sample] as const))(
-    "server sample %s parses",
+    "server sample %s matches its recorded validity",
     (_name, sample) => {
       expect(serverMessageSchema.safeParse(JSON.parse(sample.json)).success).toBe(
-        true,
+        sample.valid ?? true,
       );
     },
   );

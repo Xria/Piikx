@@ -42,6 +42,7 @@
 #include "adaptive_encoder.h"
 #include "capture_control.h"
 #include "capture_input.h"
+#include "capture_snapshot.h"
 #include "h264_decoder.h"
 #include "capture_output.h"
 #include "output_mailbox.h"
@@ -1549,6 +1550,7 @@ struct CaptureInput final {
   DXGI_COLOR_SPACE_TYPE color_space = kDesktopColor;
   UINT32 width = 0;
   UINT32 height = 0;
+  bool hdr = false;
   SIZE presentation{};
   // Presentation advances on still refresh; content identity does not.
   UINT64 timestamp = 0;
@@ -2026,6 +2028,7 @@ void RunVideoCapture(ProductArguments arguments) {
   piik::capture::CapturePresentation presentation(arguments.target_kind,
                                                       arguments.source_id);
   ProtocolWriter writer;
+  piik::capture::windows::CaptureSnapshot snapshot(device.device.Get(), writer);
 
   using namespace winrt::Windows::Graphics::Capture;
   using winrt::Windows::Graphics::DirectX::DirectXPixelFormat;
@@ -2105,7 +2108,9 @@ void RunVideoCapture(ProductArguments arguments) {
   auto cleanup = [&]() noexcept {
     SetEvent(shutdown->get());
     writer.Stop();
+    snapshot.Stop();
     for (auto& worker : workers) worker->Stop();
+    snapshot.Join();
     try {
       pool.FrameArrived(frame_token);
     } catch (...) {
@@ -2171,23 +2176,6 @@ void RunVideoCapture(ProductArguments arguments) {
     const HANDLE display_waits[] = {shutdown->get(), frame_ready->get()};
     for (;;) {
       refresh_input = refresh_requested.exchange(false) || refresh_input;
-      for (const auto& control : controls.Read()) {
-        if (control.kind == 'Q') {
-          cleanup();
-          return;
-        }
-        if (control.kind == 'A') {
-          refresh_input = ApplyOutputControl(control, workers) || refresh_input;
-          continue;
-        }
-        ApplyOutputControl(control, workers);
-        refresh_input = true;
-      }
-      border.Apply(capture_session);
-      if (window_target && !IsWindow(reinterpret_cast<HWND>(
-              static_cast<UINT_PTR>(arguments.source_id)))) {
-        Fail("capture-closed", "selected source stopped capture");
-      }
       // WGC can deliver a minimized title-bar frame after the window is restored.
       // Fence that suspended content by capture time, not current window geometry.
       const bool minimized = window_target && IsIconic(reinterpret_cast<HWND>(
@@ -2196,6 +2184,34 @@ void RunVideoCapture(ProductArguments arguments) {
         minimum_capture_timestamp = static_cast<UINT64>(MFGetSystemTime());
       }
       window_minimized = minimized;
+      for (const auto& control : controls.Read()) {
+        if (control.kind == 'Q') {
+          cleanup();
+          return;
+        }
+        if (control.kind == 'S') {
+          if (latest_input && !minimized &&
+              latest_input->capture_timestamp >= minimum_capture_timestamp) {
+            snapshot.Request(control.sequence, latest_input->texture.Get(),
+                             latest_input->width, latest_input->height, latest_input->hdr);
+          } else {
+            snapshot.Request(control.sequence);
+          }
+          continue;
+        }
+        if (control.kind == 'A') {
+          refresh_input = ApplyOutputControl(control, workers) || refresh_input;
+          continue;
+        }
+        ApplyOutputControl(control, workers);
+        refresh_input = true;
+      }
+      snapshot.Poll();
+      border.Apply(capture_session);
+      if (window_target && !IsWindow(reinterpret_cast<HWND>(
+              static_cast<UINT_PTR>(arguments.source_id)))) {
+        Fail("capture-closed", "selected source stopped capture");
+      }
       DWORD wait = window_target
                        ? WaitForMultipleObjects(3, window_waits, FALSE, control_wait_ms)
                        : WaitForMultipleObjects(2, display_waits, FALSE, control_wait_ms);
@@ -2275,6 +2291,7 @@ void RunVideoCapture(ProductArguments arguments) {
       input->texture = sdr.Convert(source.Get(), color);
       input->width = content_width;
       input->height = content_height;
+      input->hdr = color.hdr;
       input->timestamp = *presentation_timestamp;
       input->capture_timestamp = timestamp;
       input->presentation = presentation.Resolve(content_width, content_height,

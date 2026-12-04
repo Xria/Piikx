@@ -63,6 +63,7 @@ export const nativeHealthSchema = nativeDiscoveryIdentitySchema.extend({
       softwareVP8: z.boolean().default(false),
       encoderQualityPreference: z.boolean().optional(),
       singleOutput: z.boolean().optional(),
+      debugSnapshot: z.boolean().optional(),
     })
     .prefault({}),
 });
@@ -159,9 +160,21 @@ export const requestFailedResponseSchema = z
   .object({
     ...responseBase,
     type: z.literal("request-failed"),
-    code: z.enum(["operation-failed", "source-canceled"]),
+    code: z.enum([
+      "operation-failed", "source-canceled", "share-not-active",
+      "debug-snapshot-unsupported", "debug-snapshot-unavailable", "debug-snapshot-timeout",
+    ]),
   })
   .strict();
+export const debugSnapshotCapturedResponseSchema = z.object({
+  ...responseBase,
+  type: z.literal("debug-snapshot-captured"),
+  ok: z.literal(true),
+  snapshotToken: z.string().length(43).regex(/^[A-Za-z0-9_-]+$/),
+  width: z.number().int().min(1).max(8192),
+  height: z.number().int().min(1).max(8192),
+  hdr: z.boolean(),
+}).strict();
 export const captureOptionsResponseSchema = z
   .object({
     ...responseBase,

@@ -96,6 +96,7 @@ type NativeMediaCapabilities struct {
 	RemoteStopShortcut           bool                       `json:"remoteStopShortcut,omitempty"`
 	RemoteCoPlay                 bool                       `json:"remoteCoPlay,omitempty"`
 	Video                        bool                       `json:"video"`
+	DebugSnapshot                bool                       `json:"debugSnapshot,omitempty"`
 	CaptureBorderControl         bool                       `json:"captureBorderControl,omitempty"`
 	Microphone                   bool                       `json:"microphone,omitempty"`
 	SourceCancellation           bool                       `json:"sourceCancellation,omitempty"`
@@ -137,11 +138,12 @@ type Server struct {
 // Claims start before the WebSocket upgrade so revocation also retires a
 // pending handshake, even if that same origin is approved again later.
 type controlConnection struct {
-	origin string
-	ctx    context.Context
-	cancel context.CancelFunc
-	socket *websocket.Conn
-	done   chan struct{}
+	origin   string
+	ctx      context.Context
+	cancel   context.CancelFunc
+	socket   *websocket.Conn
+	done     chan struct{}
+	snapshot *debugSnapshotSlot // Guarded by Server.mu.
 }
 
 func Start(parent context.Context, options Options) (*Server, error) {
@@ -236,7 +238,7 @@ func (server *Server) setAllowedOriginsLocked(origins []string) []*controlConnec
 	var retired []*controlConnection
 	for connection := range server.connections {
 		if connection.ctx.Err() != nil || !server.originAllowedLocked(connection.origin) {
-			connection.cancel()
+			connection.retireLocked()
 			retired = append(retired, connection)
 		}
 	}
@@ -276,7 +278,7 @@ func (server *Server) Close() error {
 		server.closed = true
 		connections := make([]*websocket.Conn, 0, len(server.connections))
 		for connection := range server.connections {
-			connection.cancel()
+			connection.retireLocked()
 			if connection.socket != nil {
 				connections = append(connections, connection.socket)
 			}
@@ -332,6 +334,8 @@ func (server *Server) ServeHTTP(response http.ResponseWriter, request *http.Requ
 		server.handleHealth(response, request)
 	case "/control":
 		server.handleControl(response, request)
+	case "/debug-snapshot":
+		server.handleDebugSnapshot(response, request)
 	case "/presentation":
 		server.handlePresentation(response, request)
 	case "/quality-preference":
@@ -521,13 +525,22 @@ func (server *Server) handleControl(response http.ResponseWriter, request *http.
 	}); err != nil {
 		return
 	}
-	controlContext, cancelControl := claim.ctx, claim.cancel
+	controlContext := claim.ctx
+	if server.nativeMedia.DebugSnapshot && claim.origin != "" {
+		controlContext = context.WithValue(controlContext, debugSnapshotStoreKey{}, server.debugSnapshotStore(claim))
+	}
+	cancelControl := func() {
+		server.mu.Lock()
+		claim.retireLocked()
+		server.mu.Unlock()
+	}
 	var extension ControlSession
 	if server.newControl != nil {
 		extension = server.newControl()
 	}
 	if extension != nil {
 		defer extension.Close()
+		defer cancelControl()
 		go func() {
 			for {
 				select {
@@ -706,12 +719,17 @@ func (server *Server) setConnection(claim *controlConnection, connection *websoc
 }
 
 func (server *Server) releaseConnection(connection *controlConnection) {
-	connection.cancel()
 	server.mu.Lock()
+	connection.retireLocked()
 	delete(server.connections, connection)
 	server.mu.Unlock()
 	server.controls.Done()
 	close(connection.done)
+}
+
+func (connection *controlConnection) retireLocked() {
+	connection.cancel()
+	connection.clearDebugSnapshotLocked()
 }
 
 func listenInRange(bindAddress string, start, end int) (net.Listener, error) {

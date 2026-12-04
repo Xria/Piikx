@@ -1,6 +1,7 @@
 import type { VideoFit } from "../media/video-geometry";
 import {
   useEffect,
+  useEffectEvent,
   useMemo,
   useReducer,
   useRef,
@@ -37,6 +38,7 @@ import { RoomVoicePanel, RoomVoiceControls, RoomVoiceSettings } from "../room-vo
 import { getRuntimeCapabilities } from "../lib/api";
 import { browserDebugSequence } from "../lib/debug";
 import { startViewerDebugUploads } from "../lib/viewer-debug-upload";
+import { createViewerDebugScreenshotUpload } from "../media/viewer-debug-screenshot";
 import { ConnectionDetails } from "../components/living/ConnectionDetails";
 import { PawnDetail } from "../components/living/PawnDetail";
 import { Lcd } from "../components/living/RoomChip";
@@ -377,6 +379,11 @@ export function ViewerPage({
     reconnectRoute !== null &&
     presentationState.connection !== "reconnecting";
   const routeMetrics = routePresentation.evidence?.metrics ?? null;
+  const readScreenshotRoute = useEffectEvent(() => ({
+    codec: routeMetrics?.codec ?? undefined,
+    route: (agoraUpstream ? "agora"
+      : assignedRouteKind === "sfu" || assignedRouteKind === "p2p" ? assignedRouteKind : undefined) as "p2p" | "sfu" | "agora" | undefined,
+  }));
 
   function bindRemoteStream(stream: MediaStream, revision: number): void {
     const current = remoteMediaRef.current;
@@ -645,6 +652,7 @@ export function ViewerPage({
             if (status !== "connected") {
               setCoPlayParticipants([]);
               debugUploads?.cancel();
+              screenshotUpload.cancel();
             }
             dispatchPresentation({ type: "signal", signal: status });
           }
@@ -668,10 +676,21 @@ export function ViewerPage({
             void debugUploads?.upload(message.uploadToken);
             return;
           }
+          if (message.type === "debug-screenshot-request") {
+            void screenshotUpload.upload(message);
+            return;
+          }
           void handleMessage(message, messageAuthority.tokenFor(message));
         },
       },
     );
+
+    const screenshotUpload = createViewerDebugScreenshotUpload({
+      getVideo: () => videoRef.current,
+      readRoute: readScreenshotRoute,
+      sendFailure: (requestId, reason) => signal.sendDebugScreenshotFailed(requestId, reason),
+    });
+
     setInteractionSession(null);
     setDebugUploadEnabled(false);
     setRouteOptions(null);
@@ -720,6 +739,7 @@ export function ViewerPage({
       }
       if (active && capabilities.audioPresence) signal.enableAudioPresence();
       if (active && capabilities.coPlayPresence) signal.enableCoPlayPresence();
+      if (active && capabilities.debugScreenshot === true) signal.enableDebugScreenshot();
       if (active && capabilities.roomInteractions) setInteractionSession(signal.enableRoomInteractions(capabilities.roomReactionIds));
       if (active && capabilities.roomVoice) setRoomVoiceSession(signal.enableRoomVoice({ listeningPresence: capabilities.roomVoiceListeningPresence, bitrate: capabilities.roomVoiceBitrate }));
       if (active) {
@@ -1992,6 +2012,7 @@ export function ViewerPage({
     return () => {
       active = false;
       debugUploads?.dispose();
+      screenshotUpload.cancel();
       applyScreenBufferRef.current = null;
       setScreenBufferStatus(null);
       requestRelayVolunteerRef.current = null;

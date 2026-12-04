@@ -80,19 +80,20 @@ type Options struct {
 
 // Server owns one shared HTTP, room-authority and media service lifecycle.
 type Server struct {
-	config        config.Config
-	store         *room.Store
-	siteAccess    *siteAccessGate
-	frontend      http.Handler
-	logger        *slog.Logger
-	viewerReports *viewerReports
-	media         *sfu.Media
-	agora         *agora.Relay
-	mediaMux      ice.UDPMux
-	sfuPublicIP   atomic.Pointer[string]
-	stopSFUDNS    func()
-	signalOptions signal.Options
-	httpServer    *http.Server
+	config                 config.Config
+	store                  *room.Store
+	siteAccess             *siteAccessGate
+	frontend               http.Handler
+	logger                 *slog.Logger
+	viewerReports          *viewerReports
+	debugScreenshotUploads chan struct{}
+	media                  *sfu.Media
+	agora                  *agora.Relay
+	mediaMux               ice.UDPMux
+	sfuPublicIP            atomic.Pointer[string]
+	stopSFUDNS             func()
+	signalOptions          signal.Options
+	httpServer             *http.Server
 	// Listen binds unless New received owned listeners. Shutdown waits for
 	// startupDone before reading them; closing before Listen also releases them.
 	listeners []net.Listener
@@ -146,12 +147,13 @@ func New(options Options) (*Server, error) {
 	}
 
 	server := &Server{
-		config:      configuration,
-		store:       store,
-		siteAccess:  siteAccess,
-		logger:      logger,
-		startupDone: make(chan struct{}),
-		done:        make(chan error, 1),
+		config:                 configuration,
+		store:                  store,
+		siteAccess:             siteAccess,
+		logger:                 logger,
+		debugScreenshotUploads: make(chan struct{}, 4),
+		startupDone:            make(chan struct{}),
+		done:                   make(chan error, 1),
 	}
 	server.listeners = append([]net.Listener(nil), options.Listeners...)
 	if options.ViewerReportDirectory != "" {

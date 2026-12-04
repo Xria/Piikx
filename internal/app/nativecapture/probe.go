@@ -63,6 +63,7 @@ type Capabilities struct {
 
 type Summary struct {
 	Video                 bool
+	DebugSnapshot         bool
 	CaptureBorderControl  bool
 	Microphone            bool
 	ProcessAudio          bool
@@ -75,6 +76,7 @@ type Summary struct {
 func (capabilities Capabilities) Summary() Summary {
 	summary := Summary{
 		Video:                 capabilities.VideoCapture,
+		DebugSnapshot:         capabilities.Platform == "windows" && capabilities.VideoCapture,
 		CaptureBorderControl:  capabilities.VideoCapture && capabilities.CaptureBorderControl,
 		Microphone:            capabilities.Microphone,
 		ProcessAudio:          capabilities.ProcessAudio,

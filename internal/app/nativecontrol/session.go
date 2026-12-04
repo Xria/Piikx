@@ -37,7 +37,10 @@ const (
 	maxEdgeCapacity   = mediaedge.MaxRelayChildren
 )
 
-var identityPattern = regexp.MustCompile("^[A-Za-z0-9_-]{8,256}$")
+var (
+	identityPattern               = regexp.MustCompile("^[A-Za-z0-9_-]{8,256}$")
+	errDebugSnapshotShareInactive = errors.New("native debug snapshot share is not active")
+)
 
 type Session struct {
 	captureProcess string
@@ -149,6 +152,40 @@ func (session *Session) Handle(ctx context.Context, payload []byte) (result any,
 		return captureOptionsResponse{
 			responseEnvelope: response(envelope, "capture-options"),
 			Adapters:         session.capabilities.Adapters,
+		}, nil
+	case "capture-debug-snapshot":
+		var request captureDebugSnapshotRequest
+		if err := decodeStrict(payload, &request); err != nil || !validIdentities(request.ShareID) {
+			return nil, protocolViolation("native debug snapshot request is invalid")
+		}
+		host := session.current(request.ShareID)
+		if host == nil {
+			return nil, errDebugSnapshotShareInactive
+		}
+		if !session.capabilities.Summary().DebugSnapshot {
+			return nil, nativehost.ErrDebugSnapshotUnsupported
+		}
+		snapshot, err := host.CaptureDebugSnapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		session.mu.Lock()
+		if session.closed || session.host != host {
+			session.mu.Unlock()
+			return nil, errDebugSnapshotShareInactive
+		}
+		token, err := loopback.StoreDebugSnapshot(ctx, snapshot.PNG)
+		session.mu.Unlock()
+		if err != nil {
+			return nil, errors.Join(nativehost.ErrDebugSnapshotUnavailable, err)
+		}
+		return captureDebugSnapshotResponse{
+			responseEnvelope: response(envelope, "debug-snapshot-captured"),
+			OK:               true,
+			SnapshotToken:    token,
+			Width:            snapshot.Width,
+			Height:           snapshot.Height,
+			HDR:              snapshot.HDR,
 		}, nil
 	case "list-microphones":
 		var request requestEnvelope
@@ -1249,8 +1286,20 @@ func operationFailure(request requestEnvelope, causes ...error) requestFailedRes
 			"requestType", diagnostics.SafeText(request.Type), diagnostics.Error(causes[0]))
 	}
 	code := "operation-failed"
-	if request.reportSourceCancellation && len(causes) > 0 && errors.Is(causes[0], nativecapture.ErrSourceCanceled) {
-		code = "source-canceled"
+	if len(causes) > 0 {
+		cause := causes[0]
+		switch {
+		case request.reportSourceCancellation && errors.Is(cause, nativecapture.ErrSourceCanceled):
+			code = "source-canceled"
+		case errors.Is(cause, errDebugSnapshotShareInactive):
+			code = "share-not-active"
+		case errors.Is(cause, nativehost.ErrDebugSnapshotUnsupported):
+			code = "debug-snapshot-unsupported"
+		case errors.Is(cause, nativehost.ErrDebugSnapshotUnavailable):
+			code = "debug-snapshot-unavailable"
+		case request.Type == "capture-debug-snapshot" && errors.Is(cause, context.DeadlineExceeded):
+			code = "debug-snapshot-timeout"
+		}
 	}
 	return requestFailedResponse{
 		responseEnvelope: response(request, "request-failed"),

@@ -18,6 +18,7 @@ const (
 	maxMediaBytes                = encoded.MaxAccessUnitBytes
 	maxStatusBytes               = 4 * 1024
 	maxControlBytes              = 64
+	MaxSnapshotBytes             = 16 << 20
 	MaxVideoDimension            = 8192
 	MaxVideoPixels               = 36_864 * 16 * 16
 	MaxVideoMacroblocksPerSecond = 2_073_600
@@ -73,18 +74,23 @@ const (
 	FrameBegin            FrameKind = 5
 	FrameLayerUnavailable FrameKind = 6
 	FrameControl          FrameKind = 7
+	FrameSnapshot         FrameKind = 8
 )
+
+const FrameFlagHDR = 1
 
 type Frame struct {
 	Kind FrameKind
 	// KeyFrame denotes independent recovery, including H264 SPS/PPS when needed.
-	KeyFrame  bool
-	Layer     int
-	Width     uint32
-	Height    uint32
-	Timestamp time.Duration
-	Duration  time.Duration
-	Data      []byte
+	KeyFrame    bool
+	Layer       int
+	Width       uint32
+	Height      uint32
+	Timestamp   time.Duration
+	Duration    time.Duration
+	SnapshotSeq uint64
+	HDR         bool
+	Data        []byte
 }
 
 func readFrame(input io.Reader) (Frame, error) {
@@ -106,25 +112,43 @@ func readFrame(input io.Reader) (Frame, error) {
 	return frame, nil
 }
 
+func maxFrameBytes(kind FrameKind) int {
+	switch kind {
+	case FrameStatus, FrameLayerUnavailable:
+		return maxStatusBytes
+	case FrameControl:
+		return maxControlBytes
+	case FrameSnapshot:
+		return MaxSnapshotBytes
+	default:
+		return maxMediaBytes
+	}
+}
+
 func parseFrameHeader(header []byte) (Frame, uint32, error) {
 	kind := FrameKind(header[5])
 	size := binary.BigEndian.Uint32(header[28:32])
-	maximum := uint32(maxMediaBytes)
-	if kind == FrameStatus || kind == FrameLayerUnavailable {
-		maximum = maxStatusBytes
-	} else if kind == FrameControl {
-		maximum = maxControlBytes
-	}
 	if string(header[:4]) != "SMED" || header[4] != 2 ||
-		kind < FramePCM || kind > FrameControl || size > maximum ||
-		(kind == FrameBegin) != (size == 0) {
+		kind < FramePCM || kind > FrameSnapshot || size > uint32(maxFrameBytes(kind)) ||
+		(kind != FrameSnapshot && (kind == FrameBegin) != (size == 0)) {
 		return Frame{}, 0, errors.New("native capture frame header is invalid")
 	}
-	timestamp100ns := binary.BigEndian.Uint64(header[8:16])
 	duration100ns := binary.BigEndian.Uint64(header[16:24])
 	width := uint32(binary.BigEndian.Uint16(header[24:26]))
 	height := uint32(binary.BigEndian.Uint16(header[26:28]))
 	layer := int(header[7])
+	if kind == FrameSnapshot {
+		seq := binary.LittleEndian.Uint64(header[8:16])
+		flags := header[6]
+		if seq == 0 || duration100ns != 0 || layer != 0 || flags &^ FrameFlagHDR != 0 ||
+			width > MaxVideoDimension || height > MaxVideoDimension ||
+			(size == 0 && (flags != 0 || width != 0 || height != 0)) ||
+			(size != 0 && (width == 0 || height == 0)) {
+			return Frame{}, 0, errors.New("native capture snapshot frame is invalid")
+		}
+		return Frame{Kind: kind, Width: width, Height: height, SnapshotSeq: seq, HDR: flags == FrameFlagHDR}, size, nil
+	}
+	timestamp100ns := binary.BigEndian.Uint64(header[8:16])
 	isVideo := kind == FrameH264 || kind == FrameVP8
 	isTimed := isVideo || kind == FramePCM || kind == FrameBegin
 	const maxTime100ns = uint64(1<<63-1) / 100
@@ -163,16 +187,23 @@ func validateFrameData(frame Frame) error {
 
 func writeFrame(output io.Writer, frame Frame) error {
 	if frame.Timestamp < 0 || frame.Duration < 0 || frame.Layer < 0 || frame.Layer > 255 ||
-		frame.Width > 65_535 || frame.Height > 65_535 || len(frame.Data) > maxMediaBytes {
+		frame.Width > 65_535 || frame.Height > 65_535 || len(frame.Data) > maxFrameBytes(frame.Kind) {
 		return errors.New("native capture frame is outside its envelope")
 	}
 	var header [envelopeHeaderBytes]byte
 	copy(header[:], "SMED")
 	header[4], header[5], header[7] = 2, byte(frame.Kind), byte(frame.Layer)
-	if frame.KeyFrame {
-		header[6] = 1
+	if frame.Kind == FrameSnapshot {
+		if frame.HDR {
+			header[6] = FrameFlagHDR
+		}
+		binary.LittleEndian.PutUint64(header[8:16], frame.SnapshotSeq)
+	} else {
+		if frame.KeyFrame {
+			header[6] = 1
+		}
+		binary.BigEndian.PutUint64(header[8:16], uint64(frame.Timestamp/(100*time.Nanosecond)))
 	}
-	binary.BigEndian.PutUint64(header[8:16], uint64(frame.Timestamp/(100*time.Nanosecond)))
 	binary.BigEndian.PutUint64(header[16:24], uint64(frame.Duration/(100*time.Nanosecond)))
 	binary.BigEndian.PutUint16(header[24:26], uint16(frame.Width))
 	binary.BigEndian.PutUint16(header[26:28], uint16(frame.Height))

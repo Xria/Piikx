@@ -193,6 +193,10 @@ type Server struct {
 	shares                      map[string]roomShare
 	voices                      map[string]*roomVoice
 	deferredViewerPresenceRooms map[string]struct{}
+	// debugScreenshots holds at most one round per room; debugScreenshotBytes
+	// is the memory held by all stored images.
+	debugScreenshots     map[string]*debugScreenshotRound
+	debugScreenshotBytes int64
 
 	heartbeatStop func() bool
 	closing       bool
@@ -238,6 +242,7 @@ func New(options Options) (*Server, error) {
 		senderQualityRateBySession:    map[string]*senderQualityRateWindow{},
 		shares:                        map[string]roomShare{},
 		deferredViewerPresenceRooms:   map[string]struct{}{},
+		debugScreenshots:              map[string]*debugScreenshotRound{},
 	}
 	if s.maxConnections <= 0 || s.maxUnauthenticatedConnections <= 0 ||
 		s.maxUnauthenticatedConnections > s.maxConnections {
@@ -437,6 +442,9 @@ func (s *Server) hasConnectionCapacity() bool {
 func (s *Server) Close(ctx context.Context) error {
 	s.mu.Lock()
 	s.closing = true
+	for roomID := range s.debugScreenshots {
+		s.releaseDebugScreenshots(roomID)
+	}
 	for roomID := range s.voices {
 		s.closeRoomVoice(roomID)
 	}
@@ -666,6 +674,7 @@ func (s *Server) armHeartbeat() {
 		}
 		pings := s.heartbeat()
 		s.expireEmptyRooms()
+		s.expireDebugScreenshots()
 		s.armHeartbeat()
 		s.mu.Unlock()
 		for _, sess := range pings {
@@ -918,6 +927,9 @@ func (s *Server) completeAuthentication(sess *session, request authRequest, part
 	sess.clearAuthenticationTimer()
 	s.unauthenticatedConnections--
 	roomID := participant.RoomID
+	if participant.ReplacedSessionID != "" {
+		s.disconnectDebugScreenshot(roomID, participant.Role, participant.ReplacedSessionID)
+	}
 	shareGeneration := ""
 	if participant.Role == protocol.RoleHost && request.role == protocol.RoleHost {
 		shareGeneration = s.settleHostShare(roomID, sess.sessionID, request)
@@ -1463,6 +1475,16 @@ func (s *Server) handleAuthenticatedMessage(sess *session, authenticated *authen
 		}
 	case protocol.SetAudioPresenceMessage:
 		s.setAudioPresence(sess, authenticated, m)
+	case protocol.SubscribeDebugScreenshotMessage:
+		if authenticated.role == protocol.RoleViewer {
+			sess.debugScreenshot = true
+		}
+	case protocol.RequestDebugScreenshotMessage:
+		s.requestDebugScreenshot(sess, authenticated, m.RequestID)
+	case protocol.ViewerDebugScreenshotFailedMessage:
+		if authenticated.role == protocol.RoleViewer {
+			s.failDebugScreenshot(authenticated.roomID, sess.sessionID, m.RequestID, m.Reason)
+		}
 	case protocol.SubscribeCoPlayPresenceMessage:
 		if authenticated.role == protocol.RoleViewer {
 			sess.coPlayPresence = true

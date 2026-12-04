@@ -17,6 +17,30 @@ import (
 	"time"
 )
 
+func TestRequestSnapshotUsesTheCaptureControlEnvelope(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	stream := &Stream{key: writer, cancel: func() { _ = writer.Close() }}
+	if err := stream.RequestSnapshot(1); !errors.Is(err, ErrSnapshotUnsupported) {
+		t.Fatalf("unsupported stream: %v", err)
+	}
+	stream.debugSnapshot = true
+	if err := stream.RequestSnapshot(0); err == nil {
+		t.Fatal("zero snapshot sequence was accepted")
+	}
+
+	sent := make(chan error, 1)
+	go func() { sent <- stream.RequestSnapshot(^uint64(0)) }()
+	frame, err := readFrame(reader)
+	if err != nil || frame.Kind != FrameControl || string(frame.Data) != "S 18446744073709551615" {
+		t.Fatalf("snapshot control = %+v, %v", frame, err)
+	}
+	if err := <-sent; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSourceListBoundsFollowSerializedOutput(t *testing.T) {
 	for _, check := range []struct {
 		name, title string
