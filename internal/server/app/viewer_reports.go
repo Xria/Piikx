@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,9 +23,13 @@ const (
 	maxViewerReportJSONBytes = 10 << 20
 	viewerReportArchiveBytes = 64 << 20
 	viewerReportArchiveFiles = 512
+	viewerReportStampLayout  = "20060102T150405.000000000Z0700"
 )
 
-var viewerReportFilename = regexp.MustCompile(`^viewer-[0-9]{8}T[0-9]{6}\.[0-9]{9}Z-r[1-9][0-9]{3}-[0-9]+\.json\.gz$`)
+var (
+	utc8                 = time.FixedZone("UTC+8", 8*60*60)
+	viewerReportFilename = regexp.MustCompile(`^viewer-([0-9]{8}T[0-9]{6}\.[0-9]{9}(?:Z|\+0800))-r[1-9][0-9]{3}-[0-9]+\.json\.gz$`)
+)
 
 type viewerReports struct {
 	directory string
@@ -119,7 +124,7 @@ func (archive *viewerReports) save(roomID string, body []byte) error {
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return err
 	}
-	stamp := time.Now().UTC().Format("20060102T150405.000000000Z")
+	stamp := time.Now().In(utc8).Format(viewerReportStampLayout)
 	suffix := strings.TrimPrefix(filepath.Base(file.Name()), ".incoming-report-")
 	name := "viewer-" + stamp + "-r" + roomID + "-" + suffix + ".json.gz"
 	return os.Rename(file.Name(), filepath.Join(archive.directory, name))
@@ -134,9 +139,11 @@ func (archive *viewerReports) makeSpace(incomingBytes int64) error {
 		return err
 	}
 	var used int64
-	var reports []os.FileInfo
-	// ReadDir orders names by timestamp, oldest first. Only manage files in
-	// this archive and pending writes left by an interrupted server process.
+	type report struct {
+		info       os.FileInfo
+		receivedAt time.Time
+	}
+	var reports []report
 	for _, entry := range entries {
 		if !entry.Type().IsRegular() {
 			continue
@@ -148,7 +155,8 @@ func (archive *viewerReports) makeSpace(incomingBytes int64) error {
 			}
 			continue
 		}
-		if !viewerReportFilename.MatchString(name) {
+		match := viewerReportFilename.FindStringSubmatch(name)
+		if match == nil {
 			continue
 		}
 		info, err := entry.Info()
@@ -158,11 +166,17 @@ func (archive *viewerReports) makeSpace(incomingBytes int64) error {
 		if err != nil {
 			return err
 		}
-		reports = append(reports, info)
+		receivedAt, _ := time.Parse(viewerReportStampLayout, match[1])
+		reports = append(reports, report{info, receivedAt})
 		used += info.Size()
 	}
+	// Compare instants across offsets. Stable sorting retains ReadDir's filename
+	// order for equal timestamps and for unparseable timestamps (zero time).
+	slices.SortStableFunc(reports, func(a, b report) int {
+		return a.receivedAt.Compare(b.receivedAt)
+	})
 	for len(reports) >= archive.maxFiles || used+incomingBytes > archive.maxBytes {
-		oldest := reports[0]
+		oldest := reports[0].info
 		if err := os.Remove(filepath.Join(archive.directory, oldest.Name())); err != nil && !os.IsNotExist(err) {
 			return err
 		}

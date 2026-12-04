@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import { gunzipSync } from "node:zlib";
 
 const destination = fileURLToPath(new URL("../test/remote", import.meta.url));
-const reportName = /^viewer-\d{8}T\d{6}\.\d{9}Z-r[1-9]\d{3}-\d+\.json\.gz$/;
+const reportName = /^viewer-\d{8}T\d{6}\.\d{9}(?:Z|\+0800)-r[1-9]\d{3}-\d+\.json\.gz$/;
 const usage = "Usage: node scripts/pull-viewer-reports.mjs <ssh-host-or-user@host> [--identity <key-file>] [--deploy-dir /root/piik]";
 
 function shellQuote(value) {

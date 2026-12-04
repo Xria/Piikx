@@ -1,7 +1,10 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { CHAT_HISTORY_LIMIT, CHAT_OVERLAY_DURATION_MS, RoomInteractionSession, type RoomInteraction } from "../src/client/lib/room-interactions";
 import { REACTION_IDS, normalizeChatText } from "../src/shared/room-interactions";
-import { formatChatTranscript } from "../src/client/lib/room-chat-export";
+import { downloadChatTranscript, formatChatTranscript } from "../src/client/lib/room-chat-export";
+import { downloadBlob } from "../src/client/lib/download";
+
+vi.mock("../src/client/lib/download", () => ({ downloadBlob: vi.fn() }));
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 function setup() {
@@ -86,16 +89,21 @@ test("new overlay speed owns animation expiry without restarting an active fligh
   session.close();
 });
 
-test("explicit chat export keeps received text in order without identities, reactions or pending sends", () => {
+test("explicit chat export uses UTC+8 and keeps received text in order without identities, reactions or pending sends", async () => {
   const { session } = setup();
+  vi.setSystemTime(new Date("2026-01-01T16:00:00.123Z"));
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
   const first = { ...message("first_1234"), occurredAt: 0, payload: { kind: "chat" as const, text: "中文 👋 <b>text</b>" } };
   const second = { ...message("second_1234"), occurredAt: 1_000 };
   session.receive(first);
   session.receive(second);
   session.send({ kind: "chat", text: "not confirmed" });
-  const text = formatChatTranscript(session.getSnapshot().messages);
-  expect(text).toBe("\uFEFFPiik chat\r\n\r\n[1970-01-01T00:00:00.000Z] 朋友\r\n中文 👋 <b>text</b>\r\n\r\n[1970-01-01T00:00:01.000Z] 朋友\r\nHello\r\n");
+  downloadChatTranscript(session.getSnapshot().messages);
+  expect(downloadBlob).toHaveBeenCalledOnce();
+  const [blob, filename] = vi.mocked(downloadBlob).mock.calls[0]!;
+  expect(filename).toBe("piik-chat-2026-01-02T00-00-00-123+08-00.txt");
+  const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await blob.arrayBuffer());
+  expect(text).toBe("\uFEFFPiik chat\r\n\r\n[1970-01-01T08:00:00.000+08:00] 朋友\r\n中文 👋 <b>text</b>\r\n\r\n[1970-01-01T08:00:01.000+08:00] 朋友\r\nHello\r\n");
   expect(text).not.toMatch(/other_peer|request_1234|not confirmed/);
   expect(formatChatTranscript([{ ...first, payload: { kind: "reaction", reaction: "heart" } }])).toBe("\uFEFFPiik chat\r\n\r\n");
   session.close();

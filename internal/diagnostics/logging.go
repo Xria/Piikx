@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/go-logr/logr"
 	medialog "github.com/livekit/protocol/logger"
@@ -20,6 +21,8 @@ import (
 )
 
 const maxLineBytes = 64 << 10
+
+var utc8 = time.FixedZone("UTC+8", 8*60*60)
 
 var (
 	privateKey               = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)`)
@@ -113,6 +116,9 @@ func ReplaceAttr(_ []string, attr slog.Attr) slog.Attr {
 	attr.Value = attr.Value.Resolve()
 	if privateField(attr.Key) {
 		return slog.String(attr.Key, "[redacted]")
+	}
+	if attr.Value.Kind() == slog.KindTime {
+		attr.Value = slog.TimeValue(attr.Value.Time().In(utc8))
 	}
 	if attr.Value.Kind() == slog.KindString {
 		return slog.Any(attr.Key, safeValue(attr.Key, attr.Value.String()))

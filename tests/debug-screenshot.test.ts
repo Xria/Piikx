@@ -13,7 +13,6 @@ import {
   buildScreenshotFilename,
   captureVideoFramePng,
   fetchDebugScreenshotPng,
-  formatScreenshotBatchTimestamp,
   isPngBlob,
   sanitizeScreenshotFilenamePart,
 } from "../src/client/media/video-screenshot";
@@ -31,8 +30,9 @@ const png = new Blob([pngBytes], { type: "image/png" });
 const fakePng = new Blob(["fake PNG"], { type: "image/png" });
 const colorSpace = { primaries: "smpte170m", transfer: "bt709", matrix: "bt709", fullRange: false } as const;
 const roomId = "9527";
-const batchTime = new Date(2026, 0, 2, 3, 4, 5);
-const batchPrefix = "piik-20260102-030405-r9527-";
+const batchTime = new Date("2026-01-01T19:04:05.678Z");
+const batchStamp = "2026-01-02T03-04-05-678+08-00";
+const batchPrefix = `piik-${batchStamp}-r9527-`;
 
 let unmountHost: (() => Promise<void>) | undefined;
 
@@ -103,14 +103,12 @@ describe("video screenshot utilities", () => {
   });
 
   it("uses a common batch timestamp and cleans filename parts for each capture path", () => {
-    const timestamp = formatScreenshotBatchTimestamp(batchTime);
-    const batch = { timestamp, roomId, width: 1920, height: 1080 };
+    const batch = { timestamp: batchStamp, roomId, width: 1920, height: 1080 };
     const displayName = '  观众/<A>:\\B*? "C"\t\n-D_2  ';
     const viewer = {
       ...batch, kind: "viewer", displayName, peerId: "1234/56789", codec: "VIDEO/H264", route: "p2p",
     } as const;
 
-    expect(timestamp).toBe("20260102-030405");
     expect(sanitizeScreenshotFilenamePart(displayName)).toBe("观众AB C -D_2");
     expect(sanitizeScreenshotFilenamePart("/:*?")).toBe("viewer");
     expect(buildScreenshotFilename({ ...batch, kind: "host-source", source: "hdr" }))

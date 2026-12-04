@@ -4,10 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go.uber.org/zap/zapcore"
 	"io"
 	"log/slog"
 	"os"
@@ -18,7 +18,39 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"go.uber.org/zap/zapcore"
 )
+
+func TestRecorderLogTimestampsUseUTC8(t *testing.T) {
+	instant := time.Date(2026, 1, 1, 16, 0, 0, 123000000, time.UTC)
+	for _, component := range []string{"client", "server"} {
+		t.Run(component, func(t *testing.T) {
+			recorder, err := Open(t.TempDir(), component, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer recorder.Close()
+			record := slog.NewRecord(instant, slog.LevelInfo, "capture", 0)
+			record.AddAttrs(slog.Time("observedAt", instant))
+			if err := recorder.Logger().Handler().Handle(context.Background(), record); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(recorder.LogPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var entry map[string]string
+			if err := json.Unmarshal(data, &entry); err != nil {
+				t.Fatal(err)
+			}
+			const expected = "2026-01-02T00:00:00.123+08:00"
+			if entry["time"] != expected || entry["observedAt"] != expected {
+				t.Fatalf("log timestamps = %q and %q, want %q", entry["time"], entry["observedAt"], expected)
+			}
+		})
+	}
+}
 
 func TestRecorderRotationAndExport(t *testing.T) {
 	directory := t.TempDir()
@@ -48,10 +80,12 @@ func TestRecorderRotationAndExport(t *testing.T) {
 	if _, err := os.Stat(recorder.LogPath() + ".2"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unexpected second backup: %v", err)
 	}
+	beforeExport := time.Now()
 	archivePath, err := recorder.Export()
 	if err != nil {
 		t.Fatal(err)
 	}
+	afterExport := time.Now()
 	archive, err := zip.OpenReader(archivePath)
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +120,23 @@ func TestRecorderRotationAndExport(t *testing.T) {
 			}
 			if metadata["revision"] != "test-revision" || metadata["component"] != "client" || metadata["goos"] != runtime.GOOS || metadata["reportId"] == "" || metadata["partial"] != true {
 				t.Fatalf("unexpected metadata: %v", metadata)
+			}
+			for _, field := range []string{"collectedAt", "startedAt"} {
+				if text, ok := metadata[field].(string); !ok || !strings.HasSuffix(text, "+08:00") {
+					t.Fatalf("%s = %v, want UTC+8", field, metadata[field])
+				}
+			}
+			started, err := time.Parse(time.RFC3339Nano, metadata["startedAt"].(string))
+			if err != nil || !started.Equal(recorder.started) {
+				t.Fatalf("startedAt = %v, want %v: %v", started, recorder.started, err)
+			}
+			collected, err := time.Parse(time.RFC3339Nano, metadata["collectedAt"].(string))
+			if err != nil || collected.Before(beforeExport) || collected.After(afterExport) {
+				t.Fatalf("collectedAt = %v, outside export interval: %v", collected, err)
+			}
+			prefix := "client-diagnostics-" + collected.Format("20060102T150405-0700") + "-"
+			if name := filepath.Base(archivePath); !strings.HasPrefix(name, prefix) || filepath.Ext(name) != ".zip" {
+				t.Fatalf("export filename = %q, want prefix %q and .zip extension", name, prefix)
 			}
 		case "memory.json":
 			var memory runtime.MemStats

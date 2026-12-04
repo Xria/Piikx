@@ -1,5 +1,6 @@
 import { SIGNALING_PROTOCOL } from "../../shared/protocol";
 import { downloadBlob } from "./download";
+import { formatUtc8FilenameStamp, formatUtc8Iso } from "./utc8";
 
 type DebugValue = null | boolean | number | string | DebugValue[] | { [key: string]: DebugValue };
 type DebugDetails = object;
@@ -30,7 +31,7 @@ const MAX_BYTES = 8 * 1024 * 1024;
 // Match the Long Animation Frames API's threshold (w3.org/TR/long-animation-frames/).
 const LONG_ANIMATION_FRAME_MS = 50;
 const events: Array<{ record: BrowserDebugEvent; bytes: number }> = [];
-const startedAt = new Date().toISOString();
+const startedAt = formatUtc8Iso();
 const started = performance.now();
 let sequence = 0, retainedBytes = 0, evictedEvents = 0, truncatedEvents = 0;
 const secretKey = /(?:token|password|passwd|secret|credential|authorization|cookie|private.?key|ice.?pwd|ufrag|usernamefragment|sdp|grant)|^(?:candidate|title|displayName|text|channel|salt|uid|publisherUid)$/i;
@@ -112,7 +113,7 @@ export function debugEvent(scope: string, event: string, details: DebugDetails =
   try {
     const safe = sanitize(details);
     const record: BrowserDebugEvent = {
-      sequence: ++sequence, at: new Date().toISOString(), elapsedMs: performance.now() - started,
+      sequence: ++sequence, at: formatUtc8Iso(), elapsedMs: performance.now() - started,
       scope, event, details: safe.value as BrowserDebugEvent["details"],
       ...(safe.truncated ? { truncated: true } : {}),
     };
@@ -199,7 +200,7 @@ export async function collectBrowserDebug(afterSequence = 0) {
     if (record.event === "collector-failed") collectorErrors.push({ at: record.at, ...record.details });
   }
   return {
-    capturedAt: new Date().toISOString(), startedAt, protocol: SIGNALING_PROTOCOL,
+    capturedAt: formatUtc8Iso(), startedAt, protocol: SIGNALING_PROTOCOL,
     build: { version: buildEnvironment?.VITE_PIIK_VERSION ?? "development",
       revision: buildEnvironment?.VITE_PIIK_REVISION ?? "development" },
     asset: new URL(import.meta.url).pathname.split("/").at(-1),
@@ -221,7 +222,7 @@ export async function exportBrowserDebug(): Promise<string> {
 
 export async function downloadBrowserDebug(): Promise<void> {
   downloadBlob(new Blob([await exportBrowserDebug()], { type: "application/json" }),
-    `piik-browser-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
+    `piik-browser-${formatUtc8FilenameStamp()}.json`);
 }
 
 interface LongAnimationFrame extends PerformanceEntry {

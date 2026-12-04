@@ -131,7 +131,7 @@ func (r *Recorder) Export() (path string, returnedErr error) {
 	}
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
-	file, err := os.CreateTemp(filepath.Dir(r.LogPath()), r.component+"-diagnostics-"+now.UTC().Format("20060102T150405Z")+"-*.zip")
+	file, err := os.CreateTemp(filepath.Dir(r.LogPath()), r.component+"-diagnostics-"+now.In(utc8).Format("20060102T150405+0800")+"-*.zip")
 	if err != nil {
 		return "", fmt.Errorf("create diagnostics archive: %w", err)
 	}
@@ -201,8 +201,8 @@ func (r *Recorder) Export() (path string, returnedErr error) {
 	retention := r.log.retention()
 	metadata := map[string]any{
 		"component": r.component, "revision": r.revision, "goos": runtime.GOOS,
-		"goarch": runtime.GOARCH, "goVersion": runtime.Version(), "collectedAt": now.UTC(),
-		"startedAt": r.started.UTC(), "uptimeSeconds": now.Sub(r.started).Seconds(),
+		"goarch": runtime.GOARCH, "goVersion": runtime.Version(), "collectedAt": now.In(utc8),
+		"startedAt": r.started.In(utc8), "uptimeSeconds": now.Sub(r.started).Seconds(),
 		"reportId": reportID, "pid": os.Getpid(), "cpuCount": runtime.NumCPU(),
 		"gomaxprocs": runtime.GOMAXPROCS(0), "goroutineCount": runtime.NumGoroutine(),
 		"files": append(files, "metadata.json"), "collectorErrors": collectorErrors,

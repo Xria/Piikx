@@ -68,12 +68,6 @@ export async function isPngBlob(blob: Blob): Promise<boolean> {
   return PNG_SIGNATURE.every((byte, index) => bytes[index] === byte);
 }
 
-export function formatScreenshotBatchTimestamp(date = new Date()): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  const year = String(date.getFullYear()).padStart(4, "0");
-  return `${year}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
-}
-
 export function sanitizeScreenshotFilenamePart(value: string, fallback = "viewer"): string {
   const clean = (part: string) => part.replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, "").replace(/\s+/g, " ").trim();
   return clean(value) || clean(fallback);

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { gunzipSync } from "node:zlib";
 
+vi.mock("../src/client/lib/download", () => ({ downloadBlob: vi.fn() }));
+
 function browser(search = "?debug=1") {
   const page = Object.assign(new EventTarget(), {
     location: new URL(`https://private.example/r/1234${search}#v=private-grant`),
@@ -22,6 +24,40 @@ afterEach(() => {
 });
 
 describe("opt-in Browser diagnostics", () => {
+  it("exports UTC+8 timestamps and download filenames for the same epoch instants", async () => {
+    const started = Date.UTC(2026, 0, 1, 15, 59, 59, 123);
+    const first = started + 1_000;
+    const last = first + 1_000;
+    const captured = last + 1_000;
+    vi.useFakeTimers();
+    vi.setSystemTime(started);
+    browser();
+    const { debugEvent, downloadBrowserDebug } = await import("../src/client/lib/debug");
+    const { downloadBlob } = await import("../src/client/lib/download");
+    vi.setSystemTime(first);
+    debugEvent("app", "first");
+    vi.setSystemTime(last);
+    debugEvent("app", "last");
+    vi.setSystemTime(captured);
+    await downloadBrowserDebug();
+
+    expect(downloadBlob).toHaveBeenCalledOnce();
+    const [blob, filename] = vi.mocked(downloadBlob).mock.calls[0]!;
+    const report = JSON.parse(await blob.text());
+    const events = report.events.map((event: { at: string }) => event.at);
+    const timestamps = [report.startedAt, ...events, report.history.firstAt, report.history.lastAt, report.capturedAt];
+    expect(timestamps).toEqual([
+      "2026-01-01T23:59:59.123+08:00",
+      "2026-01-02T00:00:00.123+08:00",
+      "2026-01-02T00:00:01.123+08:00",
+      "2026-01-02T00:00:00.123+08:00",
+      "2026-01-02T00:00:01.123+08:00",
+      "2026-01-02T00:00:02.123+08:00",
+    ]);
+    expect(timestamps.map(Date.parse)).toEqual([started, first, last, first, last, captured]);
+    expect(filename).toBe("piik-browser-2026-01-02T00-00-02-123+08-00.json");
+  });
+
   it("redacts Agora credentials and media-path identifiers from signaling reports and console output", async () => {
     browser();
     const { debugEvent, exportBrowserDebug } = await import("../src/client/lib/debug");

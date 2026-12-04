@@ -49,6 +49,7 @@ const delta = (current, previous, key) => {
 const ratio = (top, bottom, scale = 1) => top === null || !bottom ? null : top / bottom * scale;
 const size = (record) => record?.frameWidth && record?.frameHeight ? `${record.frameWidth}x${record.frameHeight}` : null;
 const time = (text) => { const value = Date.parse(text ?? ""); return Number.isNaN(value) ? null : value; };
+const formatUtc8Iso = (epochMs) => new Date(epochMs + 8 * 3_600_000).toISOString().slice(0, -1) + "+08:00";
 
 function codecName(codec) {
   if (!codec?.mimeType) return null;
@@ -224,10 +225,10 @@ function printTimeline(rows) {
   for (const items of groupRows(rows).values()) {
     const { layer, source, stream } = items[0], columns = COLUMNS[layer];
     console.log(`\n== ${layer}  [${source}]  ${stream}`);
-    console.log(["time(UTC)", ...columns].map((cell) => cell.padStart(10)).join(" "));
+    console.log(["time(UTC+8)", ...columns].map((cell) => cell.padStart(11)).join(" "));
     for (const row of items) {
-      const clock = new Date(row.at).toISOString().slice(11, 19);
-      console.log([clock, ...columns.map((key) => format(key, row.values[key]).slice(0, 10))].map((cell) => cell.padStart(10)).join(" "));
+      const clock = formatUtc8Iso(row.at).slice(11, 19);
+      console.log([clock, ...columns.map((key) => format(key, row.values[key]).slice(0, 10))].map((cell) => cell.padStart(11)).join(" "));
     }
   }
 }
@@ -281,7 +282,7 @@ function writeCsv(rows, file) {
   const keys = [...new Set(rows.flatMap((row) => Object.keys(row.values)))].sort();
   const cell = (value) => value === null || value === undefined ? "" : /[",\n]/.test(String(value)) ? `"${String(value).replaceAll("\"", "\"\"")}"` : String(value);
   const lines = [["time", "source", "layer", "stream", ...keys].join(",")];
-  for (const row of rows) lines.push([new Date(row.at).toISOString(), row.source, row.layer, row.stream, ...keys.map((key) => row.values[key])].map(cell).join(","));
+  for (const row of rows) lines.push([formatUtc8Iso(row.at), row.source, row.layer, row.stream, ...keys.map((key) => row.values[key])].map(cell).join(","));
   writeFileSync(file, `${lines.join("\n")}\n`);
 }
 

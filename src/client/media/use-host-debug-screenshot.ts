@@ -5,9 +5,9 @@ import { debugEvent } from "../lib/debug";
 import { downloadBlob } from "../lib/download";
 import { createOpaqueId } from "../lib/opaque-id";
 import type { SignalingClient } from "../lib/signaling";
+import { formatUtc8FilenameStamp } from "../lib/utc8";
 import type { NativeClient } from "../native/client";
-import { buildScreenshotFilename, captureVideoFramePng, fetchDebugScreenshotPng,
-  formatScreenshotBatchTimestamp, hasScreenshotFrame } from "./video-screenshot";
+import { buildScreenshotFilename, captureVideoFramePng, fetchDebugScreenshotPng, hasScreenshotFrame } from "./video-screenshot";
 
 const COOLDOWN_MS = 5_000;
 const VIEWER_WAIT_MS = 10_000;
@@ -199,7 +199,7 @@ export function useHostDebugScreenshot(enabled: boolean, getCaptureContext: () =
     const { roomId, video, signal, native } = context;
     const now = Date.now();
     const batch: ScreenshotBatch = {
-      requestId: createOpaqueId(), roomId, timestamp: formatScreenshotBatchTimestamp(new Date(now)),
+      requestId: createOpaqueId(), roomId, timestamp: formatUtc8FilenameStamp(now),
       nativeCapture: native !== null, abort: new AbortController(), waitingViewers: new Set(),
     };
     batchRef.current = batch;

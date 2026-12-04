@@ -108,10 +108,14 @@ func TestViewerReportUploadUsesCurrentViewerAuthority(t *testing.T) {
 	post(allowedOrigin, token, compressed.String()).expectStatus(http.StatusUnauthorized)
 
 	files, err := os.ReadDir(directory)
-	if err != nil || len(files) != 1 || !strings.Contains(files[0].Name(), "-r"+created.RoomID+"-") {
+	if err != nil || len(files) != 1 {
 		t.Fatalf("saved viewer reports: %v, %v", files, err)
 	}
-	saved, err := os.ReadFile(filepath.Join(directory, files[0].Name()))
+	name := files[0].Name()
+	if !viewerReportFilename.MatchString(name) || !strings.Contains(name, "+0800-r"+created.RoomID+"-") {
+		t.Fatalf("saved filename = %q, want a UTC+8 stamp and room %s", name, created.RoomID)
+	}
+	saved, err := os.ReadFile(filepath.Join(directory, name))
 	if err != nil || !bytes.Equal(saved, compressed.Bytes()) {
 		t.Fatalf("saved file differs from the uploaded gzip: %v", err)
 	}
@@ -127,8 +131,9 @@ func TestViewerReportArchiveEvictsOldestAtEitherLimit(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			directory := t.TempDir()
-			oldest := "viewer-20000101T000000.000000000Z-r1234-1.json.gz"
-			newer := "viewer-20000102T000000.000000000Z-r1234-2.json.gz"
+			// The UTC+8 name sorts later, but its instant is one nanosecond earlier.
+			oldest := "viewer-20000102T040000.000000000+0800-r1234-1.json.gz"
+			newer := "viewer-20000101T200000.000000001Z-r1234-2.json.gz"
 			other := "viewer-saved-by-operator.json.gz"
 			for _, name := range []string{oldest, newer, other, ".incoming-report-1"} {
 				if err := os.WriteFile(filepath.Join(directory, name), []byte("12"), 0600); err != nil {
