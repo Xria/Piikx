@@ -39,6 +39,50 @@ class Frames final : public webrtc::EncodedImageCallback {
   std::vector<bool> keys;
 };
 
+class AnnexBEncoder final : public piik::capture::windows::VideoEncoder {
+ public:
+  AnnexBEncoder() : VideoEncoder(piik::capture::OutputKind::h264, "fixture", "fixture") {}
+  EncodedAccessUnit Encode(ID3D11Texture2D*, UINT64 timestamp, bool key,
+      EncoderClock::time_point) override {
+    return {timestamp, key, {0, 0, 0, 1, key ? UINT8{0x65} : UINT8{0x41}, 0x88}};
+  }
+  void SetBitrate(UINT32) override {}
+};
+
+void CheckH264EncodeSize(ID3D11Device* device) {
+  const VideoProfile ceiling{1280, 720, 30, 2'500'000};
+  std::vector<std::pair<UINT32, UINT32>> factory_sizes;
+  AdaptiveEncoder encoder(piik::capture::OutputKind::h264, ceiling, device,
+      [&](const VideoProfile& profile) {
+        factory_sizes.emplace_back(profile.width, profile.height);
+        return std::make_unique<AnnexBEncoder>();
+      });
+  const auto check_frame = [&](UINT32 source_width, UINT32 source_height,
+                               UINT32 expected_width, UINT32 expected_height,
+                               UINT64 timestamp) {
+    const auto output = encoder.Encode([&](UINT32 width, UINT32 height) {
+      assert(width == expected_width && height == expected_height);
+      D3D11_TEXTURE2D_DESC description{};
+      description.Width = width;
+      description.Height = height;
+      description.MipLevels = 1;
+      description.ArraySize = 1;
+      description.Format = DXGI_FORMAT_NV12;
+      description.SampleDesc.Count = 1;
+      description.Usage = D3D11_USAGE_STAGING;
+      description.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+      ComPtr<ID3D11Texture2D> texture;
+      Check(device->CreateTexture2D(&description, nullptr, &texture), "fixture-nv12");
+      return texture;
+    }, source_width, source_height, timestamp, true, ceiling.bit_rate);
+    assert(output && output->width == expected_width && output->height == expected_height);
+  };
+  check_frame(160, 28, 176, 144, 1'000'000);
+  check_frame(640, 360, 640, 360, 2'000'000);
+  const std::vector<std::pair<UINT32, UINT32>> expected{{176, 144}, {640, 360}};
+  assert(factory_sizes == expected);
+}
+
 int main() {
   const CaptureFieldTrials realtime(false), quality(true);
   assert(webrtc::EncoderSpeedExperiment(realtime).GetComplexity(webrtc::kVideoCodecVP8, false) ==
@@ -81,6 +125,17 @@ int main() {
   if (requests != std::vector<bool>{true, true, true, false} ||
       frames.keys != std::vector<bool>{true, false, true, false}) {
     std::cerr << "A delayed keyframe lost its pending recovery request\n";
+    return 1;
+  }
+  try {
+    CheckH264EncodeSize(device.Get());
+  } catch (const GateFailure& error) {
+    std::cerr << "CheckH264EncodeSize failed: stage=" << error.stage()
+              << " hr=0x" << std::hex << static_cast<UINT32>(error.result())
+              << std::dec << " detail=" << error.what() << '\n';
+    return 1;
+  } catch (const std::exception& error) {
+    std::cerr << "CheckH264EncodeSize failed: " << error.what() << '\n';
     return 1;
   }
 }

@@ -63,5 +63,26 @@ int main() {
     (void)BoundedFrameSize({}, monitor);
     assert(false);
   } catch (const std::invalid_argument&) {}
+
+  constexpr SIZE encode_minimum{kMinHardwareH264Width, kMinHardwareH264Height};
+  const auto expect_encode_size = [&](SIZE adapted, SIZE source, SIZE expected,
+                                      SIZE ceiling = {1280, 720}) {
+    const SIZE actual = ClampEncodeFrameSize(adapted, source, encode_minimum, ceiling);
+    assert(actual.cx == expected.cx && actual.cy == expected.cy);
+  };
+  expect_encode_size({640, 360}, {1280, 720}, {640, 360});
+  expect_encode_size({641, 361}, {1280, 720}, {640, 360});
+  expect_encode_size({88, 300}, {264, 900}, {176, 600});
+  expect_encode_size({320, 72}, {960, 216}, {640, 144});
+  expect_encode_size({88, 400}, {264, 1200}, {176, 720});
+  expect_encode_size({160, 28}, {160, 28}, {176, 144});
+  expect_encode_size({120, 1000}, {120, 1000}, {176, 1000}, monitor);
+  expect_encode_size({60, 500}, {120, 1000}, {176, 1000}, monitor);
+  expect_encode_size({500, 40}, {500, 40}, {500, 144});
+  expect_encode_size({32, 32}, {64, 64}, {64, 64}, {64, 64});
+  try {
+    (void)ClampEncodeFrameSize({0, 28}, {160, 28}, encode_minimum, monitor);
+    assert(false);
+  } catch (const std::invalid_argument&) {}
   std::cout << "Windows capture presentation geometry passed.\n";
 }

@@ -1,4 +1,5 @@
 #include "adaptive_encoder.h"
+#include "capture_geometry.h"
 #include "capture_output.h"
 
 #include <algorithm>
@@ -492,6 +493,14 @@ class AdaptiveEncoder::Impl final : public webrtc::VideoSourceInterface<webrtc::
           &crop_width, &crop_height, &width, &height)) {
         source_sink_->OnDiscardedFrame();
         return;
+      }
+      if (kind_ == OutputKind::h264) {
+        const SIZE size = ClampEncodeFrameSize({width, height},
+            {static_cast<LONG>(source_width), static_cast<LONG>(source_height)},
+            {kMinHardwareH264Width, kMinHardwareH264Height},
+            {static_cast<LONG>(ceiling_.width), static_cast<LONG>(ceiling_.height)});
+        width = size.cx;
+        height = size.cy;
       }
       auto texture = produce(static_cast<UINT32>(width), static_cast<UINT32>(height));
       if (!texture) Fail("adaptive-surface", "The selected NV12 surface is unavailable");

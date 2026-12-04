@@ -2012,6 +2012,9 @@ void RunEncodedVideo(ProductArguments arguments) {
 void RunVideoCapture(ProductArguments arguments) {
   const bool window_target =
       arguments.target_kind == piik::capture::TargetKind::window;
+  const HWND target_window = window_target
+      ? reinterpret_cast<HWND>(static_cast<UINT_PTR>(arguments.source_id))
+      : nullptr;
   HRESULT identity = window_target
                          ? piik::capture::ValidateWindowTarget(
                                arguments.source_id, arguments.pid,
@@ -2048,8 +2051,7 @@ void RunVideoCapture(ProductArguments arguments) {
         "target-identity-before-capture");
   if (window_target) {
     DWORD affinity = 0;
-    const bool available = GetWindowDisplayAffinity(
-        reinterpret_cast<HWND>(static_cast<UINT_PTR>(arguments.source_id)), &affinity);
+    const bool available = GetWindowDisplayAffinity(target_window, &affinity);
     const DWORD error = available ? ERROR_SUCCESS : GetLastError();
     std::osyncstream diagnostic(std::cerr);
     diagnostic << "result=capture-window-policy";
@@ -2059,8 +2061,7 @@ void RunVideoCapture(ProductArguments arguments) {
   }
   auto capture_device = CreateCaptureDevice(device.device.Get());
   GraphicsCaptureItem item = window_target
-                                 ? CreateCaptureItem(reinterpret_cast<HWND>(
-                                       static_cast<UINT_PTR>(arguments.source_id)))
+                                 ? CreateCaptureItem(target_window)
                                  : CreateCaptureItem(reinterpret_cast<HMONITOR>(
                                        static_cast<UINT_PTR>(arguments.source_id)));
   Check(window_target
@@ -2178,19 +2179,19 @@ void RunVideoCapture(ProductArguments arguments) {
       refresh_input = refresh_requested.exchange(false) || refresh_input;
       // WGC can deliver a minimized title-bar frame after the window is restored.
       // Fence that suspended content by capture time, not current window geometry.
-      const bool minimized = window_target && IsIconic(reinterpret_cast<HWND>(
-          static_cast<UINT_PTR>(arguments.source_id)));
-      if (window_minimized && !minimized) {
+      const bool suspended =
+          window_target && piik::capture::IsWindowCaptureSuspended(target_window);
+      if (window_minimized && !suspended) {
         minimum_capture_timestamp = static_cast<UINT64>(MFGetSystemTime());
       }
-      window_minimized = minimized;
+      window_minimized = suspended;
       for (const auto& control : controls.Read()) {
         if (control.kind == 'Q') {
           cleanup();
           return;
         }
         if (control.kind == 'S') {
-          if (latest_input && !minimized &&
+          if (latest_input && !suspended &&
               latest_input->capture_timestamp >= minimum_capture_timestamp) {
             snapshot.Request(control.sequence, latest_input->texture.Get(),
                              latest_input->width, latest_input->height, latest_input->hdr);
@@ -2208,8 +2209,7 @@ void RunVideoCapture(ProductArguments arguments) {
       }
       snapshot.Poll();
       border.Apply(capture_session);
-      if (window_target && !IsWindow(reinterpret_cast<HWND>(
-              static_cast<UINT_PTR>(arguments.source_id)))) {
+      if (window_target && !IsWindow(target_window)) {
         Fail("capture-closed", "selected source stopped capture");
       }
       DWORD wait = window_target
@@ -2248,9 +2248,9 @@ void RunVideoCapture(ProductArguments arguments) {
         latest = std::move(next);
       }
       if (!latest) continue;
-      // A minimized window has no capturable picture.
-      if (window_target && IsIconic(reinterpret_cast<HWND>(
-              static_cast<UINT_PTR>(arguments.source_id)))) {
+      // Suspension can start while waiting for the frame.
+      if (window_target && piik::capture::IsWindowCaptureSuspended(target_window)) {
+        window_minimized = true;
         latest.Close();
         continue;
       }

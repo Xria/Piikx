@@ -73,6 +73,20 @@ void CheckOwnedApplicationWindow() {
   assert(wait == WAIT_OBJECT_0 && exit_code == 0);
 }
 
+void CheckWindowCaptureSuspension(HWND window) {
+  using piik::capture::IsWindowCaptureSuspended;
+  assert(IsWindowCaptureSuspended(nullptr));
+  assert(IsWindowCaptureSuspended(window));
+  ShowWindow(window, SW_SHOWNOACTIVATE);
+  assert(!IsWindowCaptureSuspended(window));
+  ShowWindow(window, SW_SHOWMINNOACTIVE);
+  assert(IsWindowCaptureSuspended(window));
+  ShowWindow(window, SW_RESTORE);
+  assert(!IsWindowCaptureSuspended(window));
+  ShowWindow(window, SW_HIDE);
+  assert(IsWindowCaptureSuspended(window));
+}
+
 }  // namespace
 
 int wmain(int count, wchar_t** arguments) {
@@ -96,6 +110,7 @@ int wmain(int count, wchar_t** arguments) {
                                WS_OVERLAPPEDWINDOW, 0, 0, 320, 180, nullptr,
                                nullptr, GetModuleHandleW(nullptr), nullptr);
   assert(window != nullptr);
+  CheckWindowCaptureSuspension(window);
   FILETIME created{}, exited{}, kernel{}, user{};
   assert(GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user));
   const UINT64 creation_time = (static_cast<UINT64>(created.dwHighDateTime) << 32) |
@@ -113,5 +128,5 @@ int wmain(int count, wchar_t** arguments) {
   SetStdHandle(STD_OUTPUT_HANDLE, previous_output);
   CloseHandle(sink);
   DestroyWindow(window);
-  std::cout << "Capture enumeration and preview failure cleanup passed.\n";
+  std::cout << "Capture enumeration, window suspension, and preview cleanup passed.\n";
 }

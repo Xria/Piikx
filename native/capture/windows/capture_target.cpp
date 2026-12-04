@@ -797,9 +797,8 @@ HRESULT CaptureWindowPreview(UINT64 source_id, std::vector<BYTE>* output) {
   source_height = std::max<LONG>(1, static_cast<LONG>(source_height * limit));
 
   HWND window = reinterpret_cast<HWND>(static_cast<UINT_PTR>(source_id));
-  // A minimized window has no current composited frame. Returning a stale
-  // DWM/PrintWindow fragment is worse than an explicit app identity marker.
-  if (IsIconic(window)) return CaptureWindowIconPreview(window, output);
+  // Use the app icon when the window has no current capturable picture.
+  if (IsWindowCaptureSuspended(window)) return CaptureWindowIconPreview(window, output);
 
   std::vector<BYTE> wgc_bitmap;
   if (SUCCEEDED(CaptureWithWgc(TargetKind::window, source_id, &wgc_bitmap)) &&
@@ -926,6 +925,18 @@ HRESULT CapturePreview(TargetKind kind, UINT64 source_id,
 }
 
 }  // namespace
+
+bool IsWindowCaptureSuspended(HWND window) {
+  if (window == nullptr || !IsWindowVisible(window) || IsIconic(window) != FALSE)
+    return true;
+  WINDOWPLACEMENT placement{};
+  placement.length = sizeof(placement);
+  if (GetWindowPlacement(window, &placement) && placement.showCmd == SW_SHOWMINIMIZED)
+    return true;
+  DWORD cloaked = 0;
+  return SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked,
+                                         sizeof(cloaked))) && cloaked != 0;
+}
 
 int WriteMicrophoneList() {
   if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 2;
@@ -1067,7 +1078,7 @@ SIZE CapturePresentation::Resolve(UINT32 width, UINT32 height, bool key_frame) {
   if (eligible && window != nullptr) {
     RECT client{};
     POINT origin{};
-    eligible = !IsIconic(window) && GetClientRect(window, &client) &&
+    eligible = !IsWindowCaptureSuspended(window) && GetClientRect(window, &client) &&
                ClientToScreen(window, &origin);
     OffsetRect(&client, origin.x, origin.y);
     eligible = eligible && EqualRect(&client, &info.rcMonitor);

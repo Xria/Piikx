@@ -17,6 +17,7 @@ HRESULT ValidateProcessTarget(HANDLE process, UINT64 expected_creation_time);
 HRESULT ValidateWindowTarget(UINT64 source_id, DWORD pid,
                              UINT64 expected_creation_time);
 HRESULT ValidateDisplayTarget(UINT64 source_id);
+bool IsWindowCaptureSuspended(HWND window);
 
 class CapturePresentation final {
  public:
