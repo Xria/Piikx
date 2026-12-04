@@ -235,7 +235,7 @@ export const zh = {
   "debug.screenshot.appUnsupported": "App 不支持原画截图",
   "debug.screenshot.sourceUnavailable": "原画暂不可用",
   "debug.screenshot.noViewers": "无在线观众",
-  "debug.screenshot.redownload": "重下",
+  "debug.screenshot.redownload": "重试",
   "debug.screenshot.close": "关闭截图结果",
   "brand.home": "Piik 首页",
   "help.title": "帮助",
