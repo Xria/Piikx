@@ -5,7 +5,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlaybackControls } from "../src/client/components/living/PlaybackControls";
 import type { DebugScreenshotControl } from "../src/client/components/living/DebugScreenshotPopover";
+import * as controls from "../src/client/components/living/primitives";
+import * as debug from "../src/client/lib/debug";
 import { downloadBlob } from "../src/client/lib/download";
+import { readRoomPreferences } from "../src/client/lib/room-preferences";
 import { SignalingClient } from "../src/client/lib/signaling";
 import { useHostDebugScreenshot } from "../src/client/media/use-host-debug-screenshot";
 import { createViewerDebugScreenshotUpload } from "../src/client/media/viewer-debug-screenshot";
@@ -35,6 +38,8 @@ const batchStamp = "2026-01-02T03-04-05-678+08-00";
 const batchPrefix = `piik-${batchStamp}-r9527-`;
 
 let unmountHost: (() => Promise<void>) | undefined;
+const roomPreferencesKey = "piik:room-preferences:v1";
+const storedPreferences = new Map<string, string>();
 
 afterEach(async () => {
   await unmountHost?.();
@@ -42,6 +47,8 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
+  storedPreferences.clear();
 });
 
 function video(readyState = 2, videoWidth = 1920, videoHeight = 1080): HTMLVideoElement {
@@ -177,7 +184,7 @@ function renderControls(debugScreenshot?: DebugScreenshotControl) {
   return renderToStaticMarkup(createElement(PlaybackControls, {
     videoRef: { current: null },
     stream: null,
-    canPlay: true,
+    canPlay: false,
     theaterMode: false,
     onPlay: () => {},
     onToggleTheater: () => {},
@@ -194,6 +201,7 @@ type CaptureContext = NonNullable<ReturnType<Parameters<typeof useHostDebugScree
 async function mountHost(native: CaptureContext["native"] = null) {
   const request = vi.fn((_id: string) => true);
   const context: CaptureContext = { roomId, video: video(), signal: { requestDebugScreenshot: request }, native };
+  const readContext = vi.fn((current: CaptureContext) => current);
   const page = Object.assign(new EventTarget(), {
     nodeType: 9, defaultView: window, createElement: document.createElement,
   });
@@ -201,24 +209,26 @@ async function mountHost(native: CaptureContext["native"] = null) {
   const root = createRoot(container as unknown as HTMLElement);
   let state: ReturnType<typeof useHostDebugScreenshot> | undefined;
 
-  function Harness() {
-    state = useHostDebugScreenshot(true, () => context);
+  function Harness({ enabled, current }: { enabled: boolean; current: CaptureContext }) {
+    state = useHostDebugScreenshot(enabled, () => readContext(current));
     return null;
   }
+
+  const render = (enabled = true, current = context) => act(() => root.render(createElement(Harness, { enabled, current })));
 
   unmountHost = async () => {
     await act(() => root.unmount());
     state = undefined;
     unmountHost = undefined;
   };
-  await act(() => root.render(createElement(Harness)));
+  await render();
 
   return {
     get current() { return state!; },
     get control() { return state!.control!; },
-    request,
+    request, readContext, render,
     async capture() {
-      await act(() => state!.control!.onCapture());
+      await act(async () => { state!.control!.onCapture(); });
       return request.mock.lastCall![0];
     },
   };
@@ -244,7 +254,13 @@ describe("host debug screenshots", () => {
     vi.useFakeTimers();
     vi.setSystemTime(batchTime);
     stubCanvas();
-    vi.stubGlobal("window", { setTimeout, clearTimeout, HTMLIFrameElement: class {} });
+    vi.stubGlobal("window", {
+      setTimeout, clearTimeout, HTMLIFrameElement: class {},
+      localStorage: {
+        getItem: (key: string) => storedPreferences.get(key) ?? null,
+        setItem: (key: string, value: string) => storedPreferences.set(key, value),
+      },
+    });
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   });
 
@@ -255,6 +271,113 @@ describe("host debug screenshots", () => {
     expect(markup).not.toContain("lr-debug-screenshot");
   });
 
+  it("defaults to two seconds and preserves other preferences when the saved delay is invalid", () => {
+    expect(readRoomPreferences().debugScreenshotDelaySeconds).toBe(2);
+    for (const value of [1, 2, 3, 4, 5, 0, 6, 2.5, "3", null]) {
+      storedPreferences.set(roomPreferencesKey, JSON.stringify({ pictureFit: "cover", debugScreenshotDelaySeconds: value }));
+      const expected = typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 5 ? value : 2;
+      expect(readRoomPreferences()).toMatchObject({ pictureFit: "cover", debugScreenshotDelaySeconds: expected });
+    }
+  });
+
+  it("uses the latest capture context at the deadline and starts the five-second cooldown then", async () => {
+    const { drawImage } = stubCanvas();
+    const host = await mountHost();
+    const { native, captureDebugSnapshot } = nativeCapture(true);
+    const latestVideo = video(2, 1280, 720);
+    const latestRequest = vi.fn((_id: string) => true);
+    const latestContext = { roomId: "6204", video: latestVideo, signal: { requestDebugScreenshot: latestRequest }, native };
+
+    await act(() => host.control.onDelayedCapture());
+    expect(host.control).toMatchObject({ pendingDelaySeconds: 2, cooldownSeconds: 0, resultsOpen: false });
+    await act(() => host.control.onCapture());
+    await act(() => vi.advanceTimersByTime(1_000));
+    expect(host.control.pendingDelaySeconds).toBe(1);
+    await host.render(true, latestContext);
+    await act(() => vi.advanceTimersByTime(999));
+    expect(host.readContext).not.toHaveBeenCalled();
+
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(host.readContext).toHaveBeenCalledExactlyOnceWith(latestContext);
+    expect(host.request).not.toHaveBeenCalled();
+    expect(latestRequest).toHaveBeenCalledExactlyOnceWith(expect.any(String));
+    expect(drawImage).toHaveBeenCalledExactlyOnceWith(latestVideo, 0, 0, 1280, 720);
+    expect(captureDebugSnapshot).toHaveBeenCalledExactlyOnceWith(native.shareId, expect.any(AbortSignal));
+    expect(host.control).toMatchObject({ pendingDelaySeconds: 0, cooldownSeconds: 5, resultsOpen: true });
+    await act(() => host.control.onDelayedCapture());
+    expect(host.control.pendingDelaySeconds).toBe(0);
+    await act(() => vi.advanceTimersByTime(5_000));
+    expect(host.control.cooldownSeconds).toBe(0);
+  });
+
+  it("uses wall time when a background timer fires late", async () => {
+    const host = await mountHost();
+    await act(() => host.control.onChangeDelaySeconds(5));
+    await act(() => host.control.onDelayedCapture());
+    expect(host.control.pendingDelaySeconds).toBe(5);
+    vi.setSystemTime(batchTime.getTime() + 5_000);
+    await act(async () => { vi.advanceTimersByTime(1_000); });
+    expect(host.request).toHaveBeenCalledTimes(1);
+    expect(host.control).toMatchObject({ pendingDelaySeconds: 0, cooldownSeconds: 5 });
+  });
+
+  it("renders the delay setting and wires its choices and the cancelable playback action", async () => {
+    const button = vi.spyOn(controls, "Btn");
+    const choice = vi.spyOn(controls, "SegmentedChoice");
+    const event = vi.spyOn(debug, "debugEvent");
+    const host = await mountHost();
+    const delayedLabel = (seconds: string) => say("debug.screenshot.delayedIn", { seconds });
+    const options = [1, 2, 3, 4, 5].map(seconds => say("debug.screenshot.seconds", { seconds: String(seconds) }));
+    let markup = renderControls(host.control);
+    expect(markup).not.toContain("is-compact-only");
+    expect(markup).toContain('role="radiogroup"');
+    expect(markup).toContain(say("debug.screenshot.delayHint"));
+    expect(markup.match(/type="radio"/g)).toHaveLength(options.length);
+    for (const option of options) expect(markup).toContain(`type="radio" aria-label="${option}"`);
+    expect(markup.match(/<input type="radio"[^>]*checked=""[^>]*>/)?.[0]).toContain(`aria-label="${options[1]}"`);
+    expect(buttonsWithLabel(markup, delayedLabel("2"))).toHaveLength(2);
+
+    await act(() => choice.mock.lastCall![0].onChange("5"));
+    expect(readRoomPreferences().debugScreenshotDelaySeconds).toBe(5);
+    button.mockClear();
+    markup = renderControls(host.control);
+    expect(markup.match(/<input type="radio"[^>]*checked=""[^>]*>/)?.[0]).toContain(`aria-label="${options[4]}"`);
+    expect(buttonsWithLabel(markup, delayedLabel("5"))).toHaveLength(2);
+    await act(() => button.mock.calls.find(([props]) => props.title === "debug.screenshot.delayedIn")![0].onClick!());
+    button.mockClear();
+    markup = renderControls(host.control);
+    const cancelLabel = say("debug.screenshot.cancelDelay", { seconds: "5" });
+    const cancelButtons = buttonsWithLabel(markup, cancelLabel);
+    expect(cancelButtons).toHaveLength(2);
+    expect(cancelButtons.every(btn => btn.includes('aria-pressed="true"') && !btn.includes(' disabled=""'))).toBe(true);
+    expect(buttonsWithLabel(markup, say("debug.screenshot.action")).every(btn => btn.includes(' disabled=""'))).toBe(true);
+    expect(markup).toContain('class="lr-debug-screenshot-countdown" aria-hidden="true">5</span>');
+    await act(() => button.mock.calls.find(([props]) => props.title === "debug.screenshot.cancelDelay")![0].onClick!());
+    expect(event).toHaveBeenCalledWith("debug-screenshot", "delayed-canceled", { remainingSeconds: 5 });
+    await act(() => vi.advanceTimersByTime(5_000));
+    expect(host.control).toMatchObject({ pendingDelaySeconds: 0, cooldownSeconds: 0, resultsOpen: false });
+    expect(host.request).not.toHaveBeenCalled();
+  });
+
+  it.each(["reset", "disabled", "unmounted"] as const)("clears the delay timer when %s", async action => {
+    const host = await mountHost();
+    await act(() => host.control.onDelayedCapture());
+    expect(vi.getTimerCount()).toBe(1);
+    switch (action) {
+      case "reset": await act(() => host.current.reset()); break;
+      case "disabled":
+        await host.render(false);
+        expect(host.current.control).toBeUndefined();
+        await host.render();
+        break;
+      case "unmounted": await unmountHost!(); break;
+    }
+    expect(vi.getTimerCount()).toBe(0);
+    await act(() => vi.advanceTimersByTime(5_000));
+    expect(host.request).not.toHaveBeenCalled();
+    if (action !== "unmounted") expect(host.control.pendingDelaySeconds).toBe(0);
+  });
+
   it("disables the playback button for five seconds and shows the remaining time", async () => {
     const host = await mountHost();
     const expectButton = (seconds: number) => {
@@ -262,10 +385,22 @@ describe("host debug screenshots", () => {
       const buttons = buttonsWithLabel(markup, say("debug.screenshot.action"));
       expect(buttons.length).toBeGreaterThan(0);
       for (const button of buttons) expect(button.includes(' disabled=""')).toBe(seconds > 0);
-      if (seconds > 0) {
-        expect(markup).toContain(`data-cooldown="${say("debug.screenshot.cooldown", { seconds: String(seconds) })}"`);
-      } else {
-        expect(markup).not.toContain("data-cooldown");
+      const delayButtons = buttonsWithLabel(markup, say("debug.screenshot.delayedIn", { seconds: "2" }));
+      expect(delayButtons).toHaveLength(2);
+      for (const button of delayButtons) expect(button.includes(' disabled=""')).toBe(seconds > 0);
+      const wrappers = [...markup.matchAll(/(<span class="lr-debug-screenshot-capture"[^>]*>)(<button[^>]*>)/g)];
+      const cooldownLabel = say("debug.screenshot.cooldown", { seconds: String(seconds) });
+      for (const action of [buttons, delayButtons]) {
+        const actionWrappers = wrappers.filter(([, , button]) => action.includes(button));
+        expect(actionWrappers).toHaveLength(2);
+        for (const [, wrapper] of actionWrappers) {
+          if (seconds > 0) {
+            expect(wrapper).toContain(`data-cooldown="${cooldownLabel}"`);
+            expect(wrapper).toContain(`aria-label="${cooldownLabel}"`);
+          } else {
+            expect(wrapper).not.toContain("data-cooldown");
+          }
+        }
       }
     };
 
@@ -389,6 +524,21 @@ describe("host debug screenshots", () => {
     ]);
     expect(host.control.noViewers).toBe(true);
     expect(downloadBlob).toHaveBeenCalledExactlyOnceWith(png, batchPrefix + "2-host-preview-1920x1080.png");
+  });
+
+  it("records the native capture error alongside the batch request ID", async () => {
+    const { native, captureDebugSnapshot } = nativeCapture(true);
+    const error = new Error("Snapshot unavailable");
+    captureDebugSnapshot.mockRejectedValueOnce(error);
+    const report = vi.spyOn(debug, "debugError");
+    const host = await mountHost(native);
+    const requestId = await host.capture();
+
+    expect(report).toHaveBeenCalledWith("debug-screenshot", "native-snapshot-failed", error, { requestId });
+    expect(host.control.entries).toMatchObject([
+      { id: "host-source", status: "source-unavailable" },
+      { id: "host-preview", status: "download-started" },
+    ]);
   });
 
   it.each(["stopping sharing", "unmounting"] as const)("clears results and cancels pending work when %s", async action => {

@@ -1,13 +1,15 @@
 import { useId, type ReactNode } from "react";
 import type { ViewerRoutePreference } from "../../../shared/protocol";
 import type { VideoFit, VideoRotation } from "../../media/video-geometry";
-import type { RoomPreferences } from "../../lib/room-preferences";
+import { DEBUG_SCREENSHOT_DELAY_OPTIONS, type RoomPreferences } from "../../lib/room-preferences";
+import { visualScreenshotCopy } from "../../locales/visual";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { Btn, Cap, Chip, FieldCap, Pill, RowGroup, SegmentedChoice, SwitchItem } from "./primitives";
 import { NumberControl } from "./NumberControl";
 import { MAX_PLAYBACK_BUFFER_TARGET_MS } from "../../webrtc/receiver-buffer-target";
 import { RelayVolunteerSettings, type RelayCapacitySettings } from "./RelayVolunteerSettings";
+import type { DebugScreenshotControl } from "./DebugScreenshotPopover";
 import "./playback-controls.css";
 
 const INITIAL_MANUAL_BUFFER_TARGET_MS = 300;
@@ -75,16 +77,18 @@ export function RemoteTouchSettings({ mode, onChange }: NonNullable<PlaybackSett
 }
 
 // Local display and connection intent; media and routing keep their owners.
-export function PlaybackSettings({ picture, pictureActions, preview, remoteTouch, route, relayVolunteer, buffering, overlaySettings, reconnect }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "route" | "relayVolunteer" | "buffering"> & {
+export function PlaybackSettings({ picture, pictureActions, preview, remoteTouch, route, relayVolunteer, buffering, debugScreenshot, overlaySettings, reconnect }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "route" | "relayVolunteer" | "buffering"> & {
   picture?: PlaybackSettingsProps;
   pictureActions?: ReactNode;
+  debugScreenshot?: Pick<DebugScreenshotControl, "delaySeconds" | "onChangeDelaySeconds">;
   overlaySettings?: ReactNode; reconnect: ReactNode;
 }) {
   const { t, vis } = useCopy();
+  const delayHintId = useId();
   const routeHint = route?.rejected ? "playback.routeRejected" : route?.sfuOnly ? "playback.routeSfuOnly"
     : route?.peerOnly ? "playback.routePeerOnly" : !route?.sfuAvailable ? "playback.routeNoSfu"
     : `playback.routeHint.${route.preference}` as const;
-  const detailedSections = [preview, buffering, remoteTouch, overlaySettings, route || relayVolunteer || reconnect].filter(Boolean).length;
+  const detailedSections = [preview, buffering, debugScreenshot, remoteTouch, overlaySettings, route || relayVolunteer || reconnect].filter(Boolean).length;
   return <div className={`lr-viewer-settings${detailedSections <= 1 ? " is-single" : ""}`}>
     {(picture || pictureActions) && <section className="lr-playback-compact-picture" aria-label={t("playback.viewControls")}>
       <div className="lr-viewer-settings-heading">
@@ -102,6 +106,19 @@ export function PlaybackSettings({ picture, pictureActions, preview, remoteTouch
       <RowGroup><SwitchItem checked={preview.autoPause} onChange={preview.onChange} icon="pause"
         label={t("host.previewAutoPause")} note={t("host.previewAutoPauseHint")} hint="hint-local-pause" /></RowGroup>
       {!vis && <p>{t("host.previewAutoPauseHint")}</p>}
+    </section>}
+    {debugScreenshot && <section className="lr-debug-screenshot-settings" aria-label={t("debug.screenshot.action")}>
+      <div className="lr-viewer-settings-heading">
+        <h3><Glyph name="screenshot" size={17} /><span className={vis ? "visually-hidden" : undefined}>{t("debug.screenshot.action")}</span></h3>
+      </div>
+      <SegmentedChoice label={t("debug.screenshot.delayed")} describedBy={vis ? undefined : delayHintId}
+        value={String(debugScreenshot.delaySeconds)} onChange={value => debugScreenshot.onChangeDelaySeconds(Number(value))}
+        options={DEBUG_SCREENSHOT_DELAY_OPTIONS.map(seconds => {
+          const value = String(seconds);
+          return { value, label: vis ? visualScreenshotCopy["debug.screenshot.seconds"].replace("{seconds}", value)
+            : t("debug.screenshot.seconds", { seconds: value }) };
+        })} />
+      {!vis && <p id={delayHintId}>{t("debug.screenshot.delayHint")}</p>}
     </section>}
     {buffering && <section aria-label={t("playback.buffering")}>
       <div className="lr-viewer-settings-heading"><h3><Glyph name="clock" size={17} /><span className={vis ? "visually-hidden" : undefined}>{t("playback.buffering")}</span></h3></div>

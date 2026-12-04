@@ -70,6 +70,7 @@ export function Btn({
   size,
   quiet = false,
   title,
+  titleVars,
   disabled,
   busy,
   pressed,
@@ -96,6 +97,7 @@ export function Btn({
   size?: "compact" | "dense";
   quiet?: boolean;
   title: CopyKey;
+  titleVars?: Record<string, string>;
   disabled?: boolean;
   busy?: boolean;
   pressed?: boolean;
@@ -118,7 +120,7 @@ export function Btn({
   iconOverlay?: ReactNode;
 }) {
   const { t, vis } = useCopy();
-  const label = t(title);
+  const label = t(title, titleVars);
   const wrapped = Boolean(hint) && !hintDisabled;
   const softDisabled = Boolean(wrapped && disabled);
   const activeTone = tone ?? (pressed ? "on" : undefined);

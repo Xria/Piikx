@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ServerMessage } from "../../shared/protocol";
 import type { DebugScreenshotControl, DebugScreenshotEntry } from "../components/living/DebugScreenshotPopover";
-import { debugEvent } from "../lib/debug";
+import { debugError, debugEvent } from "../lib/debug";
 import { downloadBlob } from "../lib/download";
 import { createOpaqueId } from "../lib/opaque-id";
+import { debugScreenshotDelaySecondsSchema, readRoomPreferences, saveRoomPreferences } from "../lib/room-preferences";
 import type { SignalingClient } from "../lib/signaling";
 import { formatUtc8FilenameStamp } from "../lib/utc8";
 import type { NativeClient } from "../native/client";
@@ -41,6 +42,61 @@ function cancelBatch(batch: ScreenshotBatch | null) {
   window.clearTimeout(batch.viewerTimeout);
 }
 
+export function useDebugScreenshotDelay(enabled: boolean, isCoolingDown: () => boolean, capture: () => void) {
+  const [delaySeconds, setDelaySeconds] = useState(() => readRoomPreferences().debugScreenshotDelaySeconds);
+  const [pendingDelaySeconds, setPendingDelaySeconds] = useState(0);
+  const delayTimer = useRef<number | undefined>(undefined);
+  const captureIfReady = () => {
+    if (enabled && !isCoolingDown()) capture();
+  };
+  const captureIfReadyRef = useRef(captureIfReady);
+  useLayoutEffect(() => { captureIfReadyRef.current = captureIfReady; });
+
+  function clearDelayTimer() {
+    window.clearTimeout(delayTimer.current);
+    delayTimer.current = undefined;
+  }
+  function cancelDelay() {
+    clearDelayTimer();
+    setPendingDelaySeconds(0);
+  }
+  useLayoutEffect(() => {
+    if (!enabled) setPendingDelaySeconds(0);
+    return clearDelayTimer;
+  }, [enabled]);
+
+  function onDelayedCapture() {
+    if (!enabled) return;
+    if (delayTimer.current !== undefined) {
+      cancelDelay();
+      debugEvent("debug-screenshot", "delayed-canceled", { remainingSeconds: pendingDelaySeconds });
+      return;
+    }
+    if (isCoolingDown()) return;
+    const deadline = Date.now() + delaySeconds * 1_000;
+    function tick() {
+      const remaining = Math.max(0, deadline - Date.now());
+      setPendingDelaySeconds(Math.ceil(remaining / 1_000));
+      if (remaining === 0) {
+        delayTimer.current = undefined;
+        captureIfReadyRef.current();
+        return;
+      }
+      delayTimer.current = window.setTimeout(tick, remaining % 1_000 || 1_000);
+    }
+    tick();
+  }
+
+  function onChangeDelaySeconds(seconds: number) {
+    const value = debugScreenshotDelaySecondsSchema.parse(seconds);
+    setDelaySeconds(value);
+    saveRoomPreferences({ debugScreenshotDelaySeconds: value });
+  }
+
+  const onCapture = () => { if (delayTimer.current === undefined) captureIfReady(); };
+  return { delaySeconds, pendingDelaySeconds, onCapture, onChangeDelaySeconds, onDelayedCapture, cancelDelay };
+}
+
 export function useHostDebugScreenshot(enabled: boolean, getCaptureContext: () => CaptureContext | null) {
   const [entries, setEntries] = useState<readonly DebugScreenshotEntry[]>([]);
   const [noViewers, setNoViewers] = useState(false);
@@ -49,6 +105,7 @@ export function useHostDebugScreenshot(enabled: boolean, getCaptureContext: () =
   const batchRef = useRef<ScreenshotBatch | null>(null);
   const cooldownUntil = useRef(0);
   const cooldownTimer = useRef<number | undefined>(undefined);
+  const { cancelDelay, ...delayControl } = useDebugScreenshotDelay(enabled, () => Date.now() < cooldownUntil.current, capture);
 
   function clearRequests() {
     cancelBatch(batchRef.current);
@@ -61,6 +118,7 @@ export function useHostDebugScreenshot(enabled: boolean, getCaptureContext: () =
 
   function reset() {
     clearRequests();
+    cancelDelay();
     setEntries([]);
     setNoViewers(false);
     setResultsOpen(false);
@@ -128,7 +186,8 @@ export function useHostDebugScreenshot(enabled: boolean, getCaptureContext: () =
       const { roomId, timestamp } = batch;
       const filename = buildScreenshotFilename({ roomId, timestamp, width, height, kind: "host-source", source: sourceKind });
       saveFrame(batch, "host-source", { blob, width, height, filename, sourceKind });
-    } catch {
+    } catch (error) {
+      debugError("debug-screenshot", "native-snapshot-failed", error, { requestId: batch.requestId });
       updateEntry(batch, "host-source", { status: "source-unavailable" });
     }
   }
@@ -192,7 +251,6 @@ export function useHostDebugScreenshot(enabled: boolean, getCaptureContext: () =
   }
 
   function capture() {
-    if (!enabled || Date.now() < cooldownUntil.current) return;
     const context = getCaptureContext();
     if (!context) return;
     cancelBatch(batchRef.current);
@@ -217,7 +275,7 @@ export function useHostDebugScreenshot(enabled: boolean, getCaptureContext: () =
   }
 
   const control: DebugScreenshotControl | undefined = enabled ? {
-    cooldownSeconds, resultsOpen, entries, noViewers, onCapture: capture,
+    ...delayControl, cooldownSeconds, resultsOpen, entries, noViewers,
     onToggleResults: () => setResultsOpen(open => !open),
     onCloseResults: () => setResultsOpen(false),
     onRedownload: id => {

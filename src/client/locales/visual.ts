@@ -2,6 +2,12 @@ import type { CopyKey, TitleFrameCatalog } from "./zh";
 
 export const visualScreenshotCopy = {
   "debug.screenshot.action": "📷",
+  "debug.screenshot.immediate": "📷",
+  "debug.screenshot.delayed": "⏱️",
+  "debug.screenshot.delayedIn": "⏱️ {seconds}″",
+  "debug.screenshot.cancelDelay": "× ⏱️ {seconds}″",
+  "debug.screenshot.seconds": "{seconds}″",
+  "debug.screenshot.delayHint": "⏱️ → 🎮 → 📷",
   "debug.screenshot.cooldown": "⏳ {seconds}″",
   "debug.screenshot.results": "📷",
   "debug.screenshot.hostSource": "🖼️",

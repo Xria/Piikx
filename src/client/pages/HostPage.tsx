@@ -760,7 +760,7 @@ export function HostPage({
     });
   }, [stream]);
 
-  const previewPlayback = useHostPreviewPlayback(videoRef, stream, previewAutoPause);
+  const previewPlayback = useHostPreviewPlayback(videoRef, stream, previewAutoPause && !debugScreenshot?.pendingDelaySeconds);
 
   useEffect(() => {
     if (!stream) return;

@@ -108,6 +108,20 @@
 .lr-playback-menu .lr-comic-tip-wrap { display: block; }
 .lr-debug-screenshot-actions { display: inline-flex; align-items: center; gap: 4px; }
 .lr-debug-screenshot-capture { position: relative; display: inline-flex; border-radius: 999px; }
+.lr-debug-screenshot-countdown {
+  position: absolute;
+  inset: 0 0 auto auto;
+  display: grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  border: 1px solid var(--action);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
 .lr-debug-screenshot-capture[data-cooldown]:is(:hover, :focus-visible)::after {
   content: attr(data-cooldown);
   position: absolute;
@@ -128,13 +142,18 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
-.lr-playback-picture-options .lr-debug-screenshot-capture::after { inset-inline: 0 auto; }
+.lr-playback-picture-options .lr-debug-screenshot-actions > :nth-child(3) { grid-column: 1 / -1; }
+.lr-playback-picture-options .lr-debug-screenshot-capture:first-child::after { inset-inline: 0 auto; }
 .lr-playback .lr-playback-picture-options .lr-debug-screenshot-actions .lr-btn {
   display: flex;
   width: 100%;
   padding-inline: 6px;
+  gap: 4px;
 }
-.lr-debug-screenshot-actions .lr-cap { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lr-debug-screenshot-actions .lr-glyph { flex: none; }
+.lr-debug-screenshot-actions .lr-cap { min-width: 0; white-space: normal; line-height: 1.1; }
+.lr-debug-screenshot-settings .lr-toggle { grid-auto-columns: minmax(0, 1fr); }
+.lr-debug-screenshot-settings .lr-toggle > label > span { min-width: 0; padding-inline: 2px; white-space: nowrap; }
 .lr-debug-screenshot-results {
   --playback-menu-padding: 12px;
   width: min(400px, calc(100vw - 16px));
@@ -200,4 +219,8 @@
 
 @container playback-settings (max-width: 480px) {
   .lr-viewer-settings { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+@container playback-settings (width > 480px) {
+  .lr-playback-picture-options .lr-debug-screenshot-actions:has(> :nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lr-playback-picture-options .lr-debug-screenshot-actions > :nth-child(3) { grid-column: auto; }
 }

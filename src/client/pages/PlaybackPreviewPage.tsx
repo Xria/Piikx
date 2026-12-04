@@ -16,6 +16,7 @@ import { useCopy } from "../ui/copy";
 import { usePreviewInteractions } from "./use-preview-interactions";
 import { PreviewInput } from "./preview-input";
 import { HostAudio } from "../media/host-audio";
+import { useDebugScreenshotDelay } from "../media/use-host-debug-screenshot";
 import { DEFAULT_ENDPOINT_MEDIA_COPY_CAPACITY } from "../../shared/media-copy-accounting";
 import { MAX_VIEWERS_PER_ROOM_LIMIT } from "../../shared/protocol";
 
@@ -34,36 +35,38 @@ function usePreviewDebugScreenshot(): DebugScreenshotControl {
   const [entries, setEntries] = useState<readonly DebugScreenshotEntry[]>([]);
   const [resultsOpen, setResultsOpen] = useState(false);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const { cancelDelay: _cancelDelay, ...delayControl } = useDebugScreenshotDelay(true, () => cooldownSeconds > 0, capture);
   useEffect(() => {
     if (cooldownSeconds === 0) return;
     const timer = window.setTimeout(() => setCooldownSeconds(seconds => seconds - 1), 1_000);
     return () => window.clearTimeout(timer);
   }, [cooldownSeconds]);
 
+  function capture() {
+    setCooldownSeconds(5);
+    const canvas = document.createElement("canvas");
+    canvas.width = 1920;
+    canvas.height = 1080;
+    const paint = canvas.getContext("2d");
+    if (paint) {
+      paint.fillStyle = "#172c3b";
+      paint.fillRect(0, 0, 1920, 1080);
+      paint.fillStyle = "#29475b";
+      paint.fillRect(0, 765, 1920, 315);
+      paint.fillStyle = "#9de8bf";
+      paint.beginPath();
+      paint.arc(960, 540, 64, 0, Math.PI * 2);
+      paint.fill();
+    }
+    canvas.toBlob(blob => {
+      setEntries(SCREENSHOT_SAMPLE.map(entry => entry.status === "download-started" && blob
+        ? { ...entry, blob, filename: `piik-preview-${entry.id}.png` } : entry));
+      setResultsOpen(true);
+    }, "image/png");
+  }
+
   return {
-    entries, resultsOpen, cooldownSeconds,
-    onCapture: () => {
-      setCooldownSeconds(5);
-      const canvas = document.createElement("canvas");
-      canvas.width = 1920;
-      canvas.height = 1080;
-      const paint = canvas.getContext("2d");
-      if (paint) {
-        paint.fillStyle = "#172c3b";
-        paint.fillRect(0, 0, 1920, 1080);
-        paint.fillStyle = "#29475b";
-        paint.fillRect(0, 765, 1920, 315);
-        paint.fillStyle = "#9de8bf";
-        paint.beginPath();
-        paint.arc(960, 540, 64, 0, Math.PI * 2);
-        paint.fill();
-      }
-      canvas.toBlob(blob => {
-        setEntries(SCREENSHOT_SAMPLE.map(entry => entry.status === "download-started" && blob
-          ? { ...entry, blob, filename: `piik-preview-${entry.id}.png` } : entry));
-        setResultsOpen(true);
-      }, "image/png");
-    },
+    ...delayControl, entries, resultsOpen, cooldownSeconds,
     onToggleResults: () => setResultsOpen(open => !open),
     onCloseResults: () => setResultsOpen(false),
     onRedownload: id => {
@@ -230,7 +233,7 @@ function PlaybackSample({ role }: { role: PreviewRole }) {
     video.srcObject = stream;
     if (stream) play();
   }, [stream]);
-  const previewPlayback = useHostPreviewPlayback(videoRef, viewer ? null : stream, previewAutoPause);
+  const previewPlayback = useHostPreviewPlayback(videoRef, viewer ? null : stream, previewAutoPause && !debugScreenshot.pendingDelaySeconds);
   useEffect(() => () => { sourceAudio.current?.dispose(); mediaRef.current?.stop(); }, []);
   useEffect(() => {
     const input = new PreviewInput();

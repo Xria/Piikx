@@ -28,10 +28,14 @@ export interface DebugScreenshotEntry {
 
 export interface DebugScreenshotControl {
   cooldownSeconds: number;
+  delaySeconds: number;
+  pendingDelaySeconds: number;
   resultsOpen: boolean;
   entries: readonly DebugScreenshotEntry[];
   noViewers?: boolean;
   onCapture: () => void;
+  onChangeDelaySeconds: (seconds: number) => void;
+  onDelayedCapture: () => void;
   onToggleResults: () => void;
   onCloseResults: () => void;
   onRedownload: (entryId: string) => void;
@@ -73,16 +77,29 @@ export function DebugScreenshotButtons({ control, resultsId, captions = false }:
 }) {
   const { t, vis } = useCopy();
   const cooling = control.cooldownSeconds > 0;
+  const pending = control.pendingDelaySeconds > 0;
+  const delayCooling = cooling && !pending;
   const seconds = String(control.cooldownSeconds);
   const cooldownLabel = t("debug.screenshot.cooldown", { seconds });
   const cooldownHint = vis ? visualScreenshotCopy["debug.screenshot.cooldown"].replace("{seconds}", seconds) : cooldownLabel;
+  const delayKey = pending ? "debug.screenshot.cancelDelay" : "debug.screenshot.delayedIn";
+  const delayVars = { seconds: String(pending ? control.pendingDelaySeconds : control.delaySeconds) };
   return <span className="lr-debug-screenshot-actions">
     <span className="lr-debug-screenshot-capture"
       title={cooling ? undefined : vis ? visualScreenshotCopy["debug.screenshot.action"] : t("debug.screenshot.action")}
       tabIndex={cooling ? 0 : undefined} aria-label={cooling ? cooldownLabel : undefined}
       data-cooldown={cooling ? cooldownHint : undefined}>
       <Btn icon="screenshot" size="compact" title="debug.screenshot.action"
-        cap={captions ? "debug.screenshot.action" : undefined} disabled={cooling} onClick={control.onCapture} />
+        cap={captions ? "debug.screenshot.immediate" : undefined} disabled={cooling || pending} onClick={control.onCapture} />
+    </span>
+    <span className="lr-debug-screenshot-capture"
+      title={delayCooling ? undefined : vis ? visualScreenshotCopy[delayKey].replace("{seconds}", delayVars.seconds) : t(delayKey, delayVars)}
+      tabIndex={delayCooling ? 0 : undefined} aria-label={delayCooling ? cooldownLabel : undefined}
+      data-cooldown={delayCooling ? cooldownHint : undefined}>
+      <Btn icon="clock" size="compact" title={delayKey} titleVars={delayVars} pressed={pending}
+        cap={captions ? "debug.screenshot.delayed" : undefined} disabled={delayCooling}
+        iconOverlay={pending && <span className="lr-debug-screenshot-countdown" aria-hidden="true">{delayVars.seconds}</span>}
+        onClick={control.onDelayedCapture} />
     </span>
     {(control.entries.length > 0 || control.noViewers || control.resultsOpen) &&
       <span title={vis ? visualScreenshotCopy["debug.screenshot.results"] : t("debug.screenshot.results")}>

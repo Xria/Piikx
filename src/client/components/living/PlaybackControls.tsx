@@ -58,7 +58,7 @@ export function PlaybackControls({
   const [hasAudio, setHasAudio] = useState(false);
   const [fullscreen, setFullscreen] = useState({ supported: false, ready: false, active: false });
   const [fullscreenFailed, setFullscreenFailed] = useState(false);
-  const visibility = usePlaybackControlsVisibility(videoRef, controlsRef, paused || !canPlay);
+  const visibility = usePlaybackControlsVisibility(videoRef, controlsRef, paused || !canPlay || Boolean(debugScreenshot?.pendingDelaySeconds));
   const picture = usePictureInPicture(videoRef);
   const controlsSharingAudio = sharingAudio !== undefined;
   useVideoRotation(videoRef, settings?.pictureFit, settings?.pictureRotation ?? 0);
@@ -246,6 +246,7 @@ export function PlaybackControlsView({
             {debugScreenshot && <DebugScreenshotButtons control={debugScreenshot} resultsId={screenshotResultsId} />}
           </span>}
           <PlaybackMore anchor={barRef} settings={settings} overlaySettings={overlaySettings}
+            debugScreenshot={debugScreenshot}
             pictureActions={debugScreenshot && <DebugScreenshotButtons control={debugScreenshot} resultsId={screenshotResultsId} captions />}
             soundHelp={showSoundHelp ? soundGuide : undefined}
             onReconnect={onReconnect} reconnectAvailable={reconnectAvailable} />
@@ -273,9 +274,10 @@ export function PlaybackControlsView({
 }
 
 // Narrow playback bars move picture actions into the settings popover.
-function PlaybackMore({ anchor, settings, overlaySettings, pictureActions, onReconnect, reconnectAvailable, soundHelp }: {
+function PlaybackMore({ anchor, settings, overlaySettings, pictureActions, debugScreenshot, onReconnect, reconnectAvailable, soundHelp }: {
   anchor: RefObject<HTMLDivElement | null>; settings?: PlaybackSettingsProps; overlaySettings?: ReactNode;
   pictureActions?: ReactNode;
+  debugScreenshot?: DebugScreenshotControl;
   onReconnect?: () => void; reconnectAvailable?: boolean;
   soundHelp?: string;
 }) {
@@ -283,7 +285,7 @@ function PlaybackMore({ anchor, settings, overlaySettings, pictureActions, onRec
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const detailed = Boolean(settings?.preview || settings?.buffering || settings?.remoteTouch || overlaySettings || settings?.route || settings?.relayVolunteer || onReconnect || soundHelp);
+  const detailed = Boolean(settings?.preview || settings?.buffering || settings?.remoteTouch || overlaySettings || settings?.route || settings?.relayVolunteer || debugScreenshot || onReconnect || soundHelp);
   const available = detailed || Boolean(settings || pictureActions);
   useAnchoredPopover(anchor, panel, { align: "center", minVisibleHeight: 160, enabled: available });
   const reconnect = onReconnect ? <Btn icon="refresh" title="viewer.reconnect" size="dense" hint="hint-reconnect" draw="playback-reconnect"
@@ -301,7 +303,7 @@ function PlaybackMore({ anchor, settings, overlaySettings, pictureActions, onRec
         <Btn icon="x" title="common.close" hint="hint-close" quiet size="compact" onClick={() => panel.current?.hidePopover()} />
       </header>
       <PlaybackSettings {...settings} picture={settings} pictureActions={pictureActions}
-        overlaySettings={overlaySettings} reconnect={reconnect} />
+        debugScreenshot={debugScreenshot} overlaySettings={overlaySettings} reconnect={reconnect} />
       {soundHelp && <a className="lr-btn is-quiet" href={soundHelp} target="_blank" rel="noopener noreferrer">{t("playback.soundHelp")}</a>}
     </div>
   </span>;
