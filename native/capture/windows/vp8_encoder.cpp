@@ -11,6 +11,8 @@
 namespace piik::capture {
 namespace {
 
+constexpr uint32_t kVp8GopSeconds = 60;
+
 void CheckVpx(vpx_codec_err_t result) {
   if (result != VPX_CODEC_OK) {
     throw std::runtime_error(std::string("VP8 encoder: ") +
@@ -44,7 +46,7 @@ Vp8Encoder::Vp8Encoder(uint32_t width, uint32_t height, uint32_t frame_rate,
   config.rc_buf_initial_sz = 500;
   config.rc_buf_optimal_sz = 600;
   config.rc_buf_sz = 1000;
-  config.kf_max_dist = frame_rate * 2;
+  config.kf_max_dist = frame_rate * kVp8GopSeconds;
   CheckVpx(vpx_codec_enc_init(&codec_, vpx_codec_vp8_cx(), &config, 0));
   const auto speed_result = vpx_codec_control(&codec_, VP8E_SET_CPUUSED, 8);
   if (speed_result != VPX_CODEC_OK) {

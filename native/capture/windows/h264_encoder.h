@@ -34,6 +34,8 @@ namespace piik::capture::windows {
 
 using Microsoft::WRL::ComPtr;
 
+inline constexpr UINT32 kVideoGopSeconds = 60;
+
 enum class DegradationPreference {
   resolution,
   balanced,
@@ -48,7 +50,7 @@ struct VideoProfile final {
   DegradationPreference preference = DegradationPreference::balanced;
   bool prefer_encoding_quality = false;
 
-  UINT32 gop_frames() const { return frame_rate * 2; }
+  UINT32 gop_frames() const { return frame_rate * kVideoGopSeconds; }
   LONGLONG frame_duration_100ns() const {
     return 10'000'000 / static_cast<LONGLONG>(frame_rate);
   }

@@ -84,6 +84,13 @@ void CheckH264EncodeSize(ID3D11Device* device) {
 }
 
 int main() {
+  assert(kDefaultVideoProfile.gop_frames() == 1800);
+  VideoProfile gop_profile = kDefaultVideoProfile;
+  gop_profile.frame_rate = 60;
+  assert(gop_profile.gop_frames() == 3600);
+  gop_profile.frame_rate = 240;
+  assert(gop_profile.gop_frames() == 14400);
+
   const CaptureFieldTrials realtime(false), quality(true);
   assert(webrtc::EncoderSpeedExperiment(realtime).GetComplexity(webrtc::kVideoCodecVP8, false) ==
          webrtc::VideoCodecComplexity::kComplexityNormal);

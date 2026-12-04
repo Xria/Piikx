@@ -13,7 +13,7 @@ fallback. Exit code zero requires all of these checks in one 360-frame run:
 
 - adapter-LUID-bound hardware H.264 enumeration;
 - asynchronous and D3D11-aware transform readback;
-- exact CBR, 3 Mbps and 60-frame GOP property
+- exact CBR, 3 Mbps and 60-second (1800-frame) GOP property
   readback, plus High media-type request/readback (Constrained Baseline when the
   MFT rejects High) and output-order no-reordering checks;
 - 360 GPU-surface NV12 inputs and 360 ordered outputs;
