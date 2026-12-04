@@ -182,3 +182,75 @@ func (r *router) retireSettledAgoraAttachment(rm *roomRuntime) {
 		r.sfu.agora.RetireSubscription(fence, pending.connectionID)
 	}
 }
+
+// rejectAgoraPublication immediately fails or retires an Agora publication
+// whose reported picture exceeds the 1080p billing ceiling.
+func (r *router) rejectAgoraPublication(participant authenticatedRouteParticipant, message protocol.SfuSignalMessage) {
+	rm, _ := r.rooms.Get(participant.roomID)
+	if rm == nil || rm.controller == nil {
+		return
+	}
+	r.debug(participant.roomID, "agora-publication-rejected",
+		"reason", "picture-too-large", "revision", int64(message.Revision))
+	controller := rm.controller
+	snapshot := controller.Snapshot()
+	publication := snapshot.HostPublication
+	operation := snapshot.Operation
+
+	if rm.roomMedia && publication != nil && publication.PhysicalActive &&
+		publication.Generation == message.PublicationGeneration && publication.ConnectionID == message.ConnectionID &&
+		publication.HostSessionID == participant.sessionID &&
+		operation != nil && operation.Current != nil && operation.Reason == route.DemandPublicationAttach &&
+		operation.Current.Tuple.Kind == route.UpstreamSfu &&
+		!r.sfu.media.HasPublication(resourceFence(publication.Resource), publication.ConnectionID) {
+		r.retireRoomVideo(participant.roomID, rm)
+		controller.SetHostVideoConnectionID(opaqueID())
+		settled := controller.CandidateFailed(route.CandidateGuard{
+			ChildPeerID: operation.ChildPeerID, ChildSessionID: operation.ChildSessionID,
+			Revision: operation.Current.Revision, ConnectionID: operation.Current.ConnectionID,
+		}, r.now())
+		r.releaseResources(settled.Released)
+		r.broadcastActive(participant.roomID, rm)
+		r.sendRouteFailures(participant.roomID, settled.FailedPeerIDs, controller.Revision())
+		r.requestPump(participant.roomID)
+		return
+	}
+
+	if publication != nil && publication.PhysicalActive &&
+		publication.Generation == message.PublicationGeneration && publication.ConnectionID == message.ConnectionID &&
+		publication.HostSessionID == participant.sessionID {
+		guard := route.PublicationGuard{
+			HostSessionID: participant.sessionID,
+			RouteRevision: snapshot.Revision,
+			Generation:    publication.Generation,
+			ConnectionID:  publication.ConnectionID,
+		}
+		controller.InvalidateHostPublication(guard, r.nowPtr())
+		if rm.roomMedia {
+			r.retireAgoraRoomVideo(participant.roomID, rm)
+		} else {
+			r.releaseResources(controller.RetireHostPublication(guard))
+		}
+		r.broadcastActive(participant.roomID, rm)
+		r.requestPump(participant.roomID)
+		return
+	}
+
+	if operation != nil && operation.Current != nil &&
+		operation.Current.Tuple.Kind == route.UpstreamSfu &&
+		operation.Current.Tuple.Publication != route.PublicationReuse &&
+		operation.Current.Revision == int64(message.Revision) &&
+		message.ConnectionID == message.PublicationGeneration {
+		before := snapshot.Revision
+		settled := controller.CandidateFailed(route.CandidateGuard{
+			ChildPeerID: operation.ChildPeerID, ChildSessionID: operation.ChildSessionID,
+			Revision: operation.Current.Revision, ConnectionID: operation.Current.ConnectionID,
+		}, r.now())
+		r.releaseResources(settled.Released)
+		if controller.Revision() != before {
+			r.broadcastActive(participant.roomID, rm)
+		}
+		r.sendRouteFailures(participant.roomID, settled.FailedPeerIDs, controller.Revision())
+		r.requestPump(participant.roomID)
+	}
+}

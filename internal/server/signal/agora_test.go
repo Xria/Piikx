@@ -754,3 +754,118 @@ func TestAgoraRoomVideoAttachmentSettlesAndKeepsVoiceAdmission(t *testing.T) {
 		})
 	}
 }
+
+func TestAgoraOversizedPictureRejectedImmediately(t *testing.T) {
+	oversized := func(config protocol.SfuConfigMessage) protocol.SfuSignalMessage {
+		msg := agoraMediaMessage(config)
+		msg.Media.Layers = []protocol.SfuLayer{{Width: 2560, Height: 1440, Bitrate: 8_000_000}}
+		return msg
+	}
+
+	t.Run("pending create", func(t *testing.T) {
+		h := newRouterHarness(t, routerHarnessOptions{capacity: 1, withSfu: true, fakeTimers: true})
+		defer h.close()
+		relay, _ := signalTestAgora(t, h.media.FakeMedia, 100, false, nil)
+		policy := protocol.RoutePolicy{Relay: protocol.RelayAgoraEconomy, SfuOnly: true}
+		h.router.hooks.routePolicy = func(string) protocol.RoutePolicy { return policy }
+		h.router.sfu.media, h.router.sfu.agora = relay, relay
+		created := h.createRoom()
+		host := h.connectHost(created, &policy, "", "")
+		viewer := h.connectViewer(created, "viewer")
+		h.complete(host)
+		h.complete(viewer)
+		h.waitPreparedTransport(viewer.sessionID, "sfu")
+		publisher := lastAgoraTestConfig(t, h.messages(host.sessionID))
+		rejectedAt := h.clock.now()
+		h.locked(func() { h.router.handleSfuSignal(host, oversized(publisher)) })
+		h.settle()
+		h.locked(func() {
+			rm, _ := h.router.rooms.Get(created.RoomID)
+			if rm.controller.Operation() != nil || h.clock.now() != rejectedAt {
+				t.Fatalf("oversized pending publish left operation active=%t at %d (rejected %d)",
+					rm.controller.Operation() != nil, h.clock.now(), rejectedAt)
+			}
+			fence := sfu.ResourceFence{RoomID: created.RoomID, ShareGeneration: h.router.hooks.shareGeneration(created.RoomID), PublicationGeneration: publisher.PublicationGeneration}
+			if relay.HasPublication(fence, publisher.ConnectionID) || relay.Carries(fence, publisher.ConnectionID) {
+				t.Fatal("oversized pending publish stayed carried or ready on Agora")
+			}
+		})
+	})
+
+	t.Run("active standard publication", func(t *testing.T) {
+		h := newRouterHarness(t, routerHarnessOptions{capacity: 1, withSfu: true, fakeTimers: true})
+		defer h.close()
+		relay, _ := signalTestAgora(t, h.media.FakeMedia, 100, false, nil)
+		policy := protocol.RoutePolicy{Relay: protocol.RelayAgoraEconomy, SfuOnly: true}
+		h.router.hooks.routePolicy = func(string) protocol.RoutePolicy { return policy }
+		h.router.sfu.media, h.router.sfu.agora = relay, relay
+		created := h.createRoom()
+		host := h.connectHost(created, &policy, "", "")
+		viewer := h.connectViewer(created, "viewer")
+		h.complete(host)
+		h.complete(viewer)
+		prepared := h.waitPreparedTransport(viewer.sessionID, "sfu")
+		publisher := lastAgoraTestConfig(t, h.messages(host.sessionID))
+		h.locked(func() { h.router.handleSfuSignal(host, agoraMediaMessage(publisher)) })
+		h.routeReady(viewer, int64(prepared.Revision))
+		h.settle()
+		var fence sfu.ResourceFence
+		var committedRevision int64
+		h.locked(func() {
+			rm, _ := h.router.rooms.Get(created.RoomID)
+			fence = resourceFence(rm.controller.Publication().Resource)
+			committedRevision = rm.controller.Revision()
+			if !relay.Carries(fence, publisher.ConnectionID) {
+				t.Fatal("expected active Agora publication")
+			}
+			h.router.handleSfuSignal(host, oversized(publisher))
+		})
+		h.settle()
+		if relay.Carries(fence, publisher.ConnectionID) {
+			t.Fatal("oversized active media update did not retire Agora publication")
+		}
+		if active, ok := h.activeAfter(host.sessionID, committedRevision); !ok || active.Assignment.SfuPublicationGeneration != nil {
+			t.Fatal("Host was not told to leave Agora after oversized update")
+		}
+	})
+
+	t.Run("room media pending attach", func(t *testing.T) {
+		h := newRouterHarness(t, routerHarnessOptions{capacity: 1, withSfu: true, fakeTimers: true})
+		defer h.close()
+		created := h.createRoom()
+		host, _, _ := h.establishSfuRoom(created)
+		h.settle()
+		relay, _ := signalTestAgora(t, h.media.FakeMedia, 100, false, nil)
+		var original sfu.ResourceFence
+		startedAt := h.clock.now()
+		h.locked(func() {
+			rm, _ := h.router.rooms.Get(created.RoomID)
+			original = resourceFence(rm.controller.Publication().Resource)
+			rm.roomMedia, rm.mediaGeneration = true, original.ShareGeneration
+			rm.controller.SetVideoPublication("", false, h.router.now())
+			h.router.hooks.routePolicy = func(string) protocol.RoutePolicy { return protocol.RoutePolicy{Relay: protocol.RelayAgoraEconomy} }
+			h.router.sfu.media, h.router.sfu.agora = relay, relay
+			clear(h.sent)
+			h.router.setVideoPublication(created.RoomID, "agora_oversize_attach1", false)
+		})
+		h.settle()
+		var publisher protocol.SfuConfigMessage
+		h.locked(func() {
+			publisher = lastAgoraTestConfig(t, h.sent[host.sessionID])
+			h.router.handleSfuSignal(host, oversized(publisher))
+		})
+		h.settle()
+		h.locked(func() {
+			rm, _ := h.router.rooms.Get(created.RoomID)
+			if !h.admission.HasPublication(original) {
+				t.Fatal("oversized room video attach broke voice admission")
+			}
+			if relay.Carries(original, publisher.ConnectionID) || relay.HasPublication(original, publisher.ConnectionID) {
+				t.Fatal("oversized room video attach remained carried on Agora")
+			}
+			if h.clock.now() != startedAt || rm.controller.Publication().ConnectionID == publisher.ConnectionID {
+				t.Fatal("oversized room video attach did not advance video connection fence immediately")
+			}
+		})
+	})
+}

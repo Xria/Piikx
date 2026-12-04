@@ -37,6 +37,11 @@ const (
 // ErrExhausted refuses new or renewed credentials once the month's budget is spent.
 var ErrExhausted = errors.New("Agora relay budget is spent for this month")
 
+// ErrPictureTooLarge rejects Agora publications that exceed the 1080p billing tier.
+var ErrPictureTooLarge = errors.New("Agora publication exceeds 1080p pixel ceiling")
+
+const maxPicturePixels = 1920 * 1080
+
 var errNoWebRTC = errors.New("an Agora relay connection has no server WebRTC peer")
 
 // Media is the embedded runtime the relay wraps. Calls for connections the
@@ -415,32 +420,37 @@ func (r *Relay) HasPublication(fence sfu.ResourceFence, connectionID string) boo
 
 // PreparePublication records that the Host has published to Agora.
 func (r *Relay) PreparePublication(fence sfu.ResourceFence, connectionID string, media sfu.PublicationMedia) error {
-	if r.updateFacet(fence, connectionID, media, true) {
-		return nil
+	if carried, err := r.updateFacet(fence, connectionID, media, true); carried {
+		return err
 	}
 	return r.inner.PreparePublication(fence, connectionID, media)
 }
 
 func (r *Relay) UpdatePublication(fence sfu.ResourceFence, connectionID string, media sfu.PublicationMedia) error {
-	if r.updateFacet(fence, connectionID, media, false) {
-		return nil
+	if carried, err := r.updateFacet(fence, connectionID, media, false); carried {
+		return err
 	}
 	return r.inner.UpdatePublication(fence, connectionID, media)
 }
 
-func (r *Relay) updateFacet(fence sfu.ResourceFence, connectionID string, media sfu.PublicationMedia, ready bool) bool {
+func (r *Relay) updateFacet(fence sfu.ResourceFence, connectionID string, media sfu.PublicationMedia, ready bool) (bool, error) {
 	r.mu.Lock()
 	defer r.finishAccrual(r.accrueLocked(r.options.Now()))
 	facet := r.facets[facetKey{fence: fence, connectionID: connectionID}]
 	if facet == nil {
-		return false
+		return false, nil
+	}
+	pixels := 0
+	for _, format := range media.Formats {
+		area := int64(format.Width) * int64(format.Height)
+		if area > maxPicturePixels {
+			return true, ErrPictureTooLarge
+		}
+		pixels = max(pixels, int(area))
 	}
 	facet.ready = facet.ready || ready
-	facet.pixels = 0
-	for _, format := range media.Formats {
-		facet.pixels = max(facet.pixels, int(format.Width)*int(format.Height))
-	}
-	return true
+	facet.pixels = pixels
+	return true, nil
 }
 
 // PublicationDemand has no layers to report for Agora: its SDK adapts the stream.

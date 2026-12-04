@@ -8,6 +8,7 @@ import (
 
 	"github.com/TNTcraftHIM/Piik/internal/diagnostics"
 	"github.com/TNTcraftHIM/Piik/internal/media/forwarding"
+	"github.com/TNTcraftHIM/Piik/internal/server/agora"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 	"github.com/TNTcraftHIM/Piik/internal/server/route"
 	"github.com/TNTcraftHIM/Piik/internal/server/sfu"
@@ -109,7 +110,9 @@ func (r *router) handleSfuSignal(participant authenticatedRouteParticipant, mess
 		// The Host's publish notification makes the facet ready. Viewers already
 		// have their join credentials and acknowledge only after decoding a frame.
 		if participant.role == protocol.RoleHost && message.Kind == "media" && message.Media != nil {
-			_ = media.PreparePublication(fence.ResourceFence, message.ConnectionID, sfuPublicationMedia(message.Media))
+			if err := media.PreparePublication(fence.ResourceFence, message.ConnectionID, sfuPublicationMedia(message.Media)); errors.Is(err, agora.ErrPictureTooLarge) {
+				r.rejectAgoraPublication(participant, message)
+			}
 		}
 		return
 	}

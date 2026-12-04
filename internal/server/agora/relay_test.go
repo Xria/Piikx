@@ -22,16 +22,23 @@ func viewerFence(id string) sfu.SubscriptionFence {
 	return sfu.SubscriptionFence{ResourceFence: testPublication, ViewerPeerID: id, ConnectionID: "edge-" + id}
 }
 
-type relayTestMedia struct{ Media }
+type relayTestMedia struct {
+	Media
+	prepared int
+}
 
 func (relayTestMedia) CloseSubscription(sfu.SubscriptionFence, string) error { return nil }
 func (relayTestMedia) ClosePublication(sfu.ResourceFence) error              { return nil }
+func (m *relayTestMedia) PreparePublication(sfu.ResourceFence, string, sfu.PublicationMedia) error {
+	m.prepared++
+	return nil
+}
 
 func testRelay(t *testing.T, minutes int, exhausted func()) (*Relay, func(time.Duration)) {
 	t.Helper()
 	var clock atomic.Int64
 	clock.Store(time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC).UnixNano())
-	relay := New(relayTestMedia{}, Options{
+	relay := New(&relayTestMedia{}, Options{
 		AppID: strings.Repeat("A", 32), Certificate: strings.Repeat("b", 32), MonthlyMinutes: minutes,
 		UsagePath: filepath.Join(t.TempDir(), "usage.json"), Exhausted: exhausted,
 		Now: func() time.Time { return time.Unix(0, clock.Load()) },
@@ -64,6 +71,11 @@ func TestAgoraVideoCoefficientsAccrueAtPreviousRate(t *testing.T) {
 		{"realtime", [5]float64{9, 4, 9, 16, 36}, LevelRealtime},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			for i, pixels := range []int{0, 1280 * 720, 1920 * 1080, 2560 * 1440, 2561 * 1440} {
+				if got := coefficient(tt.level, pixels); got != tt.rate[i] {
+					t.Fatalf("coefficient(%v, %d) = %.2f, want %.2f", tt.level, pixels, got, tt.rate[i])
+				}
+			}
 			relay, advance := testRelay(t, 100, nil)
 			if _, err := relay.Host(testPublication, "host", tt.level); err != nil {
 				t.Fatal(err)
@@ -72,7 +84,7 @@ func TestAgoraVideoCoefficientsAccrueAtPreviousRate(t *testing.T) {
 				t.Fatal(err)
 			}
 			used := 0.0
-			for i, size := range [][2]uint32{{0, 0}, {1280, 720}, {1920, 1080}, {2560, 1440}, {2561, 1440}} {
+			for i, size := range [][2]uint32{{0, 0}, {1280, 720}, {1920, 1080}} {
 				media := sfu.PublicationMedia{Formats: []forwarding.LayerFormat{{Width: size[0], Height: size[1]}}}
 				if err := relay.UpdatePublication(testPublication, "host", media); err != nil {
 					t.Fatal(err)
@@ -83,6 +95,55 @@ func TestAgoraVideoCoefficientsAccrueAtPreviousRate(t *testing.T) {
 			}
 			checkUsage(t, relay, used, 2)
 		})
+	}
+}
+
+func TestAgoraPicturePixelCeiling(t *testing.T) {
+	inner := &relayTestMedia{}
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC).UnixNano())
+	relay := New(inner, Options{
+		AppID: strings.Repeat("A", 32), Certificate: strings.Repeat("b", 32), MonthlyMinutes: 100,
+		UsagePath: filepath.Join(t.TempDir(), "usage.json"),
+		Now:       func() time.Time { return time.Unix(0, clock.Load()) },
+	})
+	t.Cleanup(func() { _ = relay.Close() })
+
+	// Non-Agora publications delegate to the embedded runtime without Agora's 1080p ceiling.
+	oversized := sfu.PublicationMedia{Formats: []forwarding.LayerFormat{{Width: 2560, Height: 1440}}}
+	if err := relay.PreparePublication(testPublication, "embedded-host", oversized); err != nil || inner.prepared != 1 {
+		t.Fatalf("non-Agora publication was blocked: err=%v prepared=%d", err, inner.prepared)
+	}
+
+	if _, err := relay.Host(testPublication, "host", LevelRealtime); err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range [][2]uint32{{1921, 1080}, {2560, 1440}} {
+		media := sfu.PublicationMedia{Formats: []forwarding.LayerFormat{{Width: size[0], Height: size[1]}}}
+		if err := relay.PreparePublication(testPublication, "host", media); !errors.Is(err, ErrPictureTooLarge) {
+			t.Fatalf("PreparePublication(%dx%d) err = %v, want ErrPictureTooLarge", size[0], size[1], err)
+		}
+		if relay.HasPublication(testPublication, "host") {
+			t.Fatal("oversized PreparePublication marked facet ready")
+		}
+	}
+	for _, size := range [][2]uint32{{1920, 1080}, {1080, 1920}} {
+		media := sfu.PublicationMedia{Formats: []forwarding.LayerFormat{{Width: size[0], Height: size[1]}}}
+		if err := relay.PreparePublication(testPublication, "host", media); err != nil {
+			t.Fatalf("PreparePublication(%dx%d) failed: %v", size[0], size[1], err)
+		}
+	}
+	if !relay.HasPublication(testPublication, "host") {
+		t.Fatal("1080p PreparePublication did not mark facet ready")
+	}
+	if err := relay.UpdatePublication(testPublication, "host", oversized); !errors.Is(err, ErrPictureTooLarge) {
+		t.Fatalf("UpdatePublication(2560x1440) err = %v, want ErrPictureTooLarge", err)
+	}
+	relay.mu.Lock()
+	gotPixels := relay.facets[facetKey{fence: testPublication, connectionID: "host"}].pixels
+	relay.mu.Unlock()
+	if gotPixels != maxPicturePixels {
+		t.Fatalf("oversized UpdatePublication mutated pixels to %d, want %d", gotPixels, maxPicturePixels)
 	}
 }
 
