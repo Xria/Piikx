@@ -30,11 +30,14 @@ export function ViewerOverview({
   pictureActive,
   voice,
   voiceMetrics = [],
+  agoraPictureRelay = false,
 }: {
   entries: readonly ViewerOverviewEntry[];
   selectedKey: string | null;
   onSelect: (key: string) => void;
   pictureActive: boolean;
+  /** The share carries its SFU pictures on Agora. */
+  agoraPictureRelay?: boolean;
   voice?: RoomVoiceSnapshot | null;
   voiceMetrics?: readonly VoiceConnectionMetric[];
 }) {
@@ -94,8 +97,11 @@ export function ViewerOverview({
             const voiceSample = voiceObservation?.metrics;
             const voiceLabel = t(voiceDetail?.status.labelKey ?? "voice.outside");
             const voiceRoute = voiceObservation?.route.toUpperCase() ?? (voiceDetail?.upstream.kind === "peer" ? "P2P" : voiceDetail?.upstream.kind === "sfu" ? "SFU" : null);
+            const agora = entry.route === "sfu" && agoraPictureRelay;
             const route =
-              entry.route === "sfu"
+              agora
+                ? vis ? "Agora" : t("state.route.agora")
+                : entry.route === "sfu"
                 ? "SFU"
                 : entry.route === "p2p"
                   ? "P2P"
@@ -134,7 +140,9 @@ export function ViewerOverview({
                   {vis ? (
                     <span className="visually-hidden">
                       {t(
-                        entry.route === "sfu"
+                        agora
+                          ? "state.route.agora"
+                          : entry.route === "sfu"
                           ? "state.route.sfu"
                           : entry.route === "p2p"
                             ? "state.route.p2p"

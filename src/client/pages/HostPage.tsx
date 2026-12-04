@@ -4057,6 +4057,9 @@ export function HostPage({
   const selectedDetail = selectedViewer
     ? (viewerDetails.get(selectedViewer.peerId) ?? null)
     : null;
+  // Every SFU picture of an Agora share rides Agora until its quota runs out.
+  const agoraPictureRelay = phase === "live" && !agoraQuotaExhausted &&
+    (routePolicy.relay === "agora-economy" || routePolicy.relay === "agora-realtime");
   const viewerOverviewEntries: ViewerOverviewEntry[] = couchEntries.map(
     (entry) => {
       const detail = viewerDetails.get(entry.key);
@@ -4923,6 +4926,7 @@ export function HostPage({
             <ViewerOverview
               entries={viewerOverviewEntries}
               pictureActive={phase === "live"}
+              agoraPictureRelay={agoraPictureRelay}
               voice={roomVoiceSnapshot}
               voiceMetrics={voiceMetrics}
               selectedKey={selectedPawn}
@@ -4937,7 +4941,7 @@ export function HostPage({
             <PawnDetail
               pawnKey={selectedViewer.peerId}
               name={selectedViewer.label}
-              route={selectedDetail.route}
+              route={agoraPictureRelay && selectedDetail.route === "sfu" ? "agora" : selectedDetail.route}
               metrics={selectedDetail.metrics}
               direction={selectedDetail.direction}
               tag={selectedDetail.tag}
@@ -4952,6 +4956,7 @@ export function HostPage({
               <RouteTree
                 hostPeerId={hostPeerId}
                 pictureActive={phase === "live"}
+                agoraPictureRelay={agoraPictureRelay}
                 voice={roomVoice}
                 hostIdentity={hostIdentity}
                 hostLabel={labeledHostPresence?.label ?? displayName}

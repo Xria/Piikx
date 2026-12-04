@@ -42,13 +42,11 @@ export function clampAgoraProfile(profile: QualityProfile): QualityProfile {
   return { ...profile, resolution: fitResolution(profile.resolution, { width: 1920, height: 1080 }) };
 }
 
-function encoderConfig(
-  profile: QualityProfile,
-  { width, height }: QualityResolution,
-): VideoEncoderConfiguration {
+// Size and frame rate stay out of the SDK's encoder configuration: it applies
+// them as track constraints, which a received track such as the App's native
+// preview rejects. capSender enforces both on the RTCRtpSender instead.
+function encoderConfig(profile: QualityProfile): VideoEncoderConfiguration {
   return {
-    width, height,
-    frameRate: profile.maxFramerate,
     bitrateMin: Math.round(Math.min(MIN_VIDEO_BITRATE, profile.maxBitrate) / 1000),
     bitrateMax: Math.round(profile.maxBitrate / 1000),
   };
@@ -114,7 +112,7 @@ export class AgoraPublisher implements HostPublisherTransport {
     try {
       const local = sdk.createCustomVideoTrack({
         mediaStreamTrack: track,
-        ...encoderConfig(profile, resolution),
+        ...encoderConfig(profile),
         optimizationMode: OPTIMIZATION_MODE[profile.degradationPreference],
       });
       this.video = { local, track, source };
@@ -123,6 +121,7 @@ export class AgoraPublisher implements HostPublisherTransport {
       if (this.closed) return false;
       this.profile = profile;
       this.resolution = resolution;
+      await this.capSender();
       if (!this.sendMedia()) throw new Error("SFU signaling is unavailable");
       this.statsTimer = setInterval(() => this.reportStats(), 2_000);
       return true;
@@ -153,10 +152,8 @@ export class AgoraPublisher implements HostPublisherTransport {
       }
       const nextResolution = videoResolution(source, profile);
       const resized = nextResolution.width !== resolution.width || nextResolution.height !== resolution.height;
-      if (resized) {
-        await video.local.setEncoderConfiguration(encoderConfig(profile, nextResolution));
-        this.resolution = nextResolution;
-      }
+      this.resolution = nextResolution;
+      await this.capSender();
       const previousAudio = this.audio;
       const nextAudio = stream!.getAudioTracks()[0];
       if (nextAudio !== previousAudio?.source) {
@@ -180,7 +177,7 @@ export class AgoraPublisher implements HostPublisherTransport {
       if (!video) return false;
       const profile = clampAgoraProfile(requested);
       const resolution = videoResolution(video.source, profile);
-      await video.local.setEncoderConfiguration(encoderConfig(profile, resolution));
+      await video.local.setEncoderConfiguration(encoderConfig(profile));
       if (this.closed) return false;
       try {
         await video.local.setOptimizationMode(OPTIMIZATION_MODE[profile.degradationPreference]);
@@ -190,6 +187,7 @@ export class AgoraPublisher implements HostPublisherTransport {
       if (this.closed) return false;
       this.profile = profile;
       this.resolution = resolution;
+      await this.capSender();
       return this.sendMedia();
     }, "sender-config");
   }
@@ -228,6 +226,26 @@ export class AgoraPublisher implements HostPublisherTransport {
     video?.local.close();
     audio?.local.close();
     return closing;
+  }
+
+  // Scale the encoded picture to the signaled resolution (never above 1080p)
+  // and cap its frame rate. Each stats tick repeats this, so a changed source
+  // size or a sender the SDK recreated after reconnecting is corrected.
+  private async capSender(): Promise<void> {
+    const { video, profile, resolution } = this;
+    const sender = video?.local.getRTCRtpTransceiver()?.sender;
+    if (!video || !profile || !resolution || !sender) return;
+    const { width, height } = video.source.getSettings();
+    const scaleResolutionDownBy = width && height
+      ? Math.max(1, width / resolution.width, height / resolution.height)
+      : 1;
+    const parameters = sender.getParameters();
+    const encoding = parameters.encodings?.[0];
+    if (!encoding || encoding.scaleResolutionDownBy === scaleResolutionDownBy &&
+      encoding.maxFramerate === profile.maxFramerate) return;
+    encoding.scaleResolutionDownBy = scaleResolutionDownBy;
+    encoding.maxFramerate = profile.maxFramerate;
+    await sender.setParameters(parameters);
   }
 
   // Leave the tracks and the channel in place; only the publication goes.
@@ -317,6 +335,10 @@ export class AgoraPublisher implements HostPublisherTransport {
   }
 
   private reportStats(): void {
+    if (!this.closed && !this.withdrawn) {
+      // A transient failure is retried on the next tick.
+      void this.capSender().catch(() => undefined);
+    }
     const stats = this.session.client?.getLocalVideoStats();
     if (!stats || !this.events.onStats) return;
     const { sendResolutionWidth: width, sendResolutionHeight: height } = stats;

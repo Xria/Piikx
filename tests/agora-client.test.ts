@@ -7,6 +7,7 @@ import { HostSfuRoute } from "../src/client/media/host-sfu-route";
 import { ViewerSfuRoute } from "../src/client/media/viewer-sfu-route";
 import { SfuPublisher } from "../src/client/sfu/publisher";
 import { SfuSubscriber } from "../src/client/sfu/subscriber";
+import { qualityEvidenceWindowFromMetrics } from "../src/client/media/viewer-quality-evidence";
 import { DEFAULT_QUALITY_SETTINGS, clientMessageSchema, type ClientMessage } from "../src/shared/protocol";
 
 const saltBytes = Uint8Array.from({ length: 32 }, (_, index) => index);
@@ -73,11 +74,22 @@ function emitter() {
 }
 
 function mockSdk() {
-  const reportedFrames = (framesDecoded: number) => new Map([
-    ["video", { id: "video", type: "inbound-rtp", kind: "video", framesDecoded }],
+  const reportedFrames = (framesDecoded: number, timestamp = 1_000) => new Map<string, object>([
+    ["video", {
+      id: "video", type: "inbound-rtp", kind: "video", framesDecoded, timestamp, codecId: "video-codec", transportId: "transport",
+      frameWidth: 1920, frameHeight: 1080, bytesReceived: framesDecoded * 2_000, packetsReceived: framesDecoded * 4, packetsLost: 0,
+    }],
+    ["video-codec", { id: "video-codec", type: "codec", mimeType: "video/VP8", transportId: "transport" }],
+    ["transport", { id: "transport", type: "transport" }],
   ]);
   const initialReceiver = { getStats: vi.fn(async () => reportedFrames(0)) };
-  const nextReceiver = { getStats: vi.fn(async () => reportedFrames(3)) };
+  // Each sample advances two seconds and 60 decoded frames.
+  let sample = 0;
+  const nextReceiver = { getStats: vi.fn(async () => reportedFrames(3 + 60 * sample, 1_000 + 2_000 * sample++)) };
+  const audioReceiver = { getStats: vi.fn(async () => new Map<string, object>([
+    ["audio", { id: "audio", type: "inbound-rtp", kind: "audio", timestamp: 1_000, codecId: "audio-codec", transportId: "transport" }],
+    ["audio-codec", { id: "audio-codec", type: "codec", mimeType: "audio/opus", transportId: "transport" }],
+  ])) };
   const remoteVideo = {
     ...emitter(),
     getMediaStreamTrack: vi.fn(() => newVideo),
@@ -85,7 +97,11 @@ function mockSdk() {
     play: vi.fn(),
   };
   const newVideo = new Track("video");
-  const remoteAudio = { getMediaStreamTrack: vi.fn(() => newAudio), play: vi.fn() };
+  const remoteAudio = {
+    getMediaStreamTrack: vi.fn(() => newAudio),
+    getRTCRtpTransceiver: vi.fn(() => ({ receiver: audioReceiver })),
+    play: vi.fn(),
+  };
   const newAudio = new Track("audio");
   const publisher = { uid: agora.publisherUid, hasVideo: true, hasAudio: true };
   const localVideo = {
@@ -97,6 +113,14 @@ function mockSdk() {
     }),
     setEncoderConfiguration: vi.fn(async (_config: object) => undefined),
     setOptimizationMode: vi.fn(async (_mode: string) => undefined),
+    sender: {
+      parameters: { encodings: [{}] } as { encodings: Array<Record<string, number>> },
+      getParameters: vi.fn(() => structuredClone(localVideo.sender.parameters)),
+      setParameters: vi.fn(async (parameters: { encodings: Array<Record<string, number>> }) => {
+        localVideo.sender.parameters = parameters;
+      }),
+    },
+    getRTCRtpTransceiver: vi.fn(() => ({ sender: localVideo.sender })),
   };
   const client = {
     ...emitter(),
@@ -244,11 +268,12 @@ describe("Agora publisher", () => {
     expect(await publisher.activate(stream(video, audio), profile)).toBe(true);
     const videoClone = video.clone.mock.results[0]!.value;
     const audioClone = audio.clone.mock.results[0]!.value;
+    // A received track (the App's native preview) rejects size and rate
+    // constraints, so only bitrates reach the SDK; the sender caps the rest.
     expect(sdk.createCustomVideoTrack).toHaveBeenCalledWith({
-      mediaStreamTrack: videoClone,
-      width: 1920, height: 1080, frameRate: 60,
-      bitrateMin: 100, bitrateMax: 8501, optimizationMode: "detail",
+      mediaStreamTrack: videoClone, bitrateMin: 100, bitrateMax: 8501, optimizationMode: "detail",
     });
+    expect(localVideo.sender.parameters.encodings[0]).toEqual({ scaleResolutionDownBy: 2, maxFramerate: 60 });
     expect(sdk.createCustomAudioTrack).toHaveBeenCalledWith({
       mediaStreamTrack: audioClone, encoderConfig: { bitrate: 129, stereo: true },
     });
@@ -283,6 +308,7 @@ describe("Agora publisher", () => {
     expect(events.send).toHaveBeenLastCalledWith(expect.objectContaining({
       media: expect.objectContaining({ layers: [expect.objectContaining({ width: 1600, height: 900 })], audio: true }),
     }));
+    expect(localVideo.sender.parameters.encodings[0]).toEqual({ scaleResolutionDownBy: 1, maxFramerate: 60 });
     expect(await publisher.replaceStream(stream(replacementVideo, replacementAudio))).toBe(true);
     expect(client.unpublish).toHaveBeenCalledOnce();
     expect(client.publish).toHaveBeenCalledTimes(2);
@@ -293,9 +319,8 @@ describe("Agora publisher", () => {
     expect(await publisher.updateProfile({
       ...profile, resolution: { width: 1280, height: 720 }, maxBitrate: 3_600_000, degradationPreference: "balanced",
     })).toBe(true);
-    expect(localVideo.setEncoderConfiguration).toHaveBeenLastCalledWith({
-      width: 1280, height: 720, frameRate: 60, bitrateMin: 100, bitrateMax: 3600,
-    });
+    expect(localVideo.setEncoderConfiguration).toHaveBeenLastCalledWith({ bitrateMin: 100, bitrateMax: 3600 });
+    expect(localVideo.sender.parameters.encodings[0]).toEqual({ scaleResolutionDownBy: 1.25, maxFramerate: 60 });
     expect(localVideo.setOptimizationMode).toHaveBeenLastCalledWith("balanced");
     expect(events.send).toHaveBeenLastCalledWith(expect.objectContaining({
       kind: "media", media: expect.objectContaining({ layers: [{ rid: "", width: 1280, height: 720, bitrate: 3_600_000 }] }),
@@ -368,12 +393,14 @@ describe("Agora subscriber", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(nextReceiver.getStats).toHaveBeenCalledOnce();
     expect(events.onFirstDecodedFrame).toHaveBeenCalledOnce();
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(events.onStats).toHaveBeenCalledWith(expect.objectContaining({
-      resolution: "1920x1080", framesPerSecond: 55, bitrateKbps: 8000,
-      packetLossPercent: 2, endToEndDelayMs: 250, freezePercent: 5, codec: "video/VP8",
-      audioBitrateKbps: 126, audioPacketLossPercent: 1, audioCodec: "audio/opus",
+    // The first stats sample sets the baseline; the second has a full window.
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(events.onStats).toHaveBeenLastCalledWith(expect.objectContaining({
+      sampleWindowMs: 2_000, frameWidth: 1920, frameHeight: 1080, intervalFramesDecoded: 60,
+      codec: "video/VP8", audioCodec: "audio/opus", endToEndDelayMs: 250, freezePercent: 5,
     }));
+    // The Host's viewer table shows only what this report builder accepts.
+    expect(qualityEvidenceWindowFromMetrics(events.onStats.mock.lastCall![0])).not.toBeNull();
     publisher.hasAudio = false;
     client.emit("user-unpublished", publisher, "audio");
     expect(events.onStream.mock.lastCall![0]!.getAudioTracks()).toHaveLength(0);

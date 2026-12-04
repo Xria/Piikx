@@ -24,7 +24,7 @@ export function PawnDetail({
 }: {
   pawnKey: string;
   name: string;
-  route: "p2p" | "sfu" | null;
+  route: "p2p" | "sfu" | "agora" | null;
   metrics?: ConnectionMetrics | null;
   direction: "send" | "receive";
   tag?: { icon: "arrowUp" | "loader" | "headphones"; label: string };

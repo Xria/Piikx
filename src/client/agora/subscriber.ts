@@ -3,8 +3,13 @@ import type { ClientMessage } from "../../shared/protocol";
 import { observeDecodedFrameProof } from "../media/decoded-frame-proof";
 import type { ViewerSubscriberTransport } from "../media/viewer-sfu-route";
 import type { SfuConnectionConfig } from "../sfu/peer";
-import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
-import { decodedVideoFrameSamples } from "../webrtc/stats";
+import type { ConnectionMetrics } from "../types";
+import {
+  collectConnectionMetricsFromReport,
+  createStatsAccumulator,
+  decodedVideoFrameSamples,
+  type StatsAccumulator,
+} from "../webrtc/stats";
 import { AgoraSession, type AgoraSessionOptions } from "./client";
 
 interface AgoraSubscriberEvents {
@@ -28,6 +33,9 @@ export class AgoraSubscriber implements ViewerSubscriberTransport {
   private reconnecting = false;
   private subscription = Promise.resolve();
   private statsTimer: ReturnType<typeof setInterval> | null = null;
+  private statsReceiver: RTCRtpReceiver | null = null;
+  private statsAccumulator: StatsAccumulator = createStatsAccumulator();
+  private statsPending = false;
   private proofMode: "fresh" | "progress" | null = null;
   private stopProof: (() => void) | null = null;
 
@@ -69,7 +77,7 @@ export class AgoraSubscriber implements ViewerSubscriberTransport {
     if (!this.session.client || this.closed) return false;
     if (this.active) return true;
     this.active = true;
-    this.statsTimer = setInterval(() => this.reportStats(), 2_000);
+    this.statsTimer = setInterval(() => void this.reportStats(), 2_000);
     this.queueSubscription(() => this.syncTracks());
     return true;
   }
@@ -235,29 +243,34 @@ export class AgoraSubscriber implements ViewerSubscriberTransport {
     this.events.onDisconnected();
   }
 
-  private reportStats(): void {
+  // Quality reports to the Host need the same interval statistics as every
+  // other route, so read the WebRTC receivers behind Agora's remote tracks.
+  // Agora adds the end-to-end delay and freeze rate only its SDK measures.
+  private async reportStats(): Promise<void> {
     const { client, agora } = this.session;
-    if (!client || !agora || !this.video) return;
-    const video = client.getRemoteVideoStats()[agora.publisherUid];
-    if (!video) return;
-    const audio = this.audio ? client.getRemoteAudioStats()[agora.publisherUid] : undefined;
-    const { receiveResolutionWidth: width, receiveResolutionHeight: height } = video;
-    this.events.onStats({
-      ...EMPTY_METRICS,
-      sampleTimestampMs: performance.now(),
-      frameWidth: width || null,
-      frameHeight: height || null,
-      resolution: width && height ? `${width}x${height}` : null,
-      framesPerSecond: video.decodeFrameRate ?? video.receiveFrameRate ?? null,
-      bitrateKbps: video.receiveBitrate / 1000,
-      packetsLost: video.receivePacketsLost ?? null,
-      packetLossPercent: video.currentPacketLossRate * 100,
-      endToEndDelayMs: video.end2EndDelay,
-      freezePercent: video.freezeRate * 100,
-      codec: `video/${video.codecType ?? agora.codec.toUpperCase()}`,
-      audioBitrateKbps: audio ? audio.receiveBitrate / 1000 : null,
-      audioPacketLossPercent: audio ? audio.currentPacketLossRate * 100 : null,
-      audioCodec: audio?.codecType ? `audio/${audio.codecType}` : null,
-    });
+    const receiver = this.receiver;
+    if (!client || !agora || !this.video || !receiver || this.statsPending) return;
+    if (receiver !== this.statsReceiver) {
+      this.statsReceiver = receiver;
+      this.statsAccumulator = createStatsAccumulator();
+    }
+    this.statsPending = true;
+    try {
+      const audioReceiver = this.audio?.getRTCRtpTransceiver()?.receiver;
+      const reports = await Promise.all([receiver.getStats(), audioReceiver?.getStats()]);
+      if (this.closed || this.receiver !== receiver) return;
+      const merged = new Map<string, unknown>();
+      for (const report of reports) report?.forEach((value, id) => merged.set(id, value));
+      const metrics = collectConnectionMetricsFromReport(
+        merged as unknown as RTCStatsReport, "receive", this.statsAccumulator);
+      const video = client.getRemoteVideoStats()[agora.publisherUid];
+      this.events.onStats(video ? {
+        ...metrics, endToEndDelayMs: video.end2EndDelay, freezePercent: video.freezeRate * 100,
+      } : metrics);
+    } catch {
+      // The next tick samples again.
+    } finally {
+      this.statsPending = false;
+    }
   }
 }
