@@ -1149,15 +1149,17 @@ func (r *router) removeViewer(roomID, peerID string) {
 // stopRoom preserves endpoint settings and the room's revision sequence across shares.
 func (r *router) stopRoom(roomID string) {
 	rm, _ := r.rooms.Get(roomID)
-	if rm == nil {
-		return
-	}
-	if rm.roomMedia && rm.controller != nil {
+	if rm != nil && rm.roomMedia && rm.controller != nil {
+		if r.sfu != nil && r.sfu.agora != nil {
+			r.sfu.agora.SetRoomPaused(roomID, false)
+		}
 		r.setVideoPublication(roomID, "", false)
 		return
 	}
 	r.clearRoom(roomID)
-	r.rooms.Set(roomID, &roomRuntime{hostPeerID: rm.hostPeerID, roomCapacity: rm.roomCapacity, revisions: rm.revisions, endpointSettings: rm.endpointSettings})
+	if rm != nil {
+		r.rooms.Set(roomID, &roomRuntime{hostPeerID: rm.hostPeerID, roomCapacity: rm.roomCapacity, revisions: rm.revisions, endpointSettings: rm.endpointSettings})
+	}
 }
 
 func (r *router) deleteRoom(roomID string) {
@@ -1233,6 +1235,9 @@ func (r *router) createController(roomID string, rm *roomRuntime, host authentic
 
 // clearRoom drains publications in admission order.
 func (r *router) clearRoom(roomID string) {
+	if r.sfu != nil && r.sfu.agora != nil {
+		r.sfu.agora.SetRoomPaused(roomID, false)
+	}
 	rm, ok := r.rooms.Get(roomID)
 	if !ok {
 		return

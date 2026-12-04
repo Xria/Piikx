@@ -60,6 +60,49 @@ func agoraMediaMessage(config protocol.SfuConfigMessage) protocol.SfuSignalMessa
 		Media: &protocol.SfuMedia{Codec: "h264", Layers: []protocol.SfuLayer{{Width: 1280, Height: 720, Bitrate: 2_000_000}}}}
 }
 
+func TestAgoraRoomRetirementClearsPause(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		roomMedia bool
+		retire    func(*router, string)
+	}{
+		{"stop", false, (*router).stopRoom},
+		{"stop with room media", true, (*router).stopRoom},
+		{"delete", false, (*router).deleteRoom},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newRouterHarness(t, routerHarnessOptions{capacity: 1, withSfu: true})
+			defer h.close()
+			relay, advance := signalTestAgora(t, h.media.FakeMedia, 1, false, nil)
+			created := h.createRoom()
+			host := h.connectHost(created, nil, "", "")
+			roomID := created.RoomID
+			h.locked(func() {
+				h.router.sfu.agora = relay
+				h.router.room(roomID).roomMedia = tt.roomMedia
+				h.router.connectParticipant(host)
+				h.router.setPaused(roomID, true)
+				tt.retire(h.router, roomID)
+			})
+			// Reuse the room ID after the previous pause's picture withdrawal time.
+			advance(4 * time.Minute)
+			publication := sfu.ResourceFence{RoomID: roomID, ShareGeneration: "next-share", PublicationGeneration: "next-publication"}
+			if _, err := relay.Host(publication, "host", agora.LevelRealtime); err != nil {
+				t.Fatal(err)
+			}
+			viewer := sfu.SubscriptionFence{ResourceFence: publication, ViewerPeerID: "viewer", ConnectionID: "viewer-edge"}
+			if config, err := relay.Viewer(viewer, viewer.ConnectionID); err != nil || config == nil {
+				t.Fatalf("could not create the next Agora subscription: %v", err)
+			}
+			// Ten seconds of Host audio and Viewer video exceeds the one-minute budget.
+			advance(10 * time.Second)
+			if !relay.Exhausted() {
+				t.Fatal("the next Agora subscription was billed as paused")
+			}
+		})
+	}
+}
+
 func TestAgoraCarrierSelectionAndRenewal(t *testing.T) {
 	for _, tt := range []struct {
 		name, relay string

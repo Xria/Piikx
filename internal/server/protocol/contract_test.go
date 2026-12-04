@@ -83,9 +83,12 @@ func TestAgoraRelayWireContract(t *testing.T) {
 	message.Agora = &config
 	checkRoundTrip(message)
 	config.Codec, config.AudienceLevel = "vp8", 2
-	checkRoundTrip(message)
+	for _, appID := range []string{strings.Repeat("aB", 16), strings.Repeat("A", 32)} {
+		config.AppID = appID
+		checkRoundTrip(message)
+	}
 	for name, invalid := range map[string]func(*AgoraConfig){
-		"app ID":         func(c *AgoraConfig) { c.AppID = strings.ToUpper(c.AppID) },
+		"app ID":         func(c *AgoraConfig) { c.AppID = strings.Repeat("g", 32) },
 		"channel":        func(c *AgoraConfig) { c.Channel += "\n" },
 		"UID":            func(c *AgoraConfig) { c.UID = 0 },
 		"publisher UID":  func(c *AgoraConfig) { c.PublisherUID++ },

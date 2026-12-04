@@ -172,7 +172,7 @@ type AgoraConfig struct {
 }
 
 var (
-	agoraAppIDPattern   = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	agoraAppIDPattern   = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 	agoraChannelPattern = regexp.MustCompile(`^[A-Za-z0-9_!#$%&()+/:;<=.?@\[\]^{}|~ -]{1,64}$`)
 	agoraSecretPattern  = regexp.MustCompile(`^[\x21-\x7e]{1,62}$`)
 )
