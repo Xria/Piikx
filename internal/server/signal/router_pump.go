@@ -42,7 +42,6 @@ type pumpCandidate struct {
 	operation *route.OperationSnapshot
 	plan      route.CandidatePlan
 	guard     route.CandidateCursorGuard
-	revision  int64
 	result    prepareResult
 }
 
@@ -157,7 +156,7 @@ func (r *router) pumpRoom(
 			}
 			candidate = selected
 			candidate.result = r.prepareCandidate(
-				roomID, rm, controller, candidate.operation, candidate.plan, candidate.revision)
+				roomID, rm, controller, candidate.operation, candidate.plan)
 			if yieldAtPrepare {
 				return &candidate
 			}
@@ -293,11 +292,7 @@ func (r *router) selectCandidate(
 	plan := operation.Candidates[operation.Cursor]
 	guard := cursorGuard(operation, plan)
 	r.resourceWaiters.Delete(roomID)
-	revision := operation.BaseRevision + 1
-	if plan.EndpointTransition.Kind == route.TransitionBoundedGap {
-		revision = operation.BaseRevision + 2
-	}
-	return pumpCandidate{operation: operation, plan: plan, guard: guard, revision: revision}, false
+	return pumpCandidate{operation: operation, plan: plan, guard: guard}, false
 }
 
 // prepareCandidate reserves the exact connection before any client can signal it.
@@ -307,7 +302,6 @@ func (r *router) prepareCandidate(
 	controller *route.Controller,
 	operation *route.OperationSnapshot,
 	plan route.CandidatePlan,
-	revision int64,
 ) prepareResult {
 	snapshot := controller.Snapshot()
 	child, hasChild := r.store.GetConnectedViewer(roomID, operation.ChildPeerID)
@@ -383,7 +377,7 @@ func (r *router) prepareCandidate(
 				var hostAgora *protocol.AgoraConfig
 				hostAgora, err = r.agoraHost(roomID, fence.ResourceFence, publication.ConnectionID)
 				if err == nil {
-					hostConfig = &protocol.SfuConfigMessage{Type: "sfu-config", Revision: protocol.Int(revision),
+					hostConfig = &protocol.SfuConfigMessage{Type: "sfu-config",
 						PublicationGeneration: publication.Generation, ConnectionID: publication.ConnectionID, Agora: hostAgora}
 				}
 			}
@@ -405,13 +399,13 @@ func (r *router) prepareCandidate(
 			publicationConnectionID: publication.ConnectionID,
 			hostSfuConfig:           hostConfig,
 			viewerSfuConfig: &protocol.SfuConfigMessage{
-				Type: "sfu-config", Revision: protocol.Int(revision),
+				Type:                  "sfu-config",
 				PublicationGeneration: publication.Generation, ConnectionID: connectionID, Agora: viewerAgora,
 			},
 		}}
 	}
 
-	return r.prepareNewPublication(roomID, rm, operation, revision, connectionID, shareGeneration, host, overlap)
+	return r.prepareNewPublication(roomID, rm, operation, connectionID, shareGeneration, host, overlap)
 }
 
 // One candidate reserves both publication and first subscription atomically.
@@ -419,7 +413,6 @@ func (r *router) prepareNewPublication(
 	roomID string,
 	rm *roomRuntime,
 	operation *route.OperationSnapshot,
-	revision int64,
 	connectionID string,
 	shareGeneration string,
 	host room.ConnectedPeer,
@@ -483,11 +476,11 @@ func (r *router) prepareNewPublication(
 			Kind: route.ReservationSfuCreate, Edge: subscription, Publication: publication, Overlap: overlap,
 		},
 		hostSfuConfig: &protocol.SfuConfigMessage{
-			Type: "sfu-config", Revision: protocol.Int(revision),
+			Type:                  "sfu-config",
 			PublicationGeneration: publicationGeneration, ConnectionID: publicationConnectionID, Agora: hostAgora,
 		},
 		viewerSfuConfig: &protocol.SfuConfigMessage{
-			Type: "sfu-config", Revision: protocol.Int(revision),
+			Type:                  "sfu-config",
 			PublicationGeneration: publicationGeneration, ConnectionID: connectionID, Agora: viewerAgora,
 		},
 	}}
@@ -540,7 +533,9 @@ func (r *router) sendPrepareMessages(
 	host, hasHost := r.store.GetConnectedHost(roomID)
 	if prepared.hostSfuConfig != nil && hasHost && host.SessionID == prepared.hostSessionID {
 		r.hooks.sendToSession(host.SessionID, prepare(host.PeerID))
-		r.hooks.sendToSession(host.SessionID, *prepared.hostSfuConfig)
+		config := *prepared.hostSfuConfig
+		config.Revision = protocol.Int(current.Revision)
+		r.hooks.sendToSession(host.SessionID, config)
 	}
 	r.hooks.sendToSession(child.SessionID, childUpdate)
 	if operation.AttachConnectionID != "" {
@@ -548,7 +543,9 @@ func (r *router) sendPrepareMessages(
 		return
 	}
 	if prepared.viewerSfuConfig != nil {
-		r.hooks.sendToSession(child.SessionID, *prepared.viewerSfuConfig)
+		config := *prepared.viewerSfuConfig
+		config.Revision = protocol.Int(current.Revision)
+		r.hooks.sendToSession(child.SessionID, config)
 		if prepared.hostSfuConfig == nil {
 			r.prepareSfuSubscriber(roomID, operation, prepared.publicationGeneration)
 		}

@@ -211,6 +211,84 @@ func TestAgoraCarrierSelectionAndRenewal(t *testing.T) {
 	}
 }
 
+func TestReplacementShareSfuConfigUsesPrepareRevision(t *testing.T) {
+	for _, carrier := range []string{protocol.RelayAgoraEconomy, protocol.RelayServer} {
+		t.Run(carrier, func(t *testing.T) {
+			h := newRouterHarness(t, routerHarnessOptions{capacity: 2, withSfu: true, fakeTimers: true})
+			defer h.close()
+			relay, _ := signalTestAgora(t, h.media.FakeMedia, 100, false, nil)
+			policy := protocol.RoutePolicy{Relay: carrier}
+			h.router.hooks.routePolicy = func(string) protocol.RoutePolicy { return policy }
+			h.router.sfu.media, h.router.sfu.agora = relay, relay
+			created := h.createRoom()
+			host := h.connectHost(created, &policy, "", "")
+			viewer := h.connectViewer(created, "first")
+			h.complete(host)
+			h.complete(viewer)
+			oldPrepare := h.waitPreparedTransport(viewer.sessionID, "direct")
+			h.routeReady(viewer, int64(oldPrepare.Revision))
+			old := h.mustActiveEdge(created.RoomID, viewer.peerID)
+			h.settle()
+
+			const replacementGeneration = "replacement_generation_12345678"
+			h.locked(func() {
+				h.router.stopRoom(created.RoomID)
+				h.router.hooks.shareGeneration = func(string) string { return replacementGeneration }
+				policy.SfuOnly = true
+				h.doComplete(host)
+			})
+			viewerPrepare := h.waitPreparedTransport(viewer.sessionID, "sfu")
+			hostPrepare := h.waitPreparedTransport(host.sessionID, "sfu")
+			publisher := lastAgoraTestConfig(t, h.messages(host.sessionID))
+			subscriber := lastAgoraTestConfig(t, h.messages(viewer.sessionID))
+			if viewerPrepare.Revision <= 1 || int64(viewerPrepare.Revision) <= old.revision ||
+				hostPrepare.Revision != viewerPrepare.Revision || publisher.Revision != hostPrepare.Revision ||
+				subscriber.Revision != viewerPrepare.Revision {
+				t.Fatalf("stopped revision %d, Host prepare/config %d/%d, Viewer prepare/config %d/%d; want matching replacement revisions",
+					old.revision, hostPrepare.Revision, publisher.Revision, viewerPrepare.Revision, subscriber.Revision)
+			}
+			wantAgora := carrier == protocol.RelayAgoraEconomy
+			if (publisher.Agora != nil) != wantAgora || (subscriber.Agora != nil) != wantAgora {
+				t.Fatalf("replacement configs must use %s", carrier)
+			}
+			fence := sfu.ResourceFence{RoomID: created.RoomID, ShareGeneration: replacementGeneration,
+				PublicationGeneration: publisher.PublicationGeneration}
+			h.locked(func() {
+				media := agoraMediaMessage(publisher)
+				if carrier == protocol.RelayServer {
+					// Embedded SFU opens its publication on the Host's SDP offer.
+					offer := media
+					offer.Kind = "description"
+					offer.Description = &protocol.SessionDescription{Type: "offer", SDP: "offer"}
+					h.router.handleSfuSignal(host, offer)
+				}
+				h.router.handleSfuSignal(host, media)
+				if !relay.HasPublication(fence, publisher.ConnectionID) {
+					t.Fatal("Host signaling did not establish the replacement publication")
+				}
+			})
+			h.routeReady(viewer, int64(subscriber.Revision))
+			if active := h.mustActiveEdge(created.RoomID, viewer.peerID); active.upstream.Kind != "sfu" || active.connectionID != subscriber.ConnectionID {
+				t.Fatalf("Viewer committed %+v; want SFU connection %s", active, subscriber.ConnectionID)
+			}
+
+			second := h.connectViewer(created, "second")
+			h.complete(second)
+			secondPrepare := h.waitPreparedTransport(second.sessionID, "sfu")
+			secondConfig := lastAgoraTestConfig(t, h.messages(second.sessionID))
+			if secondConfig.Revision != secondPrepare.Revision || secondConfig.Revision <= subscriber.Revision ||
+				secondConfig.PublicationGeneration != publisher.PublicationGeneration || sfuConfigCount(h.messages(host.sessionID)) != 1 {
+				t.Fatalf("second Viewer config revision %d, prepare revision %d; want a newer prepare on the same publication",
+					secondConfig.Revision, secondPrepare.Revision)
+			}
+			h.routeReady(second, int64(secondConfig.Revision))
+			if active := h.mustActiveEdge(created.RoomID, second.peerID); active.upstream.Kind != "sfu" || active.connectionID != secondConfig.ConnectionID {
+				t.Fatalf("second Viewer committed %+v; want SFU connection %s", active, secondConfig.ConnectionID)
+			}
+		})
+	}
+}
+
 func TestAgoraCandidateGating(t *testing.T) {
 	h := newRouterHarness(t, routerHarnessOptions{capacity: 2, withSfu: true})
 	defer h.close()
@@ -228,7 +306,7 @@ func TestAgoraCandidateGating(t *testing.T) {
 		for _, reason := range []route.DemandReason{route.DemandDirectConvergence, route.DemandQualityConvergence, route.DemandRootConvergence} {
 			op := &route.OperationSnapshot{ChildPeerID: viewer.peerID, ChildSessionID: viewer.sessionID, Reason: reason}
 			plan := route.CandidatePlan{Tuple: route.CandidateTuple{Kind: route.UpstreamSfu, Publication: route.PublicationCreate}}
-			result := h.router.prepareCandidate(created.RoomID, rm, rm.controller, op, plan, 1)
+			result := h.router.prepareCandidate(created.RoomID, rm, rm.controller, op, plan)
 			if !result.denied || result.rejectionBucket != route.RejectionCandidateFailed || h.router.resourceWaiters.Has(created.RoomID) {
 				t.Fatalf("%s did not skip the Agora candidate", reason)
 			}
@@ -245,7 +323,7 @@ func TestAgoraCandidateGating(t *testing.T) {
 		for _, reason := range []route.DemandReason{route.DemandQualityConvergence, route.DemandRootConvergence} {
 			op := &route.OperationSnapshot{ChildPeerID: viewer.peerID, ChildSessionID: viewer.sessionID, Reason: reason}
 			plan := route.CandidatePlan{Tuple: route.CandidateTuple{Kind: route.UpstreamSfu, Publication: route.PublicationReuse}}
-			result := h.router.prepareCandidate(created.RoomID, rm, rm.controller, op, plan, 1)
+			result := h.router.prepareCandidate(created.RoomID, rm, rm.controller, op, plan)
 			if !result.denied || result.rejectionBucket != route.RejectionCandidateFailed || h.router.resourceWaiters.Has(created.RoomID) {
 				t.Fatalf("%s did not skip the reused Agora candidate", reason)
 			}
