@@ -377,6 +377,9 @@ func (r *router) completeAuthentication(participant authenticatedRouteParticipan
 }
 
 func (r *router) setPaused(roomID string, paused bool) {
+	if r.sfu != nil && r.sfu.agora != nil {
+		r.sfu.agora.SetRoomPaused(roomID, paused)
+	}
 	rm, _ := r.rooms.Get(roomID)
 	if rm == nil || rm.controller == nil {
 		return

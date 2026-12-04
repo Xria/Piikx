@@ -128,11 +128,59 @@ func TestAgoraRetirementKeepsSixtySecondTail(t *testing.T) {
 	}
 }
 
+// A missed retirement cannot charge past what Agora allows: a participant is
+// removed when its token expires, so its charge ends a tail after that expiry.
+func TestAgoraChargeEndsAfterTokenExpiry(t *testing.T) {
+	relay, advance := testRelay(t, 1000, nil)
+	fence := viewerFence("a")
+	if _, err := relay.Host(testPublication, "host", LevelRealtime); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := relay.Viewer(fence, "video-a"); err != nil {
+		t.Fatal(err)
+	}
+	advance(tokenLifetime)
+	checkUsage(t, relay, 600*(1+9), 2)
+	if config, err := relay.RenewHost(testPublication, "host"); err != nil || config == nil {
+		t.Fatalf("host renewal = %v, %v", config, err)
+	}
+	advance(2 * time.Minute)
+	// The viewer's charge stopped one tail after its unrenewed token expired.
+	checkUsage(t, relay, 6000+60*9+120, 1)
+	if config, err := relay.RenewViewer(fence, "video-a"); err != nil || config == nil {
+		t.Fatalf("viewer renewal = %v, %v", config, err)
+	}
+	advance(time.Minute)
+	// A late renewal resumes from its issue time, not from the expired gap.
+	checkUsage(t, relay, 6660+60*(1+9), 2)
+}
+
+// A share paused past the Host's picture withdrawal bills Viewers as audio.
+func TestAgoraPausedShareBillsViewersAsAudio(t *testing.T) {
+	relay, advance := testRelay(t, 1000, nil)
+	if _, err := relay.Host(testPublication, "host", LevelEconomy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := relay.Viewer(viewerFence("a"), "video-a"); err != nil {
+		t.Fatal(err)
+	}
+	relay.SetRoomPaused(testPublication.RoomID, true)
+	advance(2 * time.Minute)
+	relay.SetRoomPaused(testPublication.RoomID, true) // keeps the original pause time
+	advance(time.Minute)
+	checkUsage(t, relay, 180*(1+4.57), 2)
+	advance(time.Minute)
+	checkUsage(t, relay, 180*(1+4.57)+60*(1+0.57), 2)
+	relay.SetRoomPaused(testPublication.RoomID, false)
+	advance(time.Minute)
+	checkUsage(t, relay, 180*(1+4.57)+60*(1+0.57)+60*(1+4.57), 2)
+}
+
 func TestAgoraMeterPersistenceAndBeijingMidnight(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage.json")
 	now := time.Date(2026, 12, 31, 15, 59, 0, 0, time.UTC)
 	m := newMeter(path, 1, now)
-	m.start(func() float64 { return 2 }, now)
+	m.start(func(time.Time) float64 { return 2 }, now)
 	if !m.accrue(now.Add(31*time.Second)) || m.save(now) != nil || !newMeter(path, 1, now).exhausted {
 		t.Fatal("meter did not persist exhaustion across restart")
 	}
@@ -211,7 +259,7 @@ func TestAgoraRenewalAndWebRTCIsolation(t *testing.T) {
 	}
 	checkUsage(t, relay, 0, 0)
 	host, err := relay.Host(testPublication, "host", LevelRealtime)
-	if err != nil || host == nil || host.UID == 0 || host.UID != host.PublisherUID || host.AppID != strings.Repeat("a", 32) || host.Codec != "h264" {
+	if err != nil || host == nil || host.UID == 0 || host.UID != host.PublisherUID || host.AppID != strings.Repeat("A", 32) || host.Codec != "h264" {
 		t.Fatal("invalid initial Host config")
 	}
 	seen := map[int64]bool{int64(host.UID): true}

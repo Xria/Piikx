@@ -23,7 +23,11 @@ the linked capture path. Packages without native capture do not include these
 capture-specific notices.
 
 `npm run dev` and `npm run build:web` generate `/third-party-licenses.txt`
-offline from installed, lockfile-matched Web runtime dependencies.
+offline from installed, lockfile-matched Web runtime dependencies. The private
+branch's on-demand Agora Web SDK chunk is one of them: its packages declare
+MIT or ISC without shipping license text, so the index pins that declaration
+with the bundle's copyright line. `agora-tools-MIT.txt` covers the Server's
+AccessToken2 builder, which follows Agora's MIT-licensed reference.
 The application release and App assembly each add the Go toolchain notice
 and the license files of the modules actually compiled into that binary; the
 App package also carries the pinned Cloudflared notices. Missing license

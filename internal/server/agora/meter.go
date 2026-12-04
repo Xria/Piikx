@@ -23,13 +23,27 @@ var (
 	economyCoefficients  = [5]float64{0.57, 2, 4.57, 8, 18}
 )
 
+// pausedPictureRelease is how long a share stays paused before its Host
+// withdraws the Agora picture (AGORA_PAUSE_UNPUBLISH_MS in the client).
+const pausedPictureRelease = 3 * time.Minute
+
+func coefficients(level Level) [5]float64 {
+	if level == LevelEconomy {
+		return economyCoefficients
+	}
+	return realtimeCoefficients
+}
+
+// audioCoefficient prices a Viewer whose Host has withdrawn the picture. It is
+// an upper bound: the Host also withdraws share audio.
+func audioCoefficient(level Level) float64 {
+	return coefficients(level)[0]
+}
+
 // coefficient prices one subscription to a single video stream of pixels
 // (0 when the publication has not reported its size yet: assume Full HD).
 func coefficient(level Level, pixels int) float64 {
-	table := realtimeCoefficients
-	if level == LevelEconomy {
-		table = economyCoefficients
-	}
+	table := coefficients(level)
 	switch {
 	case pixels == 0:
 		return table[2]
@@ -49,11 +63,25 @@ type usageFile struct {
 	StandardSeconds float64 `json:"standardSeconds"`
 }
 
-// charge accrues one participant until it leaves, plus leaveTail.
+// charge accrues one participant until it leaves, plus leaveTail. Agora
+// removes a participant whose token expires, so a charge also ends leaveTail
+// after its latest token expires, even if Piik misses the departure.
 type charge struct {
-	rate      func() float64
+	// rate prices an interval from the state at its start. A rate that drops
+	// later in the interval is still charged at the higher start rate.
+	rate      func(time.Time) float64
 	accrued   time.Time
+	expires   time.Time // latest issued token's expiry
 	leftUntil time.Time // zero while the participant is active
+}
+
+// end is when the charge stops accruing.
+func (entry *charge) end() time.Time {
+	end := entry.expires.Add(leaveTail)
+	if !entry.leftUntil.IsZero() && entry.leftUntil.Before(end) {
+		end = entry.leftUntil
+	}
+	return end
 }
 
 // meter only over-counts: every participant accrues from credential issue,
@@ -102,10 +130,23 @@ func validMonth(month string) bool {
 	return err == nil
 }
 
-func (m *meter) start(rate func() float64, now time.Time) *charge {
-	entry := &charge{rate: rate, accrued: now}
+func (m *meter) start(rate func(time.Time) float64, now time.Time) *charge {
+	entry := &charge{rate: rate, accrued: now, expires: now.Add(tokenLifetime)}
 	m.charges[entry] = struct{}{}
 	return entry
+}
+
+// renew extends a live participant's charge for a newly issued token. A charge
+// that already expired resumes from now: its participant was out of Agora.
+func (m *meter) renew(entry *charge, now time.Time) {
+	if entry == nil || !entry.leftUntil.IsZero() {
+		return
+	}
+	if _, live := m.charges[entry]; !live {
+		entry.accrued = now
+		m.charges[entry] = struct{}{}
+	}
+	entry.expires = now.Add(tokenLifetime)
 }
 
 func (m *meter) stop(entry *charge, now time.Time) {
@@ -128,15 +169,16 @@ func (m *meter) accrue(now time.Time) bool {
 		}
 	}
 	for entry := range m.charges {
+		end := entry.end()
 		until := now
-		if !entry.leftUntil.IsZero() && entry.leftUntil.Before(now) {
-			until = entry.leftUntil
+		if end.Before(until) {
+			until = end
 		}
 		if until.After(entry.accrued) {
-			m.used += until.Sub(entry.accrued).Seconds() * entry.rate()
+			m.used += until.Sub(entry.accrued).Seconds() * entry.rate(entry.accrued)
 			entry.accrued = until
 		}
-		if !entry.leftUntil.IsZero() && !entry.accrued.Before(entry.leftUntil) {
+		if !entry.accrued.Before(end) {
 			delete(m.charges, entry)
 		}
 	}

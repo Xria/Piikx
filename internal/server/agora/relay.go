@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -103,6 +102,7 @@ type Relay struct {
 	facets        map[facetKey]*publication
 	current       map[sfu.ResourceFence]*publication
 	subscriptions map[*subscription]struct{}
+	pausedRooms   map[string]time.Time
 	meter         *meter
 
 	stop chan struct{}
@@ -111,7 +111,6 @@ type Relay struct {
 
 // New starts the relay's meter. Close stops it and saves the month.
 func New(inner Media, options Options) *Relay {
-	options.AppID = strings.ToLower(options.AppID)
 	if options.Now == nil {
 		options.Now = time.Now
 	}
@@ -124,6 +123,7 @@ func New(inner Media, options Options) *Relay {
 		facets:        map[facetKey]*publication{},
 		current:       map[sfu.ResourceFence]*publication{},
 		subscriptions: map[*subscription]struct{}{},
+		pausedRooms:   map[string]time.Time{},
 		meter:         newMeter(options.UsagePath, options.MonthlyMinutes, options.Now()),
 		stop:          make(chan struct{}),
 		done:          make(chan struct{}),
@@ -221,12 +221,12 @@ func (r *Relay) Host(fence sfu.ResourceFence, connectionID string, level Level) 
 		if err != nil {
 			return nil, err
 		}
-		facet.charge = r.meter.start(func() float64 { return 1 }, now)
+		facet.charge = r.meter.start(func(time.Time) float64 { return 1 }, now)
 		r.facets[key] = facet
 		r.current[fence] = facet
 		return config, nil
 	}
-	return r.configLocked(facet, facet.uid, true, now)
+	return r.renewLocked(facet.charge, facet, facet.uid, true, now)
 }
 
 // Viewer returns the join description for a subscription to the fence's
@@ -255,11 +255,11 @@ func (r *Relay) Viewer(fence sfu.SubscriptionFence, connectionID string) (*proto
 		}
 		entry = &subscription{publication: facet, viewerPeerID: fence.ViewerPeerID,
 			logicalConnectionID: fence.ConnectionID, connectionID: connectionID, uid: uid}
-		entry.charge = r.meter.start(func() float64 { return coefficient(facet.level, facet.pixels) }, now)
+		entry.charge = r.meter.start(func(from time.Time) float64 { return r.viewerRateLocked(facet, from) }, now)
 		r.subscriptions[entry] = struct{}{}
 		return config, nil
 	}
-	return r.configLocked(facet, entry.uid, false, now)
+	return r.renewLocked(entry.charge, facet, entry.uid, false, now)
 }
 
 func (r *Relay) viewerUIDLocked(facet *publication) uint32 {
@@ -287,7 +287,7 @@ func (r *Relay) RenewHost(fence sfu.ResourceFence, connectionID string) (*protoc
 	if facet == nil || facet.key.connectionID != connectionID {
 		return nil, nil
 	}
-	return r.configLocked(facet, facet.uid, true, now)
+	return r.renewLocked(facet.charge, facet, facet.uid, true, now)
 }
 
 func (r *Relay) RenewViewer(fence sfu.SubscriptionFence, connectionID string) (*protocol.AgoraConfig, error) {
@@ -301,7 +301,32 @@ func (r *Relay) RenewViewer(fence sfu.SubscriptionFence, connectionID string) (*
 	if entry == nil || entry.publication != r.current[fence.ResourceFence] {
 		return nil, nil
 	}
-	return r.configLocked(entry.publication, entry.uid, false, now)
+	return r.renewLocked(entry.charge, entry.publication, entry.uid, false, now)
+}
+
+// viewerRateLocked bills the picture until a pause has outlasted the Host's
+// withdrawal. The Host pauses before the server learns of it, so its
+// withdrawal is never later than this server-side release.
+func (r *Relay) viewerRateLocked(facet *publication, from time.Time) float64 {
+	if pausedAt, paused := r.pausedRooms[facet.key.fence.RoomID]; paused &&
+		!from.Before(pausedAt.Add(pausedPictureRelease)) {
+		return audioCoefficient(facet.level)
+	}
+	return coefficient(facet.level, facet.pixels)
+}
+
+// SetRoomPaused records the room share's pause state. Repeating the current
+// state keeps the original pause time.
+func (r *Relay) SetRoomPaused(roomID string, paused bool) {
+	r.mu.Lock()
+	now := r.options.Now()
+	spent := r.accrueLocked(now)
+	if _, already := r.pausedRooms[roomID]; paused && !already {
+		r.pausedRooms[roomID] = now
+	} else if !paused {
+		delete(r.pausedRooms, roomID)
+	}
+	r.finishAccrual(spent)
 }
 
 // Carries reports whether the relay carries this Host picture connection.
@@ -309,6 +334,15 @@ func (r *Relay) Carries(fence sfu.ResourceFence, connectionID string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.facets[facetKey{fence: fence, connectionID: connectionID}] != nil
+}
+
+// renewLocked issues a fresh token for a live participant and extends its charge.
+func (r *Relay) renewLocked(entry *charge, facet *publication, uid uint32, host bool, now time.Time) (*protocol.AgoraConfig, error) {
+	config, err := r.configLocked(facet, uid, host, now)
+	if err == nil {
+		r.meter.renew(entry, now)
+	}
+	return config, err
 }
 
 func (r *Relay) configLocked(facet *publication, uid uint32, host bool, now time.Time) (*protocol.AgoraConfig, error) {

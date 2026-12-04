@@ -109,7 +109,11 @@ it("validates the optional Agora route policy, SFU credentials and quota notific
   };
   expect(serverMessageSchema.parse(config)).toEqual(config);
   expect(serverMessageSchema.parse({ ...config, agora })).toEqual({ ...config, agora });
+  // The console's App ID passes through unchanged, whatever its case.
+  const consoleAppId = { ...agora, appId: "A1b2".repeat(8) };
+  expect(serverMessageSchema.parse({ ...config, agora: consoleAppId })).toEqual({ ...config, agora: consoleAppId });
   for (const invalid of [
+    { ...agora, appId: "g".repeat(32) },
     { ...agora, publisherUid: 0 }, { ...agora, uid: "1" }, { ...agora, audienceLevel: 3 },
     { ...agora, codec: "h265" }, { ...agora, role: "viewer" },
     { ...agora, encryption: { ...agora.encryption, salt: btoa("a".repeat(31)) } },

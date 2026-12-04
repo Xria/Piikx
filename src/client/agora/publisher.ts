@@ -10,6 +10,11 @@ import type { SfuConnectionConfig, SfuPublisherFailureStage } from "../sfu/publi
 import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
 import { AgoraSession, type AgoraSessionOptions } from "./client";
 
+// A pause this long withdraws the picture from Agora, so Viewers stop paying
+// for a video subscription. The server meter applies the same delay
+// (agora.pausedPictureRelease); resume publishes the same tracks again.
+export const AGORA_PAUSE_UNPUBLISH_MS = 3 * 60_000;
+
 interface AgoraPublisherEvents {
   send: (message: ClientMessage) => boolean;
   onDisconnected: () => void;
@@ -62,6 +67,8 @@ export class AgoraPublisher implements HostPublisherTransport {
   private profile: QualityProfile | null = null;
   private resolution: QualityResolution | null = null;
   private paused = false;
+  private withdrawn = false;
+  private pauseTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private failureStage: SfuPublisherFailureStage | null = null;
   private statsTimer: ReturnType<typeof setInterval> | null = null;
@@ -154,14 +161,14 @@ export class AgoraPublisher implements HostPublisherTransport {
       const nextAudio = stream!.getAudioTracks()[0];
       if (nextAudio !== previousAudio?.source) {
         if (previousAudio) {
-          await client.unpublish(previousAudio.local);
+          if (!this.withdrawn) await client.unpublish(previousAudio.local);
           if (this.closed) return false;
           previousAudio.local.close();
           this.audio = null;
         }
         if (this.closed) return false;
         const audio = this.createAudio(nextAudio, profile);
-        if (audio) await client.publish(audio);
+        if (audio && !this.withdrawn) await client.publish(audio);
       }
       return !this.closed && (!(resized || !!previousAudio !== !!this.audio) || this.sendMedia());
     }, "transport");
@@ -191,6 +198,15 @@ export class AgoraPublisher implements HostPublisherTransport {
     this.paused = paused;
     if (this.video) this.video.track.enabled = !paused;
     if (this.audio) this.audio.track.enabled = !paused;
+    if (!paused) {
+      this.clearPauseTimer();
+      if (this.withdrawn) void this.queue(() => this.restorePublication(), "video-publish");
+    } else if (this.pauseTimer === null && !this.withdrawn) {
+      this.pauseTimer = setTimeout(() => {
+        this.pauseTimer = null;
+        void this.queue(() => this.withdrawPublication(), "video-publish");
+      }, AGORA_PAUSE_UNPUBLISH_MS);
+    }
   }
 
   getFailureStage(): SfuPublisherFailureStage | null { return this.failureStage; }
@@ -202,6 +218,7 @@ export class AgoraPublisher implements HostPublisherTransport {
 
   disconnect(): Promise<void> {
     this.closed = true;
+    this.clearPauseTimer();
     if (this.statsTimer !== null) clearInterval(this.statsTimer);
     this.statsTimer = null;
     const video = this.video;
@@ -211,6 +228,42 @@ export class AgoraPublisher implements HostPublisherTransport {
     video?.local.close();
     audio?.local.close();
     return closing;
+  }
+
+  // Leave the tracks and the channel in place; only the publication goes.
+  private async withdrawPublication(): Promise<boolean> {
+    const { client } = this.session;
+    if (!this.paused || this.withdrawn || !client || !this.video) return true;
+    try {
+      await client.unpublish(this.publishedTracks());
+      this.withdrawn = true;
+    } catch {
+      // The picture stays published; a broken channel fails through the session.
+    }
+    return true;
+  }
+
+  // Viewers would otherwise stay without a picture after resume.
+  private async restorePublication(): Promise<boolean> {
+    const { client } = this.session;
+    if (this.paused || !this.withdrawn || !client || !this.video) return true;
+    try {
+      await client.publish(this.publishedTracks());
+    } catch {
+      this.fail("video-publish");
+      return false;
+    }
+    this.withdrawn = false;
+    return true;
+  }
+
+  private publishedTracks(): Array<ILocalVideoTrack | ILocalAudioTrack> {
+    return [this.video!.local, ...(this.audio ? [this.audio.local] : [])];
+  }
+
+  private clearPauseTimer(): void {
+    if (this.pauseTimer !== null) clearTimeout(this.pauseTimer);
+    this.pauseTimer = null;
   }
 
   private queue(work: () => Promise<boolean>, stage: SfuPublisherFailureStage): Promise<boolean> {

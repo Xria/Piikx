@@ -23,5 +23,55 @@
     "file": "cloudflared-2026.11.2.txt",
     "source": "https://github.com/cloudflare/cloudflared/tree/dc57315806d5faa8715f728fd37b5302c81c467b",
     "sha256": "cd740e0682e6b4ccef71e7f0821b8208a04ba85d702049430a7ffa5524a0ac20"
+  },
+  "agora-rtc-sdk-ng@4.24.10": {
+    "file": "agora-web-sdk-4.24.10.txt",
+    "source": "https://www.npmjs.com/package/agora-rtc-sdk-ng/v/4.24.10",
+    "sha256": "025b94b790f5d5c4b5829fbe8560892523e02b9e5d619631d17746ea80374bb6"
+  },
+  "@agora-js/shared@4.24.10": {
+    "file": "agora-web-sdk-4.24.10.txt",
+    "source": "https://www.npmjs.com/package/@agora-js/shared/v/4.24.10",
+    "sha256": "025b94b790f5d5c4b5829fbe8560892523e02b9e5d619631d17746ea80374bb6"
+  },
+  "@agora-js/report@4.24.10": {
+    "file": "agora-web-sdk-4.24.10.txt",
+    "source": "https://www.npmjs.com/package/@agora-js/report/v/4.24.10",
+    "sha256": "025b94b790f5d5c4b5829fbe8560892523e02b9e5d619631d17746ea80374bb6"
+  },
+  "@agora-js/media@4.24.10": {
+    "file": "agora-web-sdk-4.24.10.txt",
+    "source": "https://www.npmjs.com/package/@agora-js/media/v/4.24.10",
+    "sha256": "025b94b790f5d5c4b5829fbe8560892523e02b9e5d619631d17746ea80374bb6"
+  },
+  "@agora-js/protocol@4.24.10": {
+    "file": "agora-web-sdk-4.24.10.txt",
+    "source": "https://www.npmjs.com/package/@agora-js/protocol/v/4.24.10",
+    "sha256": "025b94b790f5d5c4b5829fbe8560892523e02b9e5d619631d17746ea80374bb6"
+  },
+  "agora-rte-extension-ng@1.0.3": {
+    "file": "agora-web-sdk-4.24.10.txt",
+    "source": "https://www.npmjs.com/package/agora-rte-extension-ng/v/1.0.3",
+    "sha256": "025b94b790f5d5c4b5829fbe8560892523e02b9e5d619631d17746ea80374bb6"
+  },
+  "agora-rte-extension@1.2.4": {
+    "file": "agora-rte-extension-1.2.4.txt",
+    "source": "https://www.npmjs.com/package/agora-rte-extension/v/1.2.4",
+    "sha256": "b731c63b74761354f9e2be088a94237e10a56a997d783f0a56e95c6b3ca3275d"
+  },
+  "@bufbuild/protobuf@2.10.1": {
+    "file": "bufbuild-protobuf-2.10.1.txt",
+    "source": "https://raw.githubusercontent.com/bufbuild/protobuf-es/3eb403ee6ac7e33d10472fba82e79b7886ba2725/LICENSE",
+    "sha256": "63ebcab1869bd9b095caa7fc55096d0309c488975fa04cc5b6b3955de88526ca"
+  },
+  "https-proxy-agent@5.0.1": {
+    "file": "tootallnate-agent-base-6.0.2.txt",
+    "source": "https://www.npmjs.com/package/https-proxy-agent/v/5.0.1",
+    "sha256": "b81ec4774d6110248dac4a4a25556fd371dc73cd2d4260368d3b7f671cd87933"
+  },
+  "agent-base@6.0.2": {
+    "file": "tootallnate-agent-base-6.0.2.txt",
+    "source": "https://www.npmjs.com/package/agent-base/v/6.0.2",
+    "sha256": "b81ec4774d6110248dac4a4a25556fd371dc73cd2d4260368d3b7f671cd87933"
   }
 }

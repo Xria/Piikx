@@ -1158,7 +1158,7 @@ export type AgoraEncryption = z.infer<typeof agoraEncryptionSchema>;
 const agoraUidSchema = z.number().int().min(1).max(0xffff_ffff);
 export const agoraConfigSchema = z
   .object({
-    appId: z.string().length(32).regex(/^[0-9a-f]{32}$/),
+    appId: z.string().length(32).regex(/^[0-9a-fA-F]{32}$/),
     channel: z.string().min(1).max(64).regex(/^[A-Za-z0-9_!#$%&()+/:;<=.?@\[\]^{}|~ -]+$/),
     uid: agoraUidSchema,
     token: z.string().min(1).max(2048),

@@ -1,7 +1,7 @@
 import type { IAgoraRTC } from "agora-rtc-sdk-ng";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgoraSession, decodeAgoraSalt } from "../src/client/agora/client";
-import { AgoraPublisher, clampAgoraProfile } from "../src/client/agora/publisher";
+import { AGORA_PAUSE_UNPUBLISH_MS, AgoraPublisher, clampAgoraProfile } from "../src/client/agora/publisher";
 import { AgoraSubscriber } from "../src/client/agora/subscriber";
 import { HostSfuRoute } from "../src/client/media/host-sfu-route";
 import { ViewerSfuRoute } from "../src/client/media/viewer-sfu-route";
@@ -304,6 +304,45 @@ describe("Agora publisher", () => {
     expect(localVideo.setOptimizationMode).toHaveBeenLastCalledWith("motion");
     await publisher.disconnect();
     for (const source of [video, audio, replacementVideo, replacementAudio]) expect(source.stop).not.toHaveBeenCalled();
+  });
+});
+
+describe("Agora publisher pause", () => {
+  it("withdraws the publication after a three-minute pause and republishes the same tracks on resume", async () => {
+    const { loadSdk, sdk, client, localVideo } = mockSdk();
+    const events = publisherEvents();
+    const publisher = new AgoraPublisher(events, { loadSdk });
+    expect(await publisher.connect(sfuConfig)).toBe(true);
+    expect(await publisher.activate(stream(new Track("video"), new Track("audio")), profile)).toBe(true);
+    const localAudio = sdk.createCustomAudioTrack.mock.results[0]!.value;
+
+    publisher.setPaused(true);
+    await vi.advanceTimersByTimeAsync(AGORA_PAUSE_UNPUBLISH_MS - 1);
+    publisher.setPaused(false);
+    publisher.setPaused(true);
+    await vi.advanceTimersByTimeAsync(AGORA_PAUSE_UNPUBLISH_MS - 1);
+    expect(client.unpublish).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(client.unpublish).toHaveBeenCalledExactlyOnceWith([localVideo, localAudio]);
+
+    // A source change while withdrawn neither unpublishes nor publishes early.
+    expect(await publisher.replaceStream(stream(new Track("video"), new Track("audio")))).toBe(true);
+    const nextAudio = sdk.createCustomAudioTrack.mock.results[1]!.value;
+    expect(client.unpublish).toHaveBeenCalledOnce();
+    expect(client.publish).toHaveBeenCalledOnce();
+
+    publisher.setPaused(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.publish).toHaveBeenLastCalledWith([localVideo, nextAudio]);
+    expect(events.onDisconnected).not.toHaveBeenCalled();
+
+    publisher.setPaused(true);
+    await vi.advanceTimersByTimeAsync(AGORA_PAUSE_UNPUBLISH_MS);
+    client.publish.mockRejectedValueOnce(new Error("publish failed"));
+    publisher.setPaused(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events.onDisconnected).toHaveBeenCalledOnce();
+    expect(publisher.getFailureStage()).toBe("video-publish");
   });
 });
 
