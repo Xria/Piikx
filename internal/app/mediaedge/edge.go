@@ -89,7 +89,7 @@ func (engine *Engine) NewEdge(source *Source, options EdgeOptions) (_ *Edge, err
 		engine.ClosePunch(options.ConnectionID)
 		scope := peerSocket
 		if options.Local {
-			scope = loopbackSocket
+			scope = localSocket
 		}
 		socket, err = engine.newICESocket(options.ICEServers, scope)
 	}
