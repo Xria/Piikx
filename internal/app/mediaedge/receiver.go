@@ -78,9 +78,9 @@ func (engine *Engine) NewReceiver(options ReceiverOptions) (_ *Receiver, _ webrt
 	var prepareMapping func() int
 	var socket *iceSocket
 	if options.PunchedSocket != nil {
-		socket, err = engine.adoptICESocket(options.PunchedSocket, options.ICEServers, true)
+		socket, err = engine.adoptICESocket(options.PunchedSocket, options.ICEServers, peerSocket)
 	} else {
-		socket, err = engine.newICESocket(options.ICEServers, true)
+		socket, err = engine.newICESocket(options.ICEServers, peerSocket)
 	}
 	if err != nil {
 		return nil, webrtc.SessionDescription{}, err

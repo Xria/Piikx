@@ -83,11 +83,15 @@ func (engine *Engine) NewEdge(source *Source, options EdgeOptions) (_ *Edge, err
 		if connection == nil {
 			err = errors.New("prepared connection is unavailable")
 		} else {
-			socket, err = engine.adoptICESocket(connection, options.ICEServers, true)
+			socket, err = engine.adoptICESocket(connection, options.ICEServers, peerSocket)
 		}
 	} else {
 		engine.ClosePunch(options.ConnectionID)
-		socket, err = engine.newICESocket(options.ICEServers, !options.Local)
+		scope := peerSocket
+		if options.Local {
+			scope = loopbackSocket
+		}
+		socket, err = engine.newICESocket(options.ICEServers, scope)
 	}
 	if err != nil {
 		source.releaseReservation(options.Local)

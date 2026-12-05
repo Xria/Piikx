@@ -3,6 +3,7 @@
 #include "capture_output.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <exception>
 #include <future>
@@ -186,14 +187,19 @@ class NativeVideoFrameBuffer : public webrtc::VideoFrameBuffer {
   const EncoderClock::time_point deadline_;
 };
 
+struct HardwareBitrateStats {
+  std::atomic<UINT32> adjusted_bitrate_bps{0};
+  std::atomic<UINT32> applied_bitrate_bps{0};
+};
+
 class HardwareEncoder final : public webrtc::VideoEncoder {
  public:
   HardwareEncoder(const webrtc::Environment& env, VideoProfile ceiling,
                   AdaptiveEncoder::Factory create,
                   std::unique_ptr<piik::capture::windows::VideoEncoder> initial,
-                  Failure& failure)
+                  Failure& failure, HardwareBitrateStats* bitrate_stats = nullptr)
       : env_(env), ceiling_(ceiling), create_(std::move(create)),
-        initial_(std::move(initial)), failure_(failure) {
+        initial_(std::move(initial)), failure_(failure), bitrate_stats_(bitrate_stats) {
     Check(CoInitializeEx(nullptr, COINIT_MULTITHREADED), "adaptive-h264-apartment");
   }
   ~HardwareEncoder() override {
@@ -229,6 +235,10 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
       if (!encoder_ || encoder_->kind != OutputKind::h264)
         Fail("adaptive-h264-create", "The native H264 encoder is unavailable");
       applied_bitrate_ = profile_.bit_rate;
+      if (bitrate_stats_) {
+        bitrate_stats_->adjusted_bitrate_bps.store(profile_.bit_rate, std::memory_order_relaxed);
+        bitrate_stats_->applied_bitrate_bps.store(profile_.bit_rate, std::memory_order_relaxed);
+      }
       return WEBRTC_VIDEO_CODEC_OK;
     } catch (...) {
       if (config) {
@@ -251,6 +261,10 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
     paused_ = false;
     key_frame_pending_ = true;
     applied_bitrate_ = 0;
+    if (bitrate_stats_) {
+      bitrate_stats_->adjusted_bitrate_bps.store(0, std::memory_order_relaxed);
+      bitrate_stats_->applied_bitrate_bps.store(0, std::memory_order_relaxed);
+    }
     return WEBRTC_VIDEO_CODEC_OK;
   }
 
@@ -261,7 +275,10 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
       if (bitrate != rates.bitrate.GetBitrate(0, 0) ||
           !std::isfinite(rates.framerate_fps))
         Fail("adaptive-h264-rates", "WebRTC supplied unsupported H264 rates");
+      if (bitrate_stats_)
+        bitrate_stats_->adjusted_bitrate_bps.store(bitrate, std::memory_order_relaxed);
       if (bitrate == 0) {
+        // A pause leaves the last configured MFT bitrate in place.
         paused_ = true;
         return;
       }
@@ -272,8 +289,12 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
           adjusted > std::numeric_limits<UINT32>::max())
         Fail("adaptive-h264-rates", "H264 rate compensation overflowed");
       const auto next = static_cast<UINT32>(adjusted);
-      if (next != applied_bitrate_) encoder_->SetBitrate(next);
-      applied_bitrate_ = next;
+      if (next != applied_bitrate_) {
+        encoder_->SetBitrate(next);
+        applied_bitrate_ = next;
+        if (bitrate_stats_)
+          bitrate_stats_->applied_bitrate_bps.store(next, std::memory_order_relaxed);
+      }
       key_frame_pending_ = key_frame_pending_ || paused_;
       paused_ = false;
     } catch (...) {
@@ -359,6 +380,7 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
   AdaptiveEncoder::Factory create_;
   std::unique_ptr<piik::capture::windows::VideoEncoder> initial_, encoder_;
   Failure& failure_;
+  HardwareBitrateStats* const bitrate_stats_;
   VideoProfile profile_;
   webrtc::EncodedImageCallback* callback_ = nullptr;
   UINT32 applied_bitrate_ = 0;
@@ -556,7 +578,8 @@ class AdaptiveEncoder::Impl final : public webrtc::VideoSourceInterface<webrtc::
         if (!encoder) Fail("adaptive-vp8-create", "WebRTC VP8 encoder is unavailable");
         return encoder;
       }
-      return std::make_unique<HardwareEncoder>(env, ceiling_, create_, std::move(initial_), failure_);
+      return std::make_unique<HardwareEncoder>(
+          env, ceiling_, create_, std::move(initial_), failure_, &hardware_bitrate_stats_);
     } catch (...) {
       failure_.Capture();
       return nullptr;
@@ -615,8 +638,12 @@ class AdaptiveEncoder::Impl final : public webrtc::VideoSourceInterface<webrtc::
          << " averageEncodeTimeMs=" << stats.avg_encode_time_ms
          << " encodeUsagePercent=" << stats.encode_usage_percent
          << " targetBitrate=" << stats.target_media_bitrate_bps
-         << " encodedBitrate=" << stats.media_bitrate_bps
-         << " droppedCapturer=" << stats.frames_dropped_by_capturer
+         << " encodedBitrate=" << stats.media_bitrate_bps;
+    if (kind_ == OutputKind::h264) {
+      line << " adjustedBitrate=" << hardware_bitrate_stats_.adjusted_bitrate_bps.load(std::memory_order_relaxed)
+           << " appliedBitrate=" << hardware_bitrate_stats_.applied_bitrate_bps.load(std::memory_order_relaxed);
+    }
+    line << " droppedCapturer=" << stats.frames_dropped_by_capturer
          << " droppedTimestamp=" << stats.frames_dropped_by_bad_timestamp
          << " droppedQueue=" << stats.frames_dropped_by_encoder_queue
          << " droppedRateLimiter=" << stats.frames_dropped_by_rate_limiter
@@ -658,6 +685,7 @@ class AdaptiveEncoder::Impl final : public webrtc::VideoSourceInterface<webrtc::
   std::unique_ptr<webrtc::VideoBitrateAllocatorFactory> allocator_;
   std::unique_ptr<webrtc::SendStatisticsProxy> stats_;
   std::unique_ptr<webrtc::TaskQueueBase, webrtc::TaskQueueDeleter> worker_;
+  HardwareBitrateStats hardware_bitrate_stats_;
   std::unique_ptr<webrtc::VideoStreamEncoder> encoder_;
   webrtc::TaskQueueBase* encode_queue_ = nullptr;
   webrtc::VideoSinkInterface<webrtc::VideoFrame>* source_sink_ = nullptr;

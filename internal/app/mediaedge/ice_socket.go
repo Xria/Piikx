@@ -22,11 +22,20 @@ import (
 
 const stunSurveyTimeout = 5 * time.Second
 
+type socketScope uint8
+
+const (
+	systemSocket socketScope = iota
+	loopbackSocket
+	peerSocket
+)
+
 // One physical connection owns one socket: Pion's UDP mux cannot distinguish
 // concurrent DTLS/SRTP sessions with the same remote IP:port. Discovery and
 // media share this socket; ICE restart retains it, replacement never does.
 type iceSocket struct {
 	engine      *Engine
+	scope       socketScope
 	mux         *ice.UDPMuxDefault
 	localPort   int
 	portMapping *portmapping.Mapping
@@ -36,8 +45,14 @@ type iceSocket struct {
 	punchedPeer *net.UDPAddr
 }
 
-func (engine *Engine) socketBindAddress(peer bool) (string, error) {
-	if !peer || engine.peerInterface == nil {
+func (engine *Engine) socketBindAddress(scope socketScope) (string, error) {
+	if scope == loopbackSocket {
+		if address, err := net.ResolveUDPAddr("udp", engine.bindAddress); err == nil && address.IP.IsLoopback() {
+			return address.String(), nil
+		}
+		return "127.0.0.1:0", nil
+	}
+	if scope != peerSocket || engine.peerInterface == nil {
 		return engine.bindAddress, nil
 	}
 	name := engine.peerInterface()
@@ -55,8 +70,8 @@ func (engine *Engine) socketBindAddress(peer bool) (string, error) {
 	return net.JoinHostPort(ip, "0"), nil
 }
 
-func (engine *Engine) newICESocket(servers []webrtc.ICEServer, peer bool) (*iceSocket, error) {
-	address, err := engine.socketBindAddress(peer)
+func (engine *Engine) newICESocket(servers []webrtc.ICEServer, scope socketScope) (*iceSocket, error) {
+	address, err := engine.socketBindAddress(scope)
 	if err != nil {
 		return nil, err
 	}
@@ -64,12 +79,12 @@ func (engine *Engine) newICESocket(servers []webrtc.ICEServer, peer bool) (*iceS
 	if err != nil {
 		return nil, errors.New("native media UDP socket is unavailable")
 	}
-	return engine.adoptICESocket(connection, servers, peer)
+	return engine.adoptICESocket(connection, servers, scope)
 }
 
 // Adoption happens before the one PeerConnection is constructed. Discovery and
 // media then keep this exact socket, including any authenticated punched tuple.
-func (engine *Engine) adoptICESocket(connection net.PacketConn, servers []webrtc.ICEServer, mapping bool) (*iceSocket, error) {
+func (engine *Engine) adoptICESocket(connection net.PacketConn, servers []webrtc.ICEServer, scope socketScope) (*iceSocket, error) {
 	var punchedPeer *net.UDPAddr
 	if prepared, ok := connection.(*PunchedSocket); ok {
 		punchedPeer = prepared.remote
@@ -78,14 +93,14 @@ func (engine *Engine) adoptICESocket(connection net.PacketConn, servers []webrtc
 	ctx, cancel := context.WithCancel(engine.ctx)
 	local := connection.LocalAddr().(*net.UDPAddr)
 	socket := &iceSocket{
-		engine: engine, ctx: ctx, cancel: cancel,
+		engine: engine, scope: scope, ctx: ctx, cancel: cancel,
 		localPort:   local.Port,
 		punchedPeer: punchedPeer,
 		mux: forwarding.NewUDPMux(ice.UDPMuxParams{
 			Logger: diagnostics.PionLoggerFactory().NewLogger("piik-ice"), UDPConn: connection,
 		}),
 	}
-	if engine.portMapping && mapping && len(stunServers(servers)) > 0 {
+	if engine.portMapping && scope == peerSocket && len(stunServers(servers)) > 0 {
 		socket.portMapping = portmapping.Start(local.Port, local.IP)
 	}
 	engine.mu.Lock()
@@ -104,6 +119,15 @@ func (engine *Engine) adoptICESocket(connection net.PacketConn, servers []webrtc
 func (socket *iceSocket) settings() webrtc.SettingEngine {
 	settings := socket.engine.settings
 	settings.SetICEUDPMux(socket.mux)
+	if socket.scope == loopbackSocket {
+		network := webrtc.NetworkTypeUDP4
+		if socket.mux.LocalAddr().(*net.UDPAddr).IP.To4() == nil {
+			network = webrtc.NetworkTypeUDP6
+		}
+		settings.SetNetworkTypes([]webrtc.NetworkType{network})
+		settings.SetIncludeLoopbackCandidate(true)
+		settings.SetIPFilter(net.IP.IsLoopback)
+	}
 	return settings
 }
 

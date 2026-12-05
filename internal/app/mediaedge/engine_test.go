@@ -16,7 +16,7 @@ import (
 
 func testICESocket(t *testing.T, engine *Engine) *iceSocket {
 	t.Helper()
-	socket, err := engine.newICESocket(nil, false)
+	socket, err := engine.newICESocket(nil, systemSocket)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,26 +128,34 @@ func TestEngineMediaAddressFamilies(t *testing.T) {
 	}
 }
 
-func TestOfflinePeerInterfaceDoesNotAffectLocalSockets(t *testing.T) {
+func TestOfflinePeerInterfaceDoesNotAffectPublication(t *testing.T) {
 	name := "piik-test-unavailable-interface"
 	engine, err := NewEngine(EngineOptions{PeerInterface: func() string { return name }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = engine.Close() })
-	if _, err := engine.newICESocket(nil, true); err == nil {
+	if _, err := engine.newICESocket(nil, peerSocket); err == nil {
 		t.Fatal("offline peer interface fell back to another route")
 	}
 	if _, err := engine.BeginPunch("offline", nil, nil, strings.Repeat("ab", 32)); err == nil {
 		t.Fatal("offline punch fell back to another route")
 	}
-	// Local preview/playback and SFU call the same non-peer socket path.
-	local := testICESocket(t, engine)
-	if !local.mux.LocalAddr().(*net.UDPAddr).IP.IsUnspecified() {
-		t.Fatal("peer setting affected a local socket")
+	source, err := engine.NewSource("vp8", 1, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+	publication, err := engine.NewPublication(source, EdgeOptions{ConnectionID: "sfu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = publication.Close() })
+	if address := publication.signaling.socket.mux.LocalAddr().(*net.UDPAddr); !address.IP.IsUnspecified() {
+		t.Fatalf("publication did not bind to the system address: %v", address)
 	}
 	name = ""
-	peer, err := engine.newICESocket(nil, true)
+	peer, err := engine.newICESocket(nil, peerSocket)
 	if err != nil || !peer.mux.LocalAddr().(*net.UDPAddr).IP.IsUnspecified() {
 		t.Fatalf("restoring system routing: %v", err)
 	}

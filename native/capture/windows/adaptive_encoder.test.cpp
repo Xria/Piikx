@@ -15,17 +15,19 @@ using namespace piik::capture::windows;
 
 class DelayedKeyframeEncoder final : public piik::capture::windows::VideoEncoder {
  public:
-  explicit DelayedKeyframeEncoder(std::vector<bool>& requests)
-      : VideoEncoder(piik::capture::OutputKind::h264, "fixture", "fixture"), requests_(requests) {}
+  DelayedKeyframeEncoder(std::vector<bool>& requests, std::vector<UINT32>& bitrates)
+      : VideoEncoder(piik::capture::OutputKind::h264, "fixture", "fixture"),
+        requests_(requests), bitrates_(bitrates) {}
   EncodedAccessUnit Encode(ID3D11Texture2D*, UINT64 timestamp, bool key,
       EncoderClock::time_point) override {
     requests_.push_back(key);
     return {timestamp, key && requests_.size() != 2, {1, 2, 3}};
   }
-  void SetBitrate(UINT32) override {}
+  void SetBitrate(UINT32 bitrate) override { bitrates_.push_back(bitrate); }
 
  private:
   std::vector<bool>& requests_;
+  std::vector<UINT32>& bitrates_;
 };
 
 class Frames final : public webrtc::EncodedImageCallback {
@@ -101,9 +103,11 @@ int main() {
   const auto env = webrtc::CreateEnvironment();
   Failure failure;
   std::vector<bool> requests;
+  std::vector<UINT32> bitrates;
+  HardwareBitrateStats bitrate_stats;
   HardwareEncoder encoder(env, profile, [&](const VideoProfile&) {
-    return std::make_unique<DelayedKeyframeEncoder>(requests);
-  }, nullptr, failure);
+    return std::make_unique<DelayedKeyframeEncoder>(requests, bitrates);
+  }, nullptr, failure, &bitrate_stats);
   webrtc::VideoCodec config{};
   config.codecType = webrtc::kVideoCodecH264;
   config.width = 64;
@@ -112,6 +116,8 @@ int main() {
   config.startBitrate = 300;
   assert(encoder.InitEncode(&config, webrtc::VideoEncoder::Settings(
       webrtc::VideoEncoder::Capabilities(false), 1, 1200)) == WEBRTC_VIDEO_CODEC_OK);
+  assert(bitrate_stats.adjusted_bitrate_bps.load() == 300'000);
+  assert(bitrate_stats.applied_bitrate_bps.load() == 300'000);
   Frames frames;
   encoder.RegisterEncodeCompleteCallback(&frames);
   ComPtr<ID3D11Device> device;
@@ -134,6 +140,20 @@ int main() {
     std::cerr << "A delayed keyframe lost its pending recovery request\n";
     return 1;
   }
+  webrtc::VideoBitrateAllocation bitrate;
+  assert(bitrate.SetBitrate(0, 0, 200'000));
+  encoder.SetRates(webrtc::VideoEncoder::RateControlParameters(bitrate, 15.0));
+  failure.Rethrow();
+  assert(bitrate_stats.adjusted_bitrate_bps.load() == 200'000);
+  assert(bitrate_stats.applied_bitrate_bps.load() == 400'000);
+  assert(bitrates == std::vector<UINT32>{400'000});
+  encoder.SetRates(webrtc::VideoEncoder::RateControlParameters({}, 15.0));
+  assert(bitrate_stats.adjusted_bitrate_bps.load() == 0);
+  assert(bitrate_stats.applied_bitrate_bps.load() == 400'000);
+  assert(bitrates == std::vector<UINT32>{400'000});
+  assert(encoder.Release() == WEBRTC_VIDEO_CODEC_OK);
+  assert(bitrate_stats.adjusted_bitrate_bps.load() == 0);
+  assert(bitrate_stats.applied_bitrate_bps.load() == 0);
   try {
     CheckH264EncodeSize(device.Get());
   } catch (const GateFailure& error) {

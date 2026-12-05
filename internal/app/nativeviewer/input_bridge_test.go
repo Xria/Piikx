@@ -53,7 +53,9 @@ func TestInputChannelUsesPlaybackAndRelay(t *testing.T) {
 	t.Cleanup(func() { resume(); slog.SetDefault(previous) })
 	peer := func() *webrtc.PeerConnection {
 		t.Helper()
-		p, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+		settings := webrtc.SettingEngine{}
+		settings.SetIncludeLoopbackCandidate(true)
+		p, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{})
 		if err != nil {
 			t.Fatal(err)
 		}

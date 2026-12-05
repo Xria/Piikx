@@ -71,7 +71,7 @@ func (engine *Engine) NewPublication(source *Source, options EdgeOptions) (*Publ
 		}
 	}
 	publication := &Publication{source: source, audio: options.Audio}
-	socket, err := engine.newICESocket(options.ICEServers, false)
+	socket, err := engine.newICESocket(options.ICEServers, systemSocket)
 	if err != nil {
 		_ = publication.Close()
 		return nil, err

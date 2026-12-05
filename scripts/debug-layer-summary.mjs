@@ -27,7 +27,7 @@ const COLUMNS = {
     "qp", "encMs", "sendDelayMs", "limit", "lossPct", "rttMs", "nack", "pli", "path"],
   "browser-receive": ["codec", "decoder", "recvFps", "decFps", "dropFps", "size", "kbps", "qp", "decMs", "jbMs",
     "freezes", "freezeMs", "lossPct", "nack", "pli", "rttMs", "path"],
-  "native-encoder": ["codec", "inFps", "encFps", "size", "kbps", "targetKbps", "ceilingKbps", "qp", "encMs",
+  "native-encoder": ["codec", "inFps", "encFps", "size", "kbps", "targetKbps", "adjustedKbps", "appliedKbps", "ceilingKbps", "qp", "encMs",
     "usagePct", ...Object.keys(DROPS), "limit", "qualityAdapt", "cpuAdapt"],
   "native-transport": ["targetKbps", "pending", "capacity", "pacerDrop"],
 };
@@ -183,6 +183,7 @@ function appRows(file, source) {
           codec: values.codec ?? null, inFps: num(numbers.inputFps), encFps: num(numbers.encodeFps),
           size: numbers.outputWidth && numbers.outputHeight ? `${numbers.outputWidth}x${numbers.outputHeight}` : null,
           kbps: ratio(num(numbers.encodedBitrate), 1000), targetKbps: ratio(num(numbers.targetBitrate), 1000),
+          adjustedKbps: ratio(num(numbers.adjustedBitrate), 1000), appliedKbps: ratio(num(numbers.appliedBitrate), 1000),
           ceilingKbps: ratio(num(numbers.ceilingBitrate), 1000), qp: prior ? ratio(delta(numbers, prior, "qpSum"), frames) : null,
           encMs: num(numbers.averageEncodeTimeMs), usagePct: num(numbers.encodeUsagePercent), ...drops,
           limit: limits.join(",") || "none", qualityAdapt: num(numbers.qualityAdaptations), cpuAdapt: num(numbers.cpuAdaptations),
@@ -238,7 +239,8 @@ function printSummary(rows, threshold) {
   for (const items of groupRows(rows).values()) {
     const { layer, stream } = items[0], values = items.map((row) => row.values);
     const parts = [`${layer.padEnd(17)} ${stream.slice(0, 30).padEnd(30)} samples=${items.length}`];
-    for (const key of ["capFps", "readFps", "outFps", "srcFps", "inFps", "encFps", "sentFps", "recvFps", "decFps", "kbps", "targetKbps", "qp", "encMs", "jbMs", "lossPct", "rttMs"]) {
+    for (const key of ["capFps", "readFps", "outFps", "srcFps", "inFps", "encFps", "sentFps", "recvFps", "decFps",
+      "kbps", "targetKbps", "adjustedKbps", "appliedKbps", "qp", "encMs", "jbMs", "lossPct", "rttMs"]) {
       const value = median(values.map((entry) => entry[key]));
       if (value !== null) parts.push(`${key}~${format(key, value)}`);
     }

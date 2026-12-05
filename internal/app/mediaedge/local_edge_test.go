@@ -2,12 +2,76 @@ package mediaedge
 
 import (
 	"context"
+	"net"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
 )
+
+func TestLocalEdgeBindsLoopbackOnly(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	engine, err := NewEngine(EngineOptions{
+		IncludeLoopback: true,
+		PeerInterface:   func() string { return "piik-test-unavailable-interface" },
+	})
+	check(err)
+	t.Cleanup(func() { _ = engine.Close() })
+	source, err := engine.NewSource("vp8", 1, 1, nil)
+	check(err)
+	t.Cleanup(func() { _ = source.Close() })
+	edge, err := engine.NewEdge(source, EdgeOptions{ConnectionID: "local-preview", Local: true})
+	check(err)
+	if ip := edge.socket.mux.LocalAddr().(*net.UDPAddr).IP; !ip.Equal(net.IPv4(127, 0, 0, 1)) {
+		t.Fatalf("local edge bound to %v, want 127.0.0.1", ip)
+	}
+
+	const offerID = "local_loopback_1"
+	offer, err := edge.CreateLocalOffer(ctx, offerID, false)
+	check(err)
+	foundCandidate := false
+	for line := range strings.SplitSeq(offer.SDP, "\n") {
+		value, ok := strings.CutPrefix(strings.TrimSuffix(line, "\r"), "a=candidate:")
+		if !ok {
+			continue
+		}
+		foundCandidate = true
+		candidate, err := ice.UnmarshalCandidate(value)
+		if err != nil {
+			t.Fatalf("invalid ICE candidate %q: %v", value, err)
+		}
+		if ip := net.ParseIP(candidate.Address()); !ip.IsLoopback() || ip.To4() == nil {
+			t.Fatalf("ICE candidate address %q is outside IPv4 loopback", candidate.Address())
+		}
+	}
+	if !foundCandidate {
+		t.Fatal("local offer has no ICE candidates")
+	}
+
+	receiver := newReceiver(t)
+	t.Cleanup(func() { _ = receiver.Close() })
+	check(receiver.SetRemoteDescription(offer))
+	gathered := webrtc.GatheringCompletePromise(receiver)
+	_, err = (&Receiver{connection: receiver}).createAnswer()
+	check(err)
+	waitSignal(t, gathered, "answer ICE gathering")
+	check(edge.SetAnswer(*receiver.LocalDescription(), offerID))
+	for edge.State() != webrtc.PeerConnectionStateConnected {
+		if ctx.Err() != nil {
+			t.Fatalf("edge state = %s: %v", edge.State(), ctx.Err())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
 
 func TestLocalRestartRetainsMediaAndRejectsStaleAnswers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

@@ -94,7 +94,7 @@ func (engine *Engine) BeginPunch(connectionID string, source *Source, servers []
 	if err != nil || len(key) != 32 || connectionID == "" || len(connectionID) > 256 {
 		return nil, errors.New("invalid connection preparation")
 	}
-	bindAddress, err := engine.socketBindAddress(true)
+	bindAddress, err := engine.socketBindAddress(peerSocket)
 	if err != nil {
 		return nil, err
 	}
