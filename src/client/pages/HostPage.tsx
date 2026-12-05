@@ -212,13 +212,16 @@ import {
 import {
   automaticVideoCodecPreference,
   manualVideoCodecPreference,
+  supportsAv1Send,
   supportsH264Receive,
-  type BrowserVideoCodec,
+  videoCodecLabel,
+  type BrowserVideoCodecLabel,
   type BrowserVideoCodecMode,
   type BrowserVideoCodecPreference,
   VP8_ONLY_VIDEO_CODEC,
 } from "../webrtc/video-codec";
-import { preferredVideoCodecForTrack } from "../webrtc/video-codec-preflight";
+import { hostVideoCodecForTrack } from "../webrtc/video-codec-preflight";
+import type { NativeVideoCodec } from "../native/wire";
 import {
   hostActionErrorKey,
   hostServerErrorKey,
@@ -411,7 +414,8 @@ export function HostPage({
   const [videoCodecMode, setVideoCodecMode] =
     useState<BrowserVideoCodecMode>("auto");
   const [resolvedVideoCodec, setResolvedVideoCodec] =
-    useState<BrowserVideoCodec | null>(null);
+    useState<BrowserVideoCodecLabel | null>(null);
+  const [av1Sendable] = useState(supportsAv1Send);
   const shareGenerationRef = useRef<string | null>(null);
   const [phase, setPhase] = useState<HostPhase>("idle");
   const [signalStatus, setSignalStatus] =
@@ -863,7 +867,7 @@ export function HostPage({
   ): Promise<BrowserVideoCodecPreference> {
     codecProbeAbortRef.current?.abort();
     const mode = videoCodecModeRef.current;
-    if (mode !== "auto") {
+    if (mode === "vp8" || mode === "h264") {
       codecProbeAbortRef.current = null;
       return manualVideoCodecPreference(mode);
     }
@@ -871,14 +875,14 @@ export function HostPage({
     codecProbeAbortRef.current = controller;
     const track = stream.getVideoTracks()[0];
     try {
-      const codec = track
-        ? await preferredVideoCodecForTrack(
+      return track
+        ? await hostVideoCodecForTrack(
             track,
             qualitySettingsRef.current,
+            mode,
             controller.signal,
           )
-        : "vp8";
-      return automaticVideoCodecPreference(codec);
+        : automaticVideoCodecPreference("vp8");
     } finally {
       if (codecProbeAbortRef.current === controller) {
         codecProbeAbortRef.current = null;
@@ -1358,9 +1362,10 @@ export function HostPage({
     );
   }
 
-  function nativeCaptureCodec(client: NativeClient): BrowserVideoCodecMode {
+  // Native capture encodes H.264 or VP8 only; the AV1 mode keeps its Auto rule.
+  function nativeCaptureCodec(client: NativeClient): NativeVideoCodec | "auto" {
     if (nativeModeRef.current) return videoCodecRef.current.primary;
-    const mode = videoCodecModeRef.current;
+    const mode = videoCodecModeRef.current === "av1" ? "auto" : videoCodecModeRef.current;
     return mode === "auto" && client.health.nativeMedia.softwareVP8 && !supportsH264Receive() ? "vp8" : mode;
   }
 
@@ -1722,7 +1727,8 @@ export function HostPage({
     shareGeneration: string,
     captured: MediaStream,
   ): Promise<void> {
-    if (!launchedByClient || videoCodecRef.current.primary !== "h264" ||
+    // App ingress forwards H.264 only. An AV1 share keeps Browser direct edges.
+    if (!launchedByClient || videoCodecRef.current.primary !== "h264" || videoCodecRef.current.av1 ||
       !routePolicyRef.current.topologyOptimization) return;
     const client = nativeConnection.current;
     if (!client || !isCurrentShare(generation, shareGeneration)) return;
@@ -2460,7 +2466,10 @@ export function HostPage({
     }
   }
 
-  function browserVideoPool(): BrowserEncodingPool {
+  // The shared encoding pool carries H.264/VP8. AV1 shares start each direct
+  // edge on its ordinary sender instead of a carrier that waits for fallback.
+  function browserVideoPool(): BrowserEncodingPool | undefined {
+    if (videoCodecRef.current.av1) return undefined;
     return browserVideoPoolRef.current ??= new BrowserEncodingPool();
   }
 
@@ -3186,7 +3195,7 @@ export function HostPage({
       return;
     }
     if (captured || nativeModeRef.current) {
-      setResolvedVideoCodec(videoCodecRef.current.primary);
+      setResolvedVideoCodec(videoCodecLabel(videoCodecRef.current));
       if (!captured) setDetails(captureDetails(null, true, nativeSourceAudioRef.current));
     }
 
@@ -3398,7 +3407,7 @@ export function HostPage({
       setCommentary(false);
       discardPreparedHostChild();
       signalRef.current?.setAudioAvailable(audioAvailableRef.current);
-      setResolvedVideoCodec(videoCodecRef.current.primary);
+      setResolvedVideoCodec(videoCodecLabel(videoCodecRef.current));
       await replaceBrowserStream(captured, generation, token, [], true);
       if (!captured) failNativePreview(null, generation, shareGeneration);
     } catch (error) {
@@ -4421,14 +4430,16 @@ export function HostPage({
               <div className="lr-door-group">
                 <span className="lr-door-glyph"><Glyph name="puzzle" size={19} /><Cap k="host.advanced.codec" /></span>
                 <div className="lr-row-group" role="group" aria-label={t("host.advanced.codec")}>
-                  {(["vp8", "auto", "h264"] as const).map(mode => (
+                  {(["vp8", "auto", "h264", "av1"] as const).map(mode => (
                     <Chip key={mode} name="videoCodec" value={mode} selected={displayedVideoCodecMode === mode}
-                      disabled={phase === "starting" || phase === "live"}
+                      disabled={phase === "starting" || phase === "live" || (mode === "av1" && !av1Sendable)}
                       title={mode === "auto"
                         ? resolvedVideoCodec
                           ? `${t("host.advanced.codec.auto")} (${resolvedVideoCodec.toUpperCase()})`
                           : `${t("host.advanced.codec.auto")}\n${t("host.advanced.codec.autoHint")}`
-                        : `${mode.toUpperCase()}\n${t(mode === "vp8" ? "host.advanced.codec.vp8Hint" : "host.advanced.codec.h264Hint")}`}
+                        : `${mode.toUpperCase()}\n${t(mode === "vp8" ? "host.advanced.codec.vp8Hint"
+                          : mode === "h264" ? "host.advanced.codec.h264Hint"
+                            : av1Sendable ? "host.advanced.codec.av1Hint" : "host.advanced.codec.av1Unavailable")}`}
                       hint="hint-codec" onClick={() => changeVideoCodecMode(mode)}>
                       {mode === "auto" && !vis ? t("host.advanced.codec.auto") : mode.toUpperCase()}
                     </Chip>

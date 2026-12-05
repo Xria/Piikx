@@ -14,7 +14,7 @@ import { NativeCompatibilityError, NativeRequestError, type NativeClient } from 
 import { NativeClientConnection } from "../src/client/native/client-connection";
 import { androidAppIntent } from "../src/client/native/activation";
 import { defaultNativeCapturePath, nativeCaptureTargetKey } from "../src/client/native/capture-selection";
-import { manualVideoCodecPreference } from "../src/client/webrtc/video-codec";
+import { manualVideoCodecPreference, videoCodecLabel } from "../src/client/webrtc/video-codec";
 import { nativeAppDetected, type NativeSourceList } from "../src/client/components/living/CaptureSourcePicker";
 import { NativeMediaBridgeError } from "../src/client/native/media-bridge";
 import { InputRoute } from "../src/client/remote-control/input-route";
@@ -114,7 +114,7 @@ function fixture(launchedByClient = true, nativeConnected = true) {
 
     createRoom: vi.fn(async () => { throw new Error("must not create an empty room"); }),
     readPreferredRoomId: () => null, disposeResources: vi.fn(), ApiError,
-    NativeMediaBridge: vi.fn(function (_shareId: string, _client: unknown, _onFailed: () => void) { return bridge; }), manualVideoCodecPreference: vi.fn(manualVideoCodecPreference),
+    NativeMediaBridge: vi.fn(function (_shareId: string, _client: unknown, _onFailed: () => void) { return bridge; }), manualVideoCodecPreference: vi.fn(manualVideoCodecPreference), videoCodecLabel,
     phase: "live", qualitySettingsRef: ref<QualitySettings>(original), advancedQualityRef: ref<QualitySettings>(original),
     nativeActive: false, switchingSource: false, sourceSwitchState: null, shareVolume: { level: 1, muted: false },
     androidAppIntent: (action: unknown) => androidAppIntent(action, "Android"),

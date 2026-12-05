@@ -1,16 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  h264ProbeTarget,
-  h264ProbeSustainsTarget,
+  codecProbeTarget,
+  codecProbeSustainsTarget,
+  hostVideoCodecForTrack,
   preferredVideoCodecForTrack,
-  type H264ProbeSample,
+  type CodecProbeSample,
 } from "../src/client/webrtc/video-codec-preflight.ts";
 import { QUALITY_PROFILES } from "../src/client/media/quality.ts";
 
 function sample(
-  overrides: Partial<H264ProbeSample> = {},
-): H264ProbeSample {
+  overrides: Partial<CodecProbeSample> = {},
+): CodecProbeSample {
   return {
     outboundId: "outbound",
     sourceId: "source",
@@ -21,14 +22,15 @@ function sample(
     encodedFramesPerSecond: 30,
     sourceFramesPerSecond: 30,
     qualityLimitationReason: "none",
+    powerEfficientEncoder: null,
     ...overrides,
   };
 }
 
-describe("H264 sender preflight", () => {
+describe("codec sender preflight", () => {
   it("uses the selected target cadence instead of captured-content cadence", () => {
     expect(
-      h264ProbeTarget(
+      codecProbeTarget(
         { width: 2_560, height: 1_440, frameRate: 1 },
         QUALITY_PROFILES["1080p30"],
       ),
@@ -43,7 +45,7 @@ describe("H264 sender preflight", () => {
       sourceFrames: 40,
     });
 
-    expect(h264ProbeSustainsTarget(baseline, current, 30)).toBe(true);
+    expect(codecProbeSustainsTarget(baseline, current, 30)).toBe(true);
   });
 
   it("rejects sustained encoder frame dropping", () => {
@@ -56,14 +58,14 @@ describe("H264 sender preflight", () => {
       sourceFramesPerSecond: 30,
     });
 
-    expect(h264ProbeSustainsTarget(baseline, current, 30)).toBe(false);
+    expect(codecProbeSustainsTarget(baseline, current, 30)).toBe(false);
   });
 
   it("requires real progress even when one frame is within the cadence tolerance", () => {
     for (const [source, encoded, expected] of [[0, 0, false], [1, 0, false], [0, 1, false], [1, 1, true]] as const) {
-      expect(h264ProbeSustainsTarget(sample(), sample({ timestamp: 2_000,
+      expect(codecProbeSustainsTarget(sample(), sample({ timestamp: 2_000,
         sourceFrames: 10 + source, framesEncoded: 10 + encoded }), 1)).toBe(expected);
-      expect(h264ProbeSustainsTarget(sample(), sample({ timestamp: 2_000,
+      expect(codecProbeSustainsTarget(sample(), sample({ timestamp: 2_000,
         sourceFrames: null, framesEncoded: null,
         sourceFramesPerSecond: source, encodedFramesPerSecond: encoded }), 1)).toBe(expected);
     }
@@ -77,14 +79,14 @@ describe("H264 sender preflight", () => {
       sourceFrames: 20,
     });
 
-    expect(h264ProbeSustainsTarget(baseline, current, 30)).toBeNull();
+    expect(codecProbeSustainsTarget(baseline, current, 30)).toBeNull();
   });
 
   it("rejects CPU-limited or identity-mismatched samples", () => {
     const baseline = sample();
 
     expect(
-      h264ProbeSustainsTarget(
+      codecProbeSustainsTarget(
         baseline,
         sample({
           timestamp: 2_000,
@@ -96,7 +98,7 @@ describe("H264 sender preflight", () => {
       ),
     ).toBe(false);
     expect(
-      h264ProbeSustainsTarget(
+      codecProbeSustainsTarget(
         baseline,
         sample({
           outboundId: "replacement",
@@ -113,7 +115,7 @@ describe("H264 sender preflight", () => {
     const baseline = sample({ framesEncoded: null, sourceFrames: null });
 
     expect(
-      h264ProbeSustainsTarget(
+      codecProbeSustainsTarget(
         baseline,
         sample({
           timestamp: 2_000,
@@ -126,7 +128,7 @@ describe("H264 sender preflight", () => {
       ),
     ).toBe(true);
     expect(
-      h264ProbeSustainsTarget(
+      codecProbeSustainsTarget(
         baseline,
         sample({
           timestamp: 2_000,
@@ -139,7 +141,7 @@ describe("H264 sender preflight", () => {
       ),
     ).toBe(false);
     expect(
-      h264ProbeSustainsTarget(
+      codecProbeSustainsTarget(
         baseline,
         sample({
           timestamp: 1_500,
@@ -153,9 +155,23 @@ describe("H264 sender preflight", () => {
     ).toBeNull();
   });
 
+  it("requires a power-efficient encoder only when asked, without trusting the field alone", () => {
+    const current = (powerEfficientEncoder: boolean | null, framesEncoded = 40) =>
+      sample({ timestamp: 2_000, framesEncoded, sourceFrames: 40, powerEfficientEncoder });
+    expect(codecProbeSustainsTarget(sample(), current(null), 30)).toBe(true);
+    expect(codecProbeSustainsTarget(sample(), current(true), 30, true)).toBe(true);
+    expect(codecProbeSustainsTarget(sample(), current(false), 30, true)).toBe(false);
+    expect(codecProbeSustainsTarget(sample(), current(null), 30, true)).toBe(false);
+    expect(codecProbeSustainsTarget(sample(), current(true, 22), 30, true)).toBe(false);
+    expect(codecProbeSustainsTarget(sample(), sample({ timestamp: 1_200, powerEfficientEncoder: false }), 30, true))
+      .toBe(false);
+    expect(codecProbeSustainsTarget(sample(), sample({ timestamp: 2_000, framesEncoded: 40, sourceFrames: 40,
+      codec: "video/AV1" }), 30)).toBe(false);
+  });
+
   it("rejects a probe source that does not reach the selected cadence", () => {
     expect(
-      h264ProbeSustainsTarget(
+      codecProbeSustainsTarget(
         sample(),
         sample({
           timestamp: 2_000,
@@ -176,7 +192,8 @@ describe("codec probe lifetime", () => {
     vi.useRealTimers();
   });
 
-  function fixture(blocked = "", failReceiver = false, linkSource = true) {
+  function fixture(blocked = "", failReceiver = false, linkSource = true,
+    av1: { prescreen: boolean; powerEfficient: boolean } | null = null) {
     vi.useFakeTimers();
     vi.stubGlobal("window", globalThis);
     let resolve!: () => void;
@@ -190,8 +207,14 @@ describe("codec probe lifetime", () => {
     }));
     vi.stubGlobal("document", { createElement });
     vi.stubGlobal("RTCRtpSender", {
-      getCapabilities: () => ({ codecs: [{ mimeType: "video/H264", clockRate: 90_000 }] }),
+      getCapabilities: () => ({ codecs: [
+        { mimeType: "video/H264", clockRate: 90_000 },
+        ...(av1 ? [{ mimeType: "video/AV1", clockRate: 90_000, sdpFmtpLine: "profile=0" }] : []),
+      ] }),
     });
+    const encodingInfo = vi.fn(async () => ({ supported: true, smooth: true, powerEfficient: !!av1?.prescreen }));
+    vi.stubGlobal("navigator", { mediaCapabilities: { encodingInfo } });
+    const probed: string[] = [];
     const connections: Connection[] = [];
     class Connection {
       constructor() {
@@ -206,8 +229,12 @@ describe("codec probe lifetime", () => {
       async createOffer() { await wait("offer"); return this.localDescription; }
       async createAnswer() { return { type: "answer", sdp: "fixture" }; }
       addTransceiver() {
+        let mimeType = "video/H264";
         return {
-          setCodecPreferences() {},
+          setCodecPreferences(codecs: RTCRtpCodec[]) {
+            mimeType = codecs[0]!.mimeType;
+            probed.push(mimeType);
+          },
           sender: {
             track,
             getParameters: () => ({ encodings: [{}] }),
@@ -218,8 +245,9 @@ describe("codec probe lifetime", () => {
               const frames = timestamp * 30 / 1_000;
               return new Map([
                 ["out", { id: "out", type: "outbound-rtp", kind: "video", timestamp,
-                  codecId: "codec", mediaSourceId: linkSource ? "source" : undefined, framesEncoded: frames }],
-                ["codec", { type: "codec", mimeType: "video/H264" }],
+                  codecId: "codec", mediaSourceId: linkSource ? "source" : undefined, framesEncoded: frames,
+                  powerEfficientEncoder: mimeType === "video/AV1" ? av1?.powerEfficient : true }],
+                ["codec", { type: "codec", mimeType }],
                 ["source", { id: "source", type: "media-source", kind: "video", frames }],
               ]);
             },
@@ -230,7 +258,7 @@ describe("codec probe lifetime", () => {
     vi.stubGlobal("RTCPeerConnection", Connection);
     return {
       source: source as unknown as MediaStreamTrack,
-      track, connections, createElement, pending,
+      track, connections, createElement, pending, encodingInfo, probed,
     };
   }
 
@@ -296,5 +324,39 @@ describe("codec probe lifetime", () => {
     expect(f.track.stop).toHaveBeenCalledOnce();
     expect(f.source.stop).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    [false, false, false, ["video/H264"]],
+    [true, false, false, ["video/AV1", "video/H264"]],
+    [true, true, true, ["video/AV1", "video/H264"]],
+  ] as const)("adds Auto AV1 only for a proved power-efficient sender (screen %s, hardware %s)",
+    async (prescreen, powerEfficient, expected, probed) => {
+      const f = fixture("", false, true, { prescreen, powerEfficient });
+      const run = hostVideoCodecForTrack(f.source, QUALITY_PROFILES["1080p30"], "auto");
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(run).resolves.toEqual({ primary: "h264", vp8Fallback: true, av1: expected });
+      expect(f.probed).toEqual(probed);
+      expect(f.createElement).toHaveBeenCalledTimes(probed.length);
+      expect(f.track.stop).toHaveBeenCalledTimes(probed.length);
+      expect(f.connections.every((connection) => connection.close.mock.calls.length === 1)).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+  it("lets the AV1 mode prefer AV1 without the hardware probe", async () => {
+    const f = fixture("", false, true, { prescreen: false, powerEfficient: false });
+    const run = hostVideoCodecForTrack(f.source, QUALITY_PROFILES["1080p30"], "av1");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(run).resolves.toEqual({ primary: "h264", vp8Fallback: true, av1: true });
+    expect(f.encodingInfo).not.toHaveBeenCalled();
+    expect(f.probed).toEqual(["video/H264"]);
+  });
+
+  it("keeps the compatible codec when this Browser cannot send AV1", async () => {
+    const f = fixture();
+    const run = hostVideoCodecForTrack(f.source, QUALITY_PROFILES["1080p30"], "av1");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(run).resolves.toEqual({ primary: "h264", vp8Fallback: true, av1: false });
+    expect(f.encodingInfo).not.toHaveBeenCalled();
   });
 });

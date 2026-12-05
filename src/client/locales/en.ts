@@ -763,6 +763,8 @@ export const en: Record<CopyKey, string> = {
   "host.advanced.codec.autoHint": "Pick automatically",
   "host.advanced.codec.vp8Hint": "Compatibility first",
   "host.advanced.codec.h264Hint": "Hardware first",
+  "host.advanced.codec.av1Hint": "AV1 first for direct viewers",
+  "host.advanced.codec.av1Unavailable": "This browser can't encode AV1",
 
   "host.details": "Connection details",
   "host.details.show": "Show connection details",
@@ -927,7 +929,7 @@ export const en: Record<CopyKey, string> = {
   "host.notice.sfuRecovering": "Server forwarding source switch failed; restoring viewer connections",
   "host.password.inputPlaceholder": "Enter password",
 
-  "stats.warn.codec": "Video codec is {codec}; expected H264 or VP8",
+  "stats.warn.codec": "Video codec is {codec}; expected H264, VP8 or AV1",
   "stats.warn.audioCodec": "Audio codec is {codec}; expected Opus",
 
   "viewer.msg.joinUnavailable": "Cannot join the room right now",

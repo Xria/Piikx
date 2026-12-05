@@ -1,7 +1,8 @@
 import { expect, it, vi } from "vitest";
 import {
-  applyH264ProbeCodec, applyVideoCodecPreference, automaticVideoCodecPreference,
-  normalizeVideoOfferSdp, requireReceivingVideo, supportsH264Receive, VideoReceiveRejectedError,
+  applyProbeCodec, applyVideoCodecPreference, automaticVideoCodecPreference, manualVideoCodecPreference,
+  normalizeVideoOfferSdp, requireReceivingVideo, supportsAv1Send, supportsH264Receive, videoCodecLabel,
+  VideoReceiveRejectedError,
 } from "../src/client/webrtc/video-codec";
 
 it("checks H264 receive capability independently of sender support", () => {
@@ -84,11 +85,49 @@ it("offers H264 High before Main and the Baseline family, keeping VP8 fallback a
     const applied: RTCRtpCodec[][] = [];
     const transceiver = { setCodecPreferences: (codecs: RTCRtpCodec[]) => { applied.push(codecs); } } as unknown as RTCRtpTransceiver;
     expect(applyVideoCodecPreference(transceiver, automaticVideoCodecPreference("h264"))).toBe(true);
-    expect(applyH264ProbeCodec(transceiver)).toBe(true);
+    expect(applyProbeCodec(transceiver, "h264")).toBe(true);
     const profiles = (codecs: RTCRtpCodec[]) => codecs.map(({ mimeType, sdpFmtpLine }) =>
       /profile-level-id=(\w+)/.exec(sdpFmtpLine ?? "")?.[1] ?? mimeType);
     expect(profiles(applied[0]!)).toEqual(["640c1f", "64001f", "4d001f", "42001f", "42e01f", "video/VP8", "video/rtx"]);
     expect(profiles(applied[1]!)).toEqual(["640c1f", "64001f", "4d001f", "42001f", "42e01f", "video/rtx"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("offers AV1 Main before the compatible codec only for an AV1 preference", () => {
+  const capabilities: RTCRtpCodec[] = [
+    { mimeType: "video/VP8", clockRate: 90000 },
+    { mimeType: "video/AV1", clockRate: 90000, sdpFmtpLine: "level-idx=5;profile=1;tier=0" },
+    { mimeType: "video/H264", clockRate: 90000, sdpFmtpLine: "packetization-mode=1;profile-level-id=64001f" },
+    { mimeType: "video/AV1", clockRate: 90000, sdpFmtpLine: "level-idx=5;profile=0;tier=0" },
+    { mimeType: "video/AV1", clockRate: 90000 },
+    { mimeType: "video/rtx", clockRate: 90000 },
+  ];
+  vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: capabilities, headerExtensions: [] }) });
+  try {
+    const applied: RTCRtpCodec[][] = [];
+    const transceiver = { setCodecPreferences: (codecs: RTCRtpCodec[]) => { applied.push(codecs); } } as unknown as RTCRtpTransceiver;
+    const names = (codecs: RTCRtpCodec[]) => codecs.map(({ mimeType, sdpFmtpLine }) =>
+      `${mimeType}${/profile=(\d)/.exec(sdpFmtpLine ?? "")?.[1] ?? ""}`);
+    expect(supportsAv1Send()).toBe(true);
+    expect(applyVideoCodecPreference(transceiver, automaticVideoCodecPreference("h264", true))).toBe(true);
+    expect(applyVideoCodecPreference(transceiver, automaticVideoCodecPreference("h264"))).toBe(true);
+    expect(applyVideoCodecPreference(transceiver, automaticVideoCodecPreference("vp8", true))).toBe(true);
+    expect(applyProbeCodec(transceiver, "av1")).toBe(true);
+    expect(names(applied[0]!)).toEqual(["video/AV10", "video/AV1", "video/H264", "video/VP8", "video/rtx"]);
+    expect(names(applied[1]!)).toEqual(["video/H264", "video/VP8", "video/rtx"]);
+    expect(names(applied[2]!)).toEqual(["video/AV10", "video/AV1", "video/VP8", "video/rtx"]);
+    expect(names(applied[3]!)).toEqual(["video/AV10", "video/AV1", "video/rtx"]);
+    expect(videoCodecLabel(automaticVideoCodecPreference("h264", true))).toBe("av1");
+    expect(videoCodecLabel(manualVideoCodecPreference("vp8"))).toBe("vp8");
+
+    // Without an AV1 Main sender the same preference still offers the compatible codec.
+    capabilities.splice(3, 2);
+    expect(supportsAv1Send()).toBe(false);
+    expect(applyProbeCodec(transceiver, "av1")).toBe(false);
+    expect(applyVideoCodecPreference(transceiver, automaticVideoCodecPreference("h264", true))).toBe(true);
+    expect(names(applied.at(-1)!)).toEqual(["video/H264", "video/VP8", "video/rtx"]);
   } finally {
     vi.unstubAllGlobals();
   }

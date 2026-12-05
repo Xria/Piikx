@@ -261,8 +261,8 @@ claims that every Browser, game, or network already meets them.
 
 ## Codec Decision
 
-The pre-share Browser selector is `VP8 | Auto | H264`, defaults to Auto, and is
-locked while sharing. It is local UI state and is not persisted or carried as a
+The pre-share Browser selector is `VP8 | Auto | H264 | AV1`, defaults to Auto,
+and is locked while sharing. It is local UI state and is not persisted or carried as a
 room quality setting.
 
 Auto uses one bounded actual-sender probe rather than a capability or device
@@ -272,6 +272,20 @@ The probe deadline covers setup, negotiation and statistics; cancellation retire
 its resources even when a Browser operation remains pending. The result stays
 fixed for the current share and is reconsidered for a new share.
 ADR-0007 owns probe and negotiation mechanics.
+
+AV1 Main is an additional preference for Host Browser direct edges only, under
+[private ADR-P0003](../private/adr/p0003-browser-direct-av1.zh-CN.md). Auto adds
+it only when a separate bounded AV1 probe on the actual sender sustains the
+target cadence and reports a power-efficient encoder; MediaCapabilities may only
+skip that probe. The AV1 choice adds it whenever the Browser can send AV1 Main.
+Both resolve the compatible H.264/VP8 codec as Auto does and list AV1 before it
+in the same offer. A Viewer that cannot decode AV1, App native receivers, Browser
+relay children, SFU publication and native senders use the compatible codec. An
+AV1 share keeps Browser direct edges on ordinary senders, without App ingress
+or the shared H.264/VP8 encoding pool. Chromium disables
+WebRTC AV1 hardware encoding on Windows by default, so Windows Chrome normally
+fails the Auto requirement and encodes the AV1 choice in software; other
+Chromium-based Browsers need their own check.
 
 Codec selection preserves the negotiated repair stream associated with the
 selected primary codec. Native and SFU receivers use Pion for RTX deencapsulation
@@ -283,7 +297,8 @@ The Browser chooses the concrete encoder implementation. A reported H.264 codec
 does not by itself prove hardware acceleration, and Web content cannot select a
 specific MFT, NVENC, AMF, or QSV implementation.
 
-Windows native capture uses the same VP8/Auto/H264 controls. H264 selects the
+Windows native capture uses the same VP8/Auto/H264 controls and treats the
+AV1 choice as Auto. H264 selects the
 hardware path and VP8 the bundled libvpx encoder. Before the first Native Auto
 capture, the selecting page requests VP8 if Native advertises VP8 and its Browser
 receiver does not advertise H264. Manual selection and an active source's actual

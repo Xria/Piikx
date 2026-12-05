@@ -4,9 +4,12 @@ import {
   type QualityProfile,
 } from "../media/quality";
 import {
-  applyH264ProbeCodec,
+  applyProbeCodec,
+  automaticVideoCodecPreference,
   normalizeVideoOfferSdp,
+  supportsAv1Send,
   type BrowserVideoCodec,
+  type BrowserVideoCodecPreference,
 } from "./video-codec";
 import { addRemoteIceCandidate } from "./nat-prediction";
 import { mediaSourceRecord } from "./stats";
@@ -16,18 +19,25 @@ const PREFLIGHT_POLL_MS = 100;
 const PREFLIGHT_WARMUP_MS = 500;
 const PREFLIGHT_MEASUREMENT_MS = 1_000;
 
-export interface H264ProbeTarget {
+type ProbeCodec = "h264" | "av1";
+
+const PROBE_MIME_TYPES: Readonly<Record<ProbeCodec, string>> = {
+  h264: "video/h264",
+  av1: "video/av1",
+};
+
+export interface CodecProbeTarget {
   width: number;
   height: number;
   frameRate: number;
 }
 
-interface H264ProbeTrack {
+interface ProbeTrack {
   track: MediaStreamTrack;
   stop: () => void;
 }
 
-export interface H264ProbeSample {
+export interface CodecProbeSample {
   outboundId: string;
   sourceId: string;
   timestamp: number;
@@ -37,6 +47,7 @@ export interface H264ProbeSample {
   encodedFramesPerSecond: number | null;
   sourceFramesPerSecond: number | null;
   qualityLimitationReason: string | null;
+  powerEfficientEncoder: boolean | null;
 }
 
 type StatsRecord = RTCStats & Record<string, unknown>;
@@ -51,10 +62,10 @@ function evenDimension(value: number, ceiling: number): number {
   return Math.min(ceiling, Math.max(2, Math.round(value / 2) * 2));
 }
 
-export function h264ProbeTarget(
+export function codecProbeTarget(
   settings: MediaTrackSettings,
   profile: QualityProfile,
-): H264ProbeTarget {
+): CodecProbeTarget {
   const ceiling = profile.resolution;
   const sourceWidth = positiveNumber(settings.width, ceiling.width);
   const sourceHeight = positiveNumber(settings.height, ceiling.height);
@@ -72,7 +83,7 @@ export function h264ProbeTarget(
 
 function drawProbeFrame(
   context: CanvasRenderingContext2D,
-  target: H264ProbeTarget,
+  target: CodecProbeTarget,
   frame: number,
 ): void {
   const columns = 24;
@@ -103,14 +114,12 @@ function drawProbeFrame(
   );
 }
 
-function createH264ProbeTrack(
-  source: MediaStreamTrack,
-  profile: QualityProfile,
-): H264ProbeTrack | null {
+function createProbeTrack(
+  target: CodecProbeTarget,
+): ProbeTrack | null {
   if (typeof document === "undefined") {
     return null;
   }
-  const target = h264ProbeTarget(source.getSettings(), profile);
   const canvas = document.createElement("canvas");
   canvas.width = target.width;
   canvas.height = target.height;
@@ -157,7 +166,10 @@ function recordById(
   return (report.get(id) as StatsRecord | undefined) ?? null;
 }
 
-function readH264ProbeSample(report: RTCStatsReport): H264ProbeSample | null {
+function readProbeSample(
+  report: RTCStatsReport,
+  codecName: ProbeCodec,
+): CodecProbeSample | null {
   const candidates: StatsRecord[] = [];
   report.forEach((raw) => {
     const record = raw as StatsRecord;
@@ -180,7 +192,7 @@ function readH264ProbeSample(report: RTCStatsReport): H264ProbeSample | null {
   if (
     codec?.type !== "codec" ||
     source?.type !== "media-source" ||
-    mimeType?.toLowerCase() !== "video/h264"
+    mimeType?.toLowerCase() !== PROBE_MIME_TYPES[codecName]
   ) {
     return null;
   }
@@ -194,6 +206,8 @@ function readH264ProbeSample(report: RTCStatsReport): H264ProbeSample | null {
     encodedFramesPerSecond: finiteNumber(outbound.framesPerSecond),
     sourceFramesPerSecond: finiteNumber(source.framesPerSecond),
     qualityLimitationReason: stringValue(outbound.qualityLimitationReason),
+    powerEfficientEncoder: typeof outbound.powerEfficientEncoder === "boolean"
+      ? outbound.powerEfficientEncoder : null,
   };
 }
 
@@ -204,17 +218,21 @@ function allowedFrameLag(targetFrameRate: number): number {
   );
 }
 
-export function h264ProbeSustainsTarget(
-  baseline: H264ProbeSample,
-  current: H264ProbeSample,
+/** A required power-efficient encoder is read from the current sender sample;
+ * the Browser exposes it only while this document is capturing. */
+export function codecProbeSustainsTarget(
+  baseline: CodecProbeSample,
+  current: CodecProbeSample,
   targetFrameRate: number,
+  requirePowerEfficient = false,
 ): boolean | null {
   if (
     baseline.outboundId !== current.outboundId ||
     baseline.sourceId !== current.sourceId ||
     current.timestamp <= baseline.timestamp ||
-    current.codec.toLowerCase() !== "video/h264" ||
-    current.qualityLimitationReason === "cpu"
+    current.codec.toLowerCase() !== baseline.codec.toLowerCase() ||
+    current.qualityLimitationReason === "cpu" ||
+    (requirePowerEfficient && current.powerEfficientEncoder !== true)
   ) {
     return false;
   }
@@ -257,8 +275,8 @@ export function h264ProbeSustainsTarget(
 }
 
 function hasProbeWindow(
-  baseline: H264ProbeSample,
-  current: H264ProbeSample,
+  baseline: CodecProbeSample,
+  current: CodecProbeSample,
 ): boolean {
   if (
     baseline.outboundId !== current.outboundId ||
@@ -270,12 +288,39 @@ function hasProbeWindow(
   return current.timestamp - baseline.timestamp >= PREFLIGHT_WARMUP_MS;
 }
 
-async function runH264Probe(
-  track: MediaStreamTrack,
+// MediaCapabilities only screens out a Browser that reports no power-efficient
+// AV1 WebRTC encoder. Admission still needs the actual sender's statistics.
+async function reportsPowerEfficientAv1(
+  target: CodecProbeTarget,
   profile: QualityProfile,
+): Promise<boolean> {
+  const capabilities = typeof navigator === "undefined" ? undefined : navigator.mediaCapabilities;
+  if (typeof capabilities?.encodingInfo !== "function") return false;
+  try {
+    const info = await capabilities.encodingInfo({
+      type: "webrtc",
+      video: {
+        contentType: "video/AV1",
+        width: target.width,
+        height: target.height,
+        bitrate: profile.maxBitrate,
+        framerate: target.frameRate,
+      },
+    });
+    return info.supported && info.powerEfficient;
+  } catch {
+    return false;
+  }
+}
+
+async function runCodecProbe(
+  target: CodecProbeTarget,
+  profile: QualityProfile,
+  codecName: ProbeCodec,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  const senderConnection = new RTCPeerConnection({ iceServers: [] });
+  let probe: ProbeTrack | null = null;
+  let sender: RTCPeerConnection | undefined;
   let receiver: RTCPeerConnection | undefined;
   let pollTimer: number | undefined;
   let stopReason: Error | undefined;
@@ -300,6 +345,18 @@ async function runH264Probe(
   );
   signal?.addEventListener("abort", abort, { once: true });
   try {
+    if (
+      codecName === "av1" &&
+      !(await wait(() => reportsPowerEfficientAv1(target, profile)))
+    ) {
+      return false;
+    }
+    probe = createProbeTrack(target);
+    if (!probe) {
+      return false;
+    }
+    const track = probe.track;
+    const senderConnection = sender = new RTCPeerConnection({ iceServers: [] });
     const receiverConnection = receiver = new RTCPeerConnection({ iceServers: [] });
     // This in-process probe can start encoding as soon as one local pair works;
     // gathering every candidate must not extend the codec decision.
@@ -337,7 +394,7 @@ async function runH264Probe(
     const transceiver = senderConnection.addTransceiver(track, {
       direction: "sendonly",
     });
-    if (!applyH264ProbeCodec(transceiver)) {
+    if (!applyProbeCodec(transceiver, codecName)) {
       return false;
     }
     await wait(() => configureVideoSender(
@@ -367,14 +424,15 @@ async function runH264Probe(
       ),
     ));
 
-    let warmupBaseline: H264ProbeSample | null = null;
-    let measurementBaseline: H264ProbeSample | null = null;
+    let warmupBaseline: CodecProbeSample | null = null;
+    let measurementBaseline: CodecProbeSample | null = null;
     for (;;) {
       if (signal?.aborted || track.readyState === "ended" || iceFailed) {
         return false;
       }
-      const sample = readH264ProbeSample(
+      const sample = readProbeSample(
         await wait(() => transceiver.sender.getStats()),
+        codecName,
       );
       if (sample) {
         warmupBaseline ??= sample;
@@ -385,10 +443,11 @@ async function runH264Probe(
         ) {
           measurementBaseline = sample;
         } else if (measurementBaseline && sample !== measurementBaseline) {
-          const result = h264ProbeSustainsTarget(
+          const result = codecProbeSustainsTarget(
             measurementBaseline,
             sample,
             profile.maxFramerate,
+            codecName === "av1",
           );
           if (result !== null) {
             return result;
@@ -403,8 +462,27 @@ async function runH264Probe(
     window.clearTimeout(timer);
     window.clearTimeout(pollTimer);
     signal?.removeEventListener("abort", abort);
-    senderConnection.close();
+    sender?.close();
     receiver?.close();
+    probe?.stop();
+  }
+}
+
+async function probeCodec(
+  track: MediaStreamTrack,
+  profile: QualityProfile,
+  codecName: ProbeCodec,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (signal?.aborted || track.kind !== "video" || track.readyState === "ended") {
+    return false;
+  }
+  try {
+    return await runCodecProbe(
+      codecProbeTarget(track.getSettings(), profile), profile, codecName, signal,
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -413,18 +491,23 @@ export async function preferredVideoCodecForTrack(
   profile: QualityProfile,
   signal?: AbortSignal,
 ): Promise<BrowserVideoCodec> {
-  if (signal?.aborted || track.kind !== "video" || track.readyState === "ended") {
-    return "vp8";
-  }
-  let probe: H264ProbeTrack | null = null;
-  try {
-    probe = createH264ProbeTrack(track, profile);
-    return probe && (await runH264Probe(probe.track, profile, signal))
-      ? "h264"
-      : "vp8";
-  } catch {
-    return "vp8";
-  } finally {
-    probe?.stop();
-  }
+  return (await probeCodec(track, profile, "h264", signal)) ? "h264" : "vp8";
+}
+
+/** Auto adds AV1 only for a proved power-efficient sender; the AV1 mode adds
+ * it whenever this Browser can send AV1 Main. Both keep the compatible codec
+ * for App, relay, SFU and Viewers that do not negotiate AV1. */
+export async function hostVideoCodecForTrack(
+  track: MediaStreamTrack,
+  profile: QualityProfile,
+  mode: "auto" | "av1",
+  signal?: AbortSignal,
+): Promise<BrowserVideoCodecPreference> {
+  const av1 = mode === "av1"
+    ? supportsAv1Send()
+    : supportsAv1Send() && (await probeCodec(track, profile, "av1", signal));
+  return automaticVideoCodecPreference(
+    await preferredVideoCodecForTrack(track, profile, signal),
+    av1,
+  );
 }

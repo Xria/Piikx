@@ -360,7 +360,7 @@ the [native P2P interface setting](./network.md#windows-app-and-clash-tun).
 <details>
 <summary>Windows Hosts · Check which video codec is in use</summary>
 
-If all Viewers are affected, check **Connection details → Video codec** on the Host. Windows Auto may select VP8 when H264 is unavailable, its check is incomplete or it cannot sustain the frame rate. Software encoding competes with the game for CPU time. For Browser capture, follow the [graphics checks](#h264-sharing-fails-on-windows) or compare App window/screen capture. Keep Auto or VP8 if the H264 check fails.
+If all Viewers are affected, check **Connection details → Video codec** on the Host. Windows Auto may select VP8 when H264 is unavailable, its check is incomplete or it cannot sustain the frame rate. Software encoding competes with the game for CPU time. For Browser capture, follow the [graphics checks](#h264-sharing-fails-on-windows) or compare App window/screen capture. Keep Auto or VP8 if the H264 check fails. With AV1 selected manually, Chrome and similar Browsers on Windows usually encode AV1 in software and use much more CPU; switch back to Auto if playback stutters.
 
 </details>
 
