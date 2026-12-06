@@ -204,7 +204,8 @@ class VideoEncoder {
                                     bool force_key_frame,
                                     EncoderClock::time_point deadline =
                                         EncoderClock::time_point::max()) = 0;
-  virtual void SetBitrate(UINT32 bitrate) = 0;
+  // Returns the bitrate configured on the active encoder.
+  virtual UINT32 SetBitrate(UINT32 bitrate) = 0;
   virtual const std::string& ImplementationName() const { return name; }
   const OutputKind kind;
   const std::string name;
@@ -220,7 +221,7 @@ class LiveEncoder final : public VideoEncoder {
   LiveEncoder(const LiveEncoder&) = delete;
   LiveEncoder& operator=(const LiveEncoder&) = delete;
 
-  void SetBitrate(UINT32 bitrate) override;
+  UINT32 SetBitrate(UINT32 bitrate) override;
   EncodedAccessUnit Encode(
       ID3D11Texture2D* texture, UINT64 timestamp100ns, bool force_key_frame,
       EncoderClock::time_point deadline = EncoderClock::time_point::max()) override;

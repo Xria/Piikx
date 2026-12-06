@@ -1,6 +1,7 @@
 #include "adaptive_encoder.h"
 #include "capture_geometry.h"
 #include "capture_output.h"
+#include "video_bounds.h"
 
 #include <algorithm>
 #include <atomic>
@@ -192,6 +193,18 @@ struct HardwareBitrateStats {
   std::atomic<UINT32> applied_bitrate_bps{0};
 };
 
+UINT32 H264BitrateForCadence(UINT64 bitrate, UINT32 configured_fps,
+    double requested_fps, UINT32 ceiling) {
+  // Like Chromium's MFT adapter, compensate for the fixed encoder cadence.
+  // Cap compensation at 25% and the share ceiling to bound the target on
+  // resume. Sustained low cadence may use less of its budget.
+  const double fps = requested_fps > 0 ? requested_fps : configured_fps;
+  const double ratio = std::min(configured_fps / fps, 1.25);
+  const UINT32 limit = std::min<UINT32>(ceiling, kMaxVideoBitrate);
+  return static_cast<UINT32>(std::clamp(static_cast<double>(bitrate) * ratio,
+      1.0, static_cast<double>(limit)));
+}
+
 class HardwareEncoder final : public webrtc::VideoEncoder {
  public:
   HardwareEncoder(const webrtc::Environment& env, VideoProfile ceiling,
@@ -223,21 +236,22 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
       profile_.width = config->width;
       profile_.height = config->height;
       profile_.frame_rate = config->maxFramerate;
-      profile_.bit_rate = config->startBitrate * 1000;
+      profile_.bit_rate = H264BitrateForCadence(UINT64{config->startBitrate} * 1000,
+          profile_.frame_rate, profile_.frame_rate, ceiling_.bit_rate);
+      applied_bitrate_ = profile_.bit_rate;
       if (initial_ && profile_.width == ceiling_.width &&
           profile_.height == ceiling_.height && profile_.frame_rate == ceiling_.frame_rate) {
         encoder_ = std::move(initial_);
-        encoder_->SetBitrate(profile_.bit_rate);
+        applied_bitrate_ = encoder_->SetBitrate(profile_.bit_rate);
       } else {
         initial_.reset();
         encoder_ = create_(profile_);
       }
       if (!encoder_ || encoder_->kind != OutputKind::h264)
         Fail("adaptive-h264-create", "The native H264 encoder is unavailable");
-      applied_bitrate_ = profile_.bit_rate;
       if (bitrate_stats_) {
         bitrate_stats_->adjusted_bitrate_bps.store(profile_.bit_rate, std::memory_order_relaxed);
-        bitrate_stats_->applied_bitrate_bps.store(profile_.bit_rate, std::memory_order_relaxed);
+        bitrate_stats_->applied_bitrate_bps.store(applied_bitrate_, std::memory_order_relaxed);
       }
       return WEBRTC_VIDEO_CODEC_OK;
     } catch (...) {
@@ -282,18 +296,12 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
         paused_ = true;
         return;
       }
-      const double fps = rates.framerate_fps > 0 ? rates.framerate_fps : profile_.frame_rate;
-      // Chromium M152 MF compensates bitrate when requested FPS differs from configured FPS.
-      const double adjusted = static_cast<double>(bitrate) * profile_.frame_rate / fps;
-      if (!std::isfinite(adjusted) || adjusted < 1 ||
-          adjusted > std::numeric_limits<UINT32>::max())
-        Fail("adaptive-h264-rates", "H264 rate compensation overflowed");
-      const auto next = static_cast<UINT32>(adjusted);
+      const auto next = H264BitrateForCadence(bitrate, profile_.frame_rate,
+          rates.framerate_fps, ceiling_.bit_rate);
       if (next != applied_bitrate_) {
-        encoder_->SetBitrate(next);
-        applied_bitrate_ = next;
+        applied_bitrate_ = encoder_->SetBitrate(next);
         if (bitrate_stats_)
-          bitrate_stats_->applied_bitrate_bps.store(next, std::memory_order_relaxed);
+          bitrate_stats_->applied_bitrate_bps.store(applied_bitrate_, std::memory_order_relaxed);
       }
       key_frame_pending_ = key_frame_pending_ || paused_;
       paused_ = false;

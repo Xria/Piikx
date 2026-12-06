@@ -699,10 +699,11 @@ LiveEncoder::~LiveEncoder() {
   }
 }
 
-void LiveEncoder::SetBitrate(UINT32 bitrate) {
+UINT32 LiveEncoder::SetBitrate(UINT32 bitrate) {
   SetU32(selected_.codec.Get(), CODECAPI_AVEncCommonMeanBitRate, bitrate,
          "codec-live-bitrate");
   profile_.bit_rate = bitrate;
+  return bitrate;
 }
 
 EncodedAccessUnit LiveEncoder::Encode(

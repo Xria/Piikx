@@ -1,6 +1,7 @@
 package mediaedge
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -97,6 +98,81 @@ func TestSingleOriginalGroupsIsolateSlowerConsumer(t *testing.T) {
 	retired := plan()
 	if retired.Active[1] || !retired.Active[0] {
 		t.Fatalf("the departed consumer kept its encoder: %+v", retired)
+	}
+}
+
+func TestSingleOriginalPreviewFollowsBestGroupAndReturnsToCeiling(t *testing.T) {
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const ceiling, slowBudget, fastBudget = 20_000_000, 8_650_000, 19_790_000
+	source, err := (&Engine{}).NewSource("vp8", 2, 1, nil)
+	check(err)
+	defer source.Close()
+	check(source.SetFormat(0, 1920, 1080))
+	check(source.ConfigureOutputs([]uint32{ceiling, ceiling}))
+	base := source.media.Source
+	preview, slow, fast := &groupTestConsumer{base}, &groupTestConsumer{base}, &groupTestConsumer{base}
+	demands := []outputDemand{
+		{consumer: preview, local: true},
+		{consumer: slow, budget: slowBudget, active: true, lower: true},
+		{consumer: fast, budget: fastBudget, lower: true},
+	}
+	var pts time.Duration
+	plan := func(active ...bool) OutputPlan {
+		t.Helper()
+		pts += time.Second / 60
+		check(source.beginGroupFrame(pts, time.Unix(100, 0).Add(pts)))
+		value, err := source.planGroups(demands)
+		check(err)
+		if !slices.Equal(value.Active, active) {
+			t.Fatalf("active outputs = %v, want %v", value.Active, active)
+		}
+		return value
+	}
+	recoverSlot := func(slot int) {
+		t.Helper()
+		check(source.WriteVideo(slot, encoded.Frame{Data: sfu.VP8KeyFrame8x8,
+			PTS: pts, Duration: time.Second / 60, Recovery: true}))
+	}
+	if initial := plan(true, false); initial.Bitrates[0] != slowBudget {
+		t.Fatalf("the first viewer did not set the base budget: %+v", initial)
+	}
+	demands[2].active = true
+	split := plan(true, true)
+	high := source.groups[1]
+	if high == nil || split.Bitrates[0] != slowBudget || split.Bitrates[1] != fastBudget ||
+		fast.CurrentSource() != base || source.groupRecovery.Swap(0)&2 == 0 {
+		t.Fatalf("split did not prepare a recovery handoff: %+v", split)
+	}
+	recoverSlot(1)
+	demands[0].active = true
+	plan(true, true)
+	if fast.CurrentSource() != high.media.Source || slow.CurrentSource() != base ||
+		preview.CurrentSource() != base || source.memberships[preview] != high || source.groupRecovery.Swap(0)&2 == 0 {
+		t.Fatal("preview did not prepare to join the higher-budget group during the split")
+	}
+	demands[1].active = false
+	plan(true, true) // The preview still needs slot 0 until slot 1 supplies a keyframe.
+	recoverSlot(1)
+	consolidated := plan(false, true)
+	if high.budget != fastBudget || consolidated.Bitrates[1] != uint32(high.media.CodecBudget(0, fastBudget)) ||
+		preview.CurrentSource() != high.media.Source {
+		t.Fatalf("slow viewer's departure changed the shared fast output: %+v", consolidated)
+	}
+	recoverSlot(1) // Slot 1 keeps producing with slot 0 dormant.
+	demands[2].active = false
+	returning := plan(true, true)
+	if returning.Bitrates[0] != ceiling || source.groups[0].budget != ceiling ||
+		preview.CurrentSource() != high.media.Source || source.groupRecovery.Swap(0)&1 == 0 {
+		t.Fatalf("preview-only handoff did not restore the base ceiling: %+v", returning)
+	}
+	recoverSlot(0)
+	if alone := plan(true, false); alone.Bitrates[0] != ceiling || preview.CurrentSource() != base {
+		t.Fatalf("preview alone did not settle on the base at its ceiling: %+v", alone)
 	}
 }
 

@@ -17,7 +17,7 @@ class NvEncH264Encoder final : public VideoEncoder {
   EncodedAccessUnit Encode(ID3D11Texture2D* texture, UINT64 timestamp100ns,
       bool force_key_frame,
       EncoderClock::time_point deadline = EncoderClock::time_point::max()) override;
-  void SetBitrate(UINT32 bitrate) override;
+  UINT32 SetBitrate(UINT32 bitrate) override;
 
  private:
   class Session;
@@ -39,7 +39,7 @@ bool IsNvidiaAdapter(const Adapter& adapter);
 
 using H264Probe = std::function<void(VideoEncoder&)>;
 std::unique_ptr<VideoEncoder> CreateH264Encoder(const Adapter& adapter,
-    const DeviceContext& device, UINT mft_index, const VideoProfile& profile,
+    const DeviceContext& device, UINT mft_index, VideoProfile profile,
     H264Backend backend, const H264Probe& probe = {});
 
 }  // namespace piik::capture::windows

@@ -23,7 +23,10 @@ class DelayedKeyframeEncoder final : public piik::capture::windows::VideoEncoder
     requests_.push_back(key);
     return {timestamp, key && requests_.size() != 2, {1, 2, 3}};
   }
-  void SetBitrate(UINT32 bitrate) override { bitrates_.push_back(bitrate); }
+  UINT32 SetBitrate(UINT32 bitrate) override {
+    bitrates_.push_back(bitrate);
+    return bitrate;
+  }
 
  private:
   std::vector<bool>& requests_;
@@ -48,8 +51,27 @@ class AnnexBEncoder final : public piik::capture::windows::VideoEncoder {
       EncoderClock::time_point) override {
     return {timestamp, key, {0, 0, 0, 1, key ? UINT8{0x65} : UINT8{0x41}, 0x88}};
   }
-  void SetBitrate(UINT32) override {}
+  UINT32 SetBitrate(UINT32 bitrate) override { return bitrate; }
 };
+
+void CheckH264BitrateCompensation() {
+  constexpr UINT32 ceiling = 20'000'000;
+  const auto at_fps = [=](UINT32 bitrate, double fps) {
+    return H264BitrateForCadence(bitrate, 60, fps, ceiling);
+  };
+  assert(at_fps(14'840'000, 1) == 18'550'000);
+  assert(at_fps(6'960'000, 1) == 8'700'000);
+  assert(at_fps(14'610'000, 3) == 18'262'500);
+  assert(at_fps(14'610'000, 30) == 18'262'500);  // Lagging estimate on resume.
+  assert(at_fps(14'610'000, 58) == 15'113'793);
+  assert(at_fps(14'610'000, 60) == 14'610'000);
+  assert(at_fps(16'000'000, 55) == 17'454'545);
+  assert(at_fps(ceiling, 30) == ceiling);
+  assert(at_fps(ceiling, 55) == ceiling);
+  assert(at_fps(ceiling, 60) == ceiling);
+  assert(H264BitrateForCadence(220'000'000, 60, 1, 300'000'000) == 240'000'000);
+  assert(H264BitrateForCadence(300'000'000, 60, 60, 300'000'000) == 240'000'000);
+}
 
 void CheckH264EncodeSize(ID3D11Device* device) {
   const VideoProfile ceiling{1280, 720, 30, 2'500'000};
@@ -86,6 +108,7 @@ void CheckH264EncodeSize(ID3D11Device* device) {
 }
 
 int main() {
+  CheckH264BitrateCompensation();
   assert(kDefaultVideoProfile.gop_frames() == 1800);
   VideoProfile gop_profile = kDefaultVideoProfile;
   gop_profile.frame_rate = 60;
@@ -145,12 +168,12 @@ int main() {
   encoder.SetRates(webrtc::VideoEncoder::RateControlParameters(bitrate, 15.0));
   failure.Rethrow();
   assert(bitrate_stats.adjusted_bitrate_bps.load() == 200'000);
-  assert(bitrate_stats.applied_bitrate_bps.load() == 400'000);
-  assert(bitrates == std::vector<UINT32>{400'000});
+  assert(bitrate_stats.applied_bitrate_bps.load() == 250'000);
+  assert(bitrates == std::vector<UINT32>{250'000});
   encoder.SetRates(webrtc::VideoEncoder::RateControlParameters({}, 15.0));
   assert(bitrate_stats.adjusted_bitrate_bps.load() == 0);
-  assert(bitrate_stats.applied_bitrate_bps.load() == 400'000);
-  assert(bitrates == std::vector<UINT32>{400'000});
+  assert(bitrate_stats.applied_bitrate_bps.load() == 250'000);
+  assert(bitrates == std::vector<UINT32>{250'000});
   assert(encoder.Release() == WEBRTC_VIDEO_CODEC_OK);
   assert(bitrate_stats.adjusted_bitrate_bps.load() == 0);
   assert(bitrate_stats.applied_bitrate_bps.load() == 0);

@@ -87,6 +87,10 @@ func TestOutputUsesLibraryAllocationAndExactLifetime(t *testing.T) {
 	}
 	receiver.rates = sfu.Bitrates{{100_000}, {300_000}, {900_000}}
 	receiver.available = []int32{0, 1, 2}
+	output.ReceiverRestart(receiver)
+	if state := output.State(); !state.Paused || state.Target != -1 || state.Prepare != -1 || state.VideoBudget != 0 {
+		t.Fatalf("receiver restart revived an exhausted output: %+v", state)
+	}
 	siblingTrack, err := sfu.NewDownTrack(sfu.DownTrackParams{
 		Codecs: []webrtc.RTPCodecParameters{codec}, Receiver: receiver,
 		BufferFactory: buffer.NewFactoryOfBufferFactory(64, 16).CreateBufferFactory(),

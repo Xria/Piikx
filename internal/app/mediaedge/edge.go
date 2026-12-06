@@ -191,14 +191,14 @@ func (engine *Engine) NewEdge(source *Source, options EdgeOptions) (_ *Edge, err
 		if debug {
 			log.Debug("piik-client", "event", "media-connection-state", "direction", "outbound", "local", options.Local, "state", state.String())
 		}
-		if state == webrtc.PeerConnectionStateConnected && isCurrentState(state) {
-			if err := edge.transport.SetConnected(); err != nil {
-				if debug {
-					log.Debug("piik-client", "event", "media-activation-failed", diagnostics.Error(err))
-				}
-				_ = connection.Close()
-				return
+		if err := edge.transport.SyncConnectionState(); err != nil {
+			if debug {
+				log.Debug("piik-client", "event", "media-activation-failed", diagnostics.Error(err))
 			}
+			_ = connection.Close()
+			return
+		}
+		if state == webrtc.PeerConnectionStateConnected && isCurrentState(state) {
 			edge.source.RequestRecoveryFrame()
 		}
 		var selected *SelectedPair

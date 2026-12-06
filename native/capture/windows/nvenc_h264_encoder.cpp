@@ -3,7 +3,9 @@
 #include "capture_color.h"
 #include "capture_output.h"
 #include "nvenc_api.h"
+#include "video_bounds.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <iomanip>
@@ -71,18 +73,18 @@ class AutoNvEnc final : public VideoEncoder {
     }
   }
 
-  void SetBitrate(UINT32 bitrate) override {
-    profile_.bit_rate = bitrate;
+  UINT32 SetBitrate(UINT32 bitrate) override {
     try {
-      encoder_->SetBitrate(bitrate);
+      profile_.bit_rate = encoder_->SetBitrate(bitrate);
     } catch (const GateFailure& error) {
       SwitchToMft(error);
     }
+    return profile_.bit_rate;
   }
 
  private:
   void SwitchToMft(const GateFailure& error) {
-    if (encoder_->identity != kNvencIdentity) throw;
+    if (!encoder_ || encoder_->identity != kNvencIdentity) throw;
     LogFallback(adapter_.index, error);
     encoder_.reset();
     encoder_ = CreateMftH264(adapter_, manager_.Get(), mft_index_, profile_);
@@ -172,7 +174,7 @@ class NvEncH264Encoder::Session final {
     rate.enableTemporalAQ = 1;
     rate.enableLookahead = 0;
     rate.strictGOPTarget = 0;
-    SetRate(rate, profile.bit_rate, profile.frame_rate);
+    SetRate(rate, std::min<UINT32>(profile.bit_rate, kMaxVideoBitrate), profile.frame_rate);
 
     auto& h264 = config_.encodeCodecConfig.h264Config;
     h264.level = NV_ENC_LEVEL_H264_52;
@@ -275,8 +277,10 @@ class NvEncH264Encoder::Session final {
     return {timestamp100ns, recovery, std::move(bytes)};
   }
 
-  void SetBitrate(UINT32 bitrate) {
-    if (bitrate == config_.rcParams.averageBitRate) return;
+  UINT32 SetBitrate(UINT32 bitrate) {
+    if (!bitrate) Fail("nvenc-bitrate", "NVENC H264 bitrate must be positive");
+    bitrate = std::min<UINT32>(bitrate, kMaxVideoBitrate);
+    if (bitrate == config_.rcParams.averageBitRate) return bitrate;
     auto next = config_;
     SetRate(next.rcParams, bitrate, init_.frameRateNum);
     NV_ENC_RECONFIGURE_PARAMS reconfigure{};
@@ -285,6 +289,7 @@ class NvEncH264Encoder::Session final {
     reconfigure.reInitEncodeParams.encodeConfig = &next;
     Require(api_.nvEncReconfigureEncoder(encoder_, &reconfigure), "nvenc-reconfigure");
     config_ = next;
+    return bitrate;
   }
 
  private:
@@ -324,8 +329,8 @@ EncodedAccessUnit NvEncH264Encoder::Encode(ID3D11Texture2D* texture,
   return session_->Encode(texture, timestamp100ns, force_key_frame, deadline);
 }
 
-void NvEncH264Encoder::SetBitrate(UINT32 bitrate) {
-  session_->SetBitrate(bitrate);
+UINT32 NvEncH264Encoder::SetBitrate(UINT32 bitrate) {
+  return session_->SetBitrate(bitrate);
 }
 
 void StripH264Filler(std::vector<UINT8>& bytes) {
@@ -368,8 +373,9 @@ bool IsNvidiaAdapter(const Adapter& adapter) {
 }
 
 std::unique_ptr<VideoEncoder> CreateH264Encoder(const Adapter& adapter,
-    const DeviceContext& device, UINT mft_index, const VideoProfile& profile,
+    const DeviceContext& device, UINT mft_index, VideoProfile profile,
     H264Backend backend, const H264Probe& probe) {
+  profile.bit_rate = std::min<UINT32>(profile.bit_rate, kMaxVideoBitrate);
   if (backend == H264Backend::nvenc && !IsNvidiaAdapter(adapter))
     Fail("nvenc-adapter", "NVENC requires an NVIDIA adapter");
   if (backend != H264Backend::mft && IsNvidiaAdapter(adapter)) {

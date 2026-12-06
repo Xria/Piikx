@@ -54,7 +54,7 @@ class FixtureEncoder final : public VideoEncoder {
     }
     return {timestamp, key, {1, 2, 3}};
   }
-  void SetBitrate(UINT32) override {}
+  UINT32 SetBitrate(UINT32 bitrate) override { return bitrate; }
 
  private:
   std::promise<void>* entered_;
@@ -125,7 +125,10 @@ class CadenceEncoder final : public VideoEncoder {
       {static_cast<BYTE>(bitrate_ >> 24), static_cast<BYTE>(bitrate_ >> 16),
        static_cast<BYTE>(bitrate_ >> 8), static_cast<BYTE>(bitrate_)}};
   }
-  void SetBitrate(UINT32 bitrate) override { bitrate_ = bitrate; }
+  UINT32 SetBitrate(UINT32 bitrate) override {
+    bitrate_ = bitrate;
+    return bitrate;
+  }
  private:
   webrtc::VideoAdapter adapter_{2};
   unsigned key_requests_ = 0;
@@ -498,7 +501,7 @@ class CadenceFixtureEncoder final : public VideoEncoder {
     // An empty unit stands for an input the pipeline did not encode.
     return calls_ <= dropped_ ? EncodedAccessUnit{timestamp, key, {}} : EncodedAccessUnit{timestamp, key, {1, 2, 3}};
   }
-  void SetBitrate(UINT32) override {}
+  UINT32 SetBitrate(UINT32 bitrate) override { return bitrate; }
 
  private:
   std::chrono::milliseconds latency_;

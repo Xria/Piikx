@@ -1393,7 +1393,7 @@ class ProbeEncoder final : public VideoEncoder {
       EncoderClock::time_point deadline) override {
     return encoder_.Encode(texture, timestamp, key, deadline);
   }
-  void SetBitrate(UINT32 bitrate) override { encoder_.SetBitrate(bitrate); }
+  UINT32 SetBitrate(UINT32 bitrate) override { return encoder_.SetBitrate(bitrate); }
 
  private:
   VideoEncoder& encoder_;

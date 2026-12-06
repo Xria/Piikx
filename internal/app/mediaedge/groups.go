@@ -35,6 +35,7 @@ type outputDemand struct {
 	active   bool
 	lower    bool
 	original bool
+	local    bool
 }
 
 func (source *Source) groupForMedia(media *forwarding.Source) *outputGroup {
@@ -61,7 +62,7 @@ func (source *Source) collectDemands(edges []*Edge, publications []*Publication)
 			(state.Target == 0 || state.Current == 0 && !state.Paused || state.Paused && state.Prepare == 0))
 		demands = append(demands, outputDemand{consumer: edge.transport, active: active, lower: lower,
 			original: edge.transport.RequiredActiveCount() > 1,
-			budget:   uint32(max(1000, min(state.VideoBudget, int64(ceiling))))})
+			budget:   uint32(max(1000, min(state.VideoBudget, int64(ceiling)))), local: edge.local})
 	}
 	for _, publication := range publications {
 		required := publication.RequiredActiveCount()
@@ -133,7 +134,13 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 		}
 		return false
 	}
+	var preview groupConsumer
+	var previewGroup *outputGroup
 	for _, demand := range demands {
+		if !layered && demand.active && demand.local {
+			preview = demand.consumer
+			continue
+		}
 		if !demand.active || !demand.lower {
 			if source.memberships[demand.consumer] != nil {
 				source.groupRecovery.Or(uint32(1) << (len(source.formats) - 1))
@@ -211,13 +218,28 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 			}
 		}
 		selected.budget = demand.budget
-		if !selected.active {
-			selected.start = source.inputPTS
+		source.requestGroup(demand.consumer, selected)
+		if !layered && (previewGroup == nil || selected.budget > previewGroup.budget ||
+			selected.budget == previewGroup.budget && selected.slot < previewGroup.slot) {
+			previewGroup = selected
 		}
-		if source.memberships[demand.consumer] != selected && demand.consumer.CurrentSource() != selected.media.Source {
-			source.groupRecovery.Or(uint32(1) << selected.slot)
+	}
+	var previewOnly *outputGroup
+	if preview != nil {
+		// Preview shares the best remote encode and uses the base ceiling when alone.
+		if previewGroup == nil && !hasLowerDemand {
+			previewGroup = source.groups[0]
+			if source.outputBitrates[0] == 0 {
+				previewGroup = source.groupForMedia(preview.CurrentSource())
+			}
+			if previewGroup != nil {
+				previewOnly = previewGroup
+				previewGroup.budget = source.outputBitrates[previewGroup.slot]
+			}
 		}
-		source.memberships[demand.consumer] = selected
+		if previewGroup != nil {
+			source.requestGroup(preview, previewGroup)
+		}
 	}
 	for _, group := range source.groups {
 		active := layered && group.slot == 0 && plan.Active[1] && !hasLowerDemand
@@ -239,11 +261,21 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 		}
 		group.active = nextActive
 		plan.Active[group.slot] = group.active
-		if group.active {
+		if group.active && group != previewOnly {
 			plan.Bitrates[group.slot] = uint32(max(1000, min(group.media.CodecBudget(0, int64(group.budget)), int64(source.outputBitrates[group.slot]))))
 		}
 	}
 	return plan, nil
+}
+
+func (source *Source) requestGroup(consumer groupConsumer, group *outputGroup) {
+	if !group.active {
+		group.start = source.inputPTS
+	}
+	if source.memberships[consumer] != group && consumer.CurrentSource() != group.media.Source {
+		source.groupRecovery.Or(uint32(1) << group.slot)
+	}
+	source.memberships[consumer] = group
 }
 
 func (source *Source) newGroup(slot int) (*outputGroup, error) {

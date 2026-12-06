@@ -71,6 +71,7 @@ func (output *Output) reconcileLocked(budgetReduced bool) {
 		return
 	}
 	if output.budget == 0 {
+		output.current = -1
 		output.allocation = output.Pause()
 		output.hasAllocation = true
 		return
@@ -251,16 +252,16 @@ func (output *Output) writeRTP(packet *buffer.ExtPacket, layer int32, receiver s
 		return 0
 	}
 	output.mu.Lock()
-	closed := output.closed
+	paused := output.closed || output.budget == 0
 	output.mu.Unlock()
-	if closed {
+	if paused {
 		return 0
 	}
 	// DownTrack listeners may read State; never hold its mutex during callbacks.
 	written := output.DownTrack.WriteRTP(packet, layer)
 	if written > 0 && packet.Packet.Marker {
 		output.mu.Lock()
-		if !output.closed {
+		if !output.closed && output.budget > 0 {
 			output.current = layer
 		}
 		output.mu.Unlock()
@@ -423,7 +424,7 @@ func (output *Output) receiverRestartLocked(receiver sfu.TrackReceiver) {
 	output.current = -1
 	// ReceiverBase updates availability after forwarding a new input. Arm the
 	// library's existing acquisition target before that first recovery AU arrives.
-	if !output.closed {
+	if !output.closed && output.budget > 0 {
 		output.allocation = output.AllocateOptimal(false, false)
 		output.hasAllocation = true
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/livekit/protocol/utils/mono"
 	"github.com/pion/interceptor"
 	"github.com/pion/rtcp"
+	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -51,6 +52,7 @@ type Transport struct {
 	observed     atomic.Bool
 	mu           sync.Mutex
 	attached     bool
+	suspended    bool
 	closed       bool
 	paddingReady bool
 	closeOnce    sync.Once
@@ -111,6 +113,9 @@ func NewTransport(options TransportOptions) (_ *Transport, err error) {
 	}); err != nil {
 		return nil, err
 	}
+	registry.Add(&connectedRTP{connected: func() bool {
+		return transport.PC.ConnectionState() == webrtc.PeerConnectionStateConnected
+	}})
 	transport.PC, err = webrtc.NewAPI(webrtc.WithMediaEngine(media),
 		webrtc.WithInterceptorRegistry(registry), webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
@@ -181,6 +186,32 @@ func NewTransport(options TransportOptions) (_ *Transport, err error) {
 func (transport *Transport) SetConnected() error {
 	transport.mu.Lock()
 	defer transport.mu.Unlock()
+	return transport.attachLocked()
+}
+
+// SyncConnectionState reads the live state under the transport lock since Pion
+// delivers PeerConnection callbacks asynchronously.
+func (transport *Transport) SyncConnectionState() error {
+	transport.mu.Lock()
+	defer transport.mu.Unlock()
+	if transport.PC.ConnectionState() == webrtc.PeerConnectionStateConnected {
+		if err := transport.attachLocked(); err != nil {
+			return err
+		}
+		if transport.suspended {
+			transport.suspended = false
+			transport.Output.Resync()
+			transport.refreshBudgetLocked()
+		}
+	} else if !transport.closed && transport.attached && !transport.suspended {
+		transport.suspended = true
+		transport.Output.SetBudget(0)
+		transport.driveProbeLocked()
+	}
+	return nil
+}
+
+func (transport *Transport) attachLocked() error {
 	if transport.closed {
 		return io.ErrClosedPipe
 	}
@@ -297,7 +328,9 @@ func (transport *Transport) refreshBudgetLocked() {
 	if transport.probe.Id == ccutils.ProbeClusterIdInvalid || transport.probe.Result.EndTime != 0 {
 		transport.pacer.SetBitrate(int(transport.target.Load()))
 	}
-	transport.Output.SetBudget(transport.target.Load())
+	if !transport.suspended {
+		transport.Output.SetBudget(transport.target.Load())
+	}
 }
 
 func (transport *Transport) Close() error {
@@ -397,7 +430,7 @@ func (transport *Transport) mediaActivity() {
 }
 
 func (transport *Transport) driveProbeLocked() {
-	if transport.closed || !transport.attached || transport.PC.ConnectionState() != webrtc.PeerConnectionStateConnected {
+	if transport.closed || !transport.attached || transport.suspended || transport.PC.ConnectionState() != webrtc.PeerConnectionStateConnected {
 		transport.paddingReady = false
 		transport.stopProbeLocked()
 		return
@@ -477,4 +510,24 @@ func (transport *Transport) OnPacerProbeObserverClusterComplete(id ccutils.Probe
 	if transport.probe.Id == id {
 		transport.stopProbeLocked()
 	}
+}
+
+// The SRTP write boundary also covers queued video, retransmissions and the
+// shared audio track's binding, all of which can outlive the state callback.
+type connectedRTP struct {
+	interceptor.NoOp
+	connected func() bool
+}
+
+func (gate *connectedRTP) NewInterceptor(string) (interceptor.Interceptor, error) {
+	return gate, nil
+}
+
+func (gate *connectedRTP) BindLocalStream(_ *interceptor.StreamInfo, writer interceptor.RTPWriter) interceptor.RTPWriter {
+	return interceptor.RTPWriterFunc(func(header *rtp.Header, payload []byte, attributes interceptor.Attributes) (int, error) {
+		if !gate.connected() {
+			return 0, nil
+		}
+		return writer.Write(header, payload, attributes)
+	})
 }
