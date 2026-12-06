@@ -414,6 +414,7 @@ describe("Agora publisher", () => {
       targetSendBitrate: 17_500_000, sendBitrate: 17_000_000, sendFrameRate: 59, captureFrameRate: 60, encodeDelay: 4,
       sendResolution: "1920x1080", codecType: "H264",
       h264Profile: "640032", h264FirstProfile: "42001f", encodedTransform: false,
+      serverH264Profiles: null, serverVideoFeedbacks: null,
     });
     expect(recorded("webrtc", "stats")[0]!.details).toMatchObject({
       role: "agora-send", connectionId: sfuConfig.connectionId,
@@ -421,6 +422,43 @@ describe("Agora publisher", () => {
         expect.objectContaining({ type: "outbound-rtp", targetBitrate: 17_500_000, qualityLimitationReason: "bandwidth" }),
         expect.objectContaining({ type: "codec", sdpFmtpLine: expect.stringContaining("profile-level-id=640032") }),
       ]),
+    });
+    await publisher.disconnect();
+  });
+
+  it("records the SDK's gateway recv H.264 profiles and feedbacks before profile filtering", async () => {
+    debug.enabled = true;
+    stubBrowserH264("level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640033");
+    const { loadSdk, client } = mockSdk();
+    const h264 = (profileId: string, mode: string) => ({
+      rtpMap: { encodingName: "H264" },
+      fmtp: { parameters: { "profile-level-id": profileId, "packetization-mode": mode } },
+    });
+    const baseline = {
+      ...h264("42001F", "1"),
+      rtcpFeedbacks: [{ type: "goog-remb" }, { type: "nack" }, { type: "nack", parameter: "pli" }],
+    };
+    const remoteSDP = {
+      get rtpCapabilities() { throw new Error("The SDK getter clones the capabilities"); },
+      _rtpCapabilities: {
+        send: { videoCodecs: [h264("640033", "1")] },
+        recv: { videoCodecs: [
+          baseline, baseline, h264("42001f", "0"),
+          { ...h264("640032", "1"), rtcpFeedbacks: [{ type: "transport-cc" }, { type: "ccm", parameter: "fir" }] },
+          { rtpMap: { encodingName: "H264" }, fmtp: { parameters: {} }, rtcpFeedbacks: [] },
+          { rtpMap: { encodingName: "VP8" }, rtcpFeedbacks: [{ type: "rrtr" }] },
+        ] },
+      },
+    };
+    Object.assign(client, { _p2pChannel: { connection: { remoteSDP } } });
+    const publisher = new AgoraPublisher(publisherEvents(), { loadSdk });
+    expect(await publisher.connect(h264Config)).toBe(true);
+    expect(await publisher.activate(stream(new Track("video")), profile)).toBe(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(debug.events.find(entry => entry.scope === "agora" && entry.event === "sender")?.details).toMatchObject({
+      h264Profile: "640033",
+      serverH264Profiles: ["42001f", "42001f;pm=0", "640032", "unknown"],
+      serverVideoFeedbacks: ["goog-remb", "nack", "nack pli", "transport-cc", "ccm fir"],
     });
     await publisher.disconnect();
   });

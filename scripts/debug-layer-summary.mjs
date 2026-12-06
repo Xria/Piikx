@@ -87,12 +87,16 @@ function browserRows(report, source) {
       continue;
     }
     if (event.scope === "agora" && event.event === "sender" && at !== null) {
-      rows.push({ at, source, layer: "agora-sender", stream: `agora:${String(details.connectionId ?? "?").slice(0, 8)}`, values: {
-        requestKbps: ratio(num(details.requestedBitrate), 1000), capKbps: ratio(num(details.encodingMaxBitrate), 1000),
-        serverKbps: num(details.serverMaxKbps), sdkTargetKbps: ratio(num(details.targetSendBitrate), 1000),
-        sdkSendKbps: ratio(num(details.sendBitrate), 1000), sdkSendFps: num(details.sendFrameRate),
-        captureFps: num(details.captureFrameRate), h264Pref: details.h264Profile || "default",
-      } });
+      rows.push({
+        at, source, layer: "agora-sender", stream: `agora:${String(details.connectionId ?? "?").slice(0, 8)}`,
+        serverH264Profiles: details.serverH264Profiles, serverVideoFeedbacks: details.serverVideoFeedbacks,
+        values: {
+          requestKbps: ratio(num(details.requestedBitrate), 1000), capKbps: ratio(num(details.encodingMaxBitrate), 1000),
+          serverKbps: num(details.serverMaxKbps), sdkTargetKbps: ratio(num(details.targetSendBitrate), 1000),
+          sdkSendKbps: ratio(num(details.sendBitrate), 1000), sdkSendFps: num(details.sendFrameRate),
+          captureFps: num(details.captureFrameRate), h264Pref: details.h264Profile || "default",
+        },
+      });
       continue;
     }
     if (event.scope !== "webrtc" || event.event !== "stats" || at === null) continue;
@@ -267,6 +271,12 @@ function printSummary(rows, threshold) {
     if (distinct("size").length) parts.push(`sizes=${distinct("size").join(",")}`);
     if (distinct("limit").length) parts.push(`limits=${distinct("limit").join(",")}`);
     if (distinct("h264Pref").length) parts.push(`h264Pref=${distinct("h264Pref").join(",")}`);
+    if (layer === "agora-sender") {
+      for (const key of ["serverH264Profiles", "serverVideoFeedbacks"]) {
+        const advertised = new Set(items.flatMap((row) => row[key] ?? []));
+        if (advertised.size) parts.push(`${key}=${[...advertised].join(",")}`);
+      }
+    }
     const implementation = [...distinct("encoder"), ...distinct("decoder")];
     if (distinct("codec").length) parts.push(`codec=${distinct("codec").join(",")}${implementation.length ? `[${implementation.join(",")}]` : ""}`);
     console.log(`  ${parts.join("  ")}`);

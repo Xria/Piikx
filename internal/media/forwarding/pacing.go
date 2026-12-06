@@ -121,7 +121,8 @@ func (queue *boundedPacer) SetPacerProbeObserverListener(listener pacer.PacerPro
 
 func (queue *boundedPacer) StartProbeCluster(info ccutils.ProbeClusterInfo) {
 	queue.sender.StartProbeCluster(info)
-	queue.Pacer.SetBitrate(int(float64(info.Goal.DesiredBps) * pacingHeadroom))
+	// The allocator has already added probe overage to the desired rate.
+	queue.Pacer.SetBitrate(info.Goal.DesiredBps)
 }
 
 func (queue *boundedPacer) EndProbeCluster(id ccutils.ProbeClusterId) ccutils.ProbeClusterInfo {

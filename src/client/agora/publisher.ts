@@ -1,4 +1,5 @@
 import type {
+  IAgoraRTCClient,
   ILocalAudioTrack,
   ILocalVideoTrack,
   LocalVideoTrackStats,
@@ -58,6 +59,45 @@ function encoderConfig(profile: QualityProfile): VideoEncoderConfiguration {
 function videoResolution(track: MediaStreamTrack, profile: QualityProfile): QualityResolution {
   const { width, height } = track.getSettings();
   return width && height ? fitResolution({ width, height }, profile.resolution) : profile.resolution;
+}
+
+interface AgoraGatewayVideoCodec {
+  rtpMap?: { encodingName: string };
+  fmtp?: { parameters?: { "profile-level-id"?: string; "packetization-mode"?: string } };
+  rtcpFeedbacks?: Array<{ type: string; parameter?: string }>;
+}
+
+function agoraServerVideoCapabilities(client: IAgoraRTCClient | null): {
+  serverH264Profiles: string[] | null;
+  serverVideoFeedbacks: string[] | null;
+} {
+  const unavailable = { serverH264Profiles: null, serverVideoFeedbacks: null };
+  try {
+    // SDK 4.24.10's live client keeps the recv list used by Mee() on Ane.
+    // Reading the backing field avoids the rtpCapabilities getter's deep copy.
+    const live = client as {
+      _p2pChannel?: { connection?: { remoteSDP?: {
+        _rtpCapabilities?: { recv?: { videoCodecs?: AgoraGatewayVideoCodec[] } };
+      } } };
+    } | null;
+    const codecs = live?._p2pChannel?.connection?.remoteSDP?._rtpCapabilities?.recv?.videoCodecs;
+    if (!Array.isArray(codecs)) return unavailable;
+    const profiles = new Set<string>();
+    const feedbacks = new Set<string>();
+    for (const codec of codecs) {
+      if (codec?.rtpMap?.encodingName.toLowerCase() !== "h264") continue;
+      const parameters = codec.fmtp?.parameters;
+      const profile = parameters?.["profile-level-id"]?.toLowerCase();
+      const mode = parameters?.["packetization-mode"];
+      profiles.add(profile && mode !== undefined && mode !== "1" ? `${profile};pm=${mode}` : profile ?? "unknown");
+      for (const { type, parameter } of codec.rtcpFeedbacks ?? []) {
+        if (type) feedbacks.add((parameter ? `${type} ${parameter}` : type).toLowerCase());
+      }
+    }
+    return { serverH264Profiles: [...profiles], serverVideoFeedbacks: [...feedbacks] };
+  } catch {
+    return unavailable;
+  }
 }
 
 export class AgoraPublisher implements HostPublisherTransport {
@@ -394,6 +434,7 @@ export class AgoraPublisher implements HostPublisherTransport {
         codecType: stats?.codecType ?? null,
         h264Profile: sdk ? agoraParameter(sdk, "H264_PROFILE_LEVEL_ID") : null,
         h264FirstProfile: sdk ? agoraParameter(sdk, "FIRST_H264_PROFILE_LEVEL_ID") : null,
+        ...agoraServerVideoCapabilities(this.session.client),
         encodedTransform: sdk ? agoraParameter(sdk, "ENABLE_ENCODED_TRANSFORM") : null,
       });
       debugRtcReport(identity, await sender.getStats());
