@@ -1,14 +1,17 @@
 import type {
   ILocalAudioTrack,
   ILocalVideoTrack,
+  LocalVideoTrackStats,
   VideoEncoderConfiguration,
 } from "agora-rtc-sdk-ng";
 import type { ClientMessage } from "../../shared/protocol";
+import { browserDebugEnabled, debugError, debugEvent } from "../lib/debug";
+import { debugRtcReport } from "../lib/debug-webrtc";
 import type { HostPublisherTransport } from "../media/host-sfu-route";
 import { MIN_VIDEO_BITRATE, screenAudioBitrate, type QualityProfile, type QualityResolution } from "../media/quality";
 import type { SfuConnectionConfig, SfuPublisherFailureStage } from "../sfu/publisher";
 import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
-import { AgoraSession, type AgoraSessionOptions } from "./client";
+import { AgoraSession, agoraParameter, type AgoraSessionOptions } from "./client";
 
 // A pause this long withdraws the picture from Agora, so Viewers stop paying
 // for a video subscription. The server meter applies the same delay
@@ -340,6 +343,7 @@ export class AgoraPublisher implements HostPublisherTransport {
       void this.capSender().catch(() => undefined);
     }
     const stats = this.session.client?.getLocalVideoStats();
+    if (browserDebugEnabled) void this.debugSender(stats);
     if (!stats || !this.events.onStats) return;
     const { sendResolutionWidth: width, sendResolutionHeight: height } = stats;
     this.events.onStats({
@@ -359,5 +363,42 @@ export class AgoraPublisher implements HostPublisherTransport {
       captureFramesPerSecond: stats.captureFrameRate ?? null,
       codec: stats.codecType ? `video/${stats.codecType}` : null,
     });
+  }
+
+  // Forced relay sends no sender quality evidence, so Debug records the uplink
+  // directly. The sender cap already includes any limit Agora's servers push.
+  private async debugSender(stats: LocalVideoTrackStats | undefined): Promise<void> {
+    const { video, config, profile } = this;
+    const sender = video?.local.getRTCRtpTransceiver()?.sender;
+    if (!video || !config || !sender) return;
+    const identity = {
+      connectionId: config.connectionId,
+      publicationGeneration: config.publicationGeneration,
+      role: "agora-send",
+    };
+    try {
+      // The SDK keeps the server-pushed limit (Kbps) on this undocumented field.
+      const limit = (video.local as { _forceBitrateLimit?: { max_bitrate?: number } })._forceBitrateLimit;
+      const sdk = this.session.sdk;
+      debugEvent("agora", "sender", {
+        ...identity,
+        requestedBitrate: profile?.maxBitrate ?? null,
+        encodingMaxBitrate: sender.getParameters().encodings?.[0]?.maxBitrate ?? null,
+        serverMaxKbps: limit?.max_bitrate ?? null,
+        targetSendBitrate: stats?.targetSendBitrate ?? null,
+        sendBitrate: stats?.sendBitrate ?? null,
+        sendFrameRate: stats?.sendFrameRate ?? null,
+        captureFrameRate: stats?.captureFrameRate ?? null,
+        encodeDelay: stats?.encodeDelay ?? null,
+        sendResolution: stats ? `${stats.sendResolutionWidth}x${stats.sendResolutionHeight}` : null,
+        codecType: stats?.codecType ?? null,
+        h264Profile: sdk ? agoraParameter(sdk, "H264_PROFILE_LEVEL_ID") : null,
+        h264FirstProfile: sdk ? agoraParameter(sdk, "FIRST_H264_PROFILE_LEVEL_ID") : null,
+        encodedTransform: sdk ? agoraParameter(sdk, "ENABLE_ENCODED_TRANSFORM") : null,
+      });
+      debugRtcReport(identity, await sender.getStats());
+    } catch (error) {
+      debugError("webrtc", "collector-failed", error, { ...identity, collector: "getStats" });
+    }
   }
 }

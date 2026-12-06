@@ -60,7 +60,12 @@ export function observeDebugPlayback(video: HTMLVideoElement, identity: object):
 export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsReport): void {
   if (!browserDebugEnabled) return;
   const identity = connections.get(connection);
-  if (!identity) return;
+  if (identity) debugRtcReport(identity, report);
+}
+
+// Also records a sender whose connection belongs to a third-party SDK.
+export function debugRtcReport(identity: object, report: RTCStatsReport): void {
+  if (!browserDebugEnabled) return;
   const stats: object[] = [];
   report.forEach((record) => { if (statsTypes.has(record.type)) stats.push(record); });
   // Preserve a small connectivity summary before the bounded raw array. With

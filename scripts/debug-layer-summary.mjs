@@ -16,7 +16,7 @@ import { extractZip } from "./archive-tool.mjs";
 // dropRate is the FrameDropper (encoder output above target, untrusted rate control).
 const DROPS = { dropRate: "droppedRateLimiter", dropQueue: "droppedQueue", dropCwnd: "droppedCongestionWindow",
   dropEnc: "droppedEncoder", dropCap: "droppedCapturer", dropTs: "droppedTimestamp" };
-const SEND_ROLES = new Set(["send", "pool-producer"]);
+const SEND_ROLES = new Set(["send", "pool-producer", "agora-send"]);
 const RECEIVE_ROLES = new Set(["receive", "native-preview"]);
 const COLUMNS = {
   // Browser display capture: frames the capture track delivered, the isolation
@@ -30,6 +30,9 @@ const COLUMNS = {
   "native-encoder": ["codec", "inFps", "encFps", "size", "kbps", "targetKbps", "adjustedKbps", "appliedKbps", "ceilingKbps", "qp", "encMs",
     "usagePct", ...Object.keys(DROPS), "limit", "qualityAdapt", "cpuAdapt"],
   "native-transport": ["targetKbps", "pending", "capacity", "pacerDrop"],
+  // Agora SDK view of its sender: requested and effective caps (the effective
+  // one includes any server-pushed limit), the SDK target and the H.264 switch.
+  "agora-sender": ["requestKbps", "capKbps", "serverKbps", "sdkTargetKbps", "sdkSendKbps", "sdkSendFps", "captureFps", "h264Pref"],
 };
 const FPS_KEY = { "browser-pipe": "outFps", "browser-send": "encFps", "browser-receive": "decFps", "native-encoder": "encFps" };
 // capture: frames the capturer produced. source: frames reaching the encoder,
@@ -81,6 +84,15 @@ function browserRows(report, source) {
     if (event.scope === "capture" && event.event === "track" && details.role === "sender-input" && at !== null) {
       const row = pipeRow(details, at, source, previous);
       if (row) rows.push(row);
+      continue;
+    }
+    if (event.scope === "agora" && event.event === "sender" && at !== null) {
+      rows.push({ at, source, layer: "agora-sender", stream: `agora:${String(details.connectionId ?? "?").slice(0, 8)}`, values: {
+        requestKbps: ratio(num(details.requestedBitrate), 1000), capKbps: ratio(num(details.encodingMaxBitrate), 1000),
+        serverKbps: num(details.serverMaxKbps), sdkTargetKbps: ratio(num(details.targetSendBitrate), 1000),
+        sdkSendKbps: ratio(num(details.sendBitrate), 1000), sdkSendFps: num(details.sendFrameRate),
+        captureFps: num(details.captureFrameRate), h264Pref: details.h264Profile || "default",
+      } });
       continue;
     }
     if (event.scope !== "webrtc" || event.event !== "stats" || at === null) continue;
@@ -240,7 +252,8 @@ function printSummary(rows, threshold) {
     const { layer, stream } = items[0], values = items.map((row) => row.values);
     const parts = [`${layer.padEnd(17)} ${stream.slice(0, 30).padEnd(30)} samples=${items.length}`];
     for (const key of ["capFps", "readFps", "outFps", "srcFps", "inFps", "encFps", "sentFps", "recvFps", "decFps",
-      "kbps", "targetKbps", "adjustedKbps", "appliedKbps", "qp", "encMs", "jbMs", "lossPct", "rttMs"]) {
+      "kbps", "targetKbps", "adjustedKbps", "appliedKbps", "availOutKbps", "capKbps", "serverKbps", "sdkTargetKbps",
+      "qp", "encMs", "jbMs", "lossPct", "rttMs"]) {
       const value = median(values.map((entry) => entry[key]));
       if (value !== null) parts.push(`${key}~${format(key, value)}`);
     }
@@ -253,6 +266,7 @@ function printSummary(rows, threshold) {
     const distinct = (key) => [...new Set(values.map((entry) => entry[key]).filter((value) => value && value !== "none"))];
     if (distinct("size").length) parts.push(`sizes=${distinct("size").join(",")}`);
     if (distinct("limit").length) parts.push(`limits=${distinct("limit").join(",")}`);
+    if (distinct("h264Pref").length) parts.push(`h264Pref=${distinct("h264Pref").join(",")}`);
     const implementation = [...distinct("encoder"), ...distinct("decoder")];
     if (distinct("codec").length) parts.push(`codec=${distinct("codec").join(",")}${implementation.length ? `[${implementation.join(",")}]` : ""}`);
     console.log(`  ${parts.join("  ")}`);

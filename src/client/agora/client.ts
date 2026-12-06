@@ -1,5 +1,6 @@
-import type { ConnectionState, IAgoraRTC, IAgoraRTCClient } from "agora-rtc-sdk-ng";
+import type { ConnectionDisconnectedReason, ConnectionState, IAgoraRTC, IAgoraRTCClient } from "agora-rtc-sdk-ng";
 import type { AgoraConfig } from "../../shared/protocol";
+import { debugEvent } from "../lib/debug";
 import type { SfuConnectionConfig } from "../sfu/peer";
 
 export const AGORA_RECONNECT_GRACE_MS = 10_000;
@@ -26,6 +27,41 @@ function configureSdk(sdk: IAgoraRTC): IAgoraRTC {
   sdk.disableLogUpload();
   sdk.setLogLevel(2);
   return sdk;
+}
+
+// The SDK's undocumented parameter table. Agora's servers can overwrite
+// entries after joining, so Debug reads them back.
+type AgoraParameters = {
+  setParameter?(key: string, value: unknown): void;
+  getParameter?(key: string): unknown;
+};
+
+export function agoraParameter(sdk: IAgoraRTC, key: string): unknown {
+  try {
+    return (sdk as AgoraParameters).getParameter?.(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// The browser's H.264 High send profile, as its own SDP spells it.
+function browserH264HighProfile(): string | null {
+  if (typeof RTCRtpSender === "undefined") return null;
+  for (const codec of RTCRtpSender.getCapabilities("video")?.codecs ?? []) {
+    const fmtp = codec.sdpFmtpLine ?? "";
+    const profile = /profile-level-id=(64[0-9a-f]{4})/i.exec(fmtp)?.[1];
+    if (codec.mimeType.toLowerCase() === "video/h264" && /packetization-mode=1/.test(fmtp) && profile) {
+      return profile.toLowerCase();
+    }
+  }
+  return null;
+}
+
+// Agora negotiates H.264 Baseline by default. The SDK picks this profile only
+// when Agora's servers list it, and otherwise keeps its default choice.
+function preferH264High(sdk: IAgoraRTC): void {
+  const profile = browserH264HighProfile();
+  if (profile) (sdk as AgoraParameters).setParameter?.("H264_PROFILE_LEVEL_ID", profile);
 }
 
 export function decodeAgoraSalt(base64: string): Uint8Array<ArrayBuffer> {
@@ -67,12 +103,15 @@ export class AgoraSession {
         const sdk = await loadAgoraSdk(this.options.loadSdk);
         if (this.closed) return false;
         this.sdk = sdk;
-        const client = sdk.createClient({ mode: "live", codec: this.config!.agora.codec });
+        const codec = this.config!.agora.codec;
+        if (this.role === "host" && codec === "h264") preferH264High(sdk);
+        const client = sdk.createClient({ mode: "live", codec });
         this.client = client;
         client.on("token-privilege-will-expire", this.refresh);
         client.on("token-privilege-did-expire", this.fail);
         client.on("crypt-error", this.fail);
         client.on("connection-state-change", this.handleState);
+        client.on("exception", this.debugException);
         return await this.join(client);
       } catch {
         return false;
@@ -130,6 +169,7 @@ export class AgoraSession {
     client.off("token-privilege-did-expire", this.fail);
     client.off("crypt-error", this.fail);
     client.off("connection-state-change", this.handleState);
+    client.off("exception", this.debugException);
     return this.queue(() => client.leave().catch(() => undefined));
   }
 
@@ -163,7 +203,20 @@ export class AgoraSession {
     if (!this.closed) this.options.onFailure();
   };
 
-  private readonly handleState = (state: ConnectionState): void => {
+  // SDK warnings such as low send bitrate or input frame rate; the user id is
+  // a media-path identifier and stays out of the report.
+  private readonly debugException = (event: { code: number; msg: string }): void => {
+    debugEvent("agora", "exception", { role: this.role, code: event.code, message: event.msg });
+  };
+
+  private readonly handleState = (
+    state: ConnectionState,
+    previous?: ConnectionState,
+    reason?: ConnectionDisconnectedReason,
+  ): void => {
+    debugEvent("agora", "connection-state", {
+      role: this.role, state, previous: previous ?? null, reason: reason ?? null,
+    });
     if (this.closed || this.rejoining) return;
     if (state === "RECONNECTING") {
       if (this.reconnectTimer !== null) return;

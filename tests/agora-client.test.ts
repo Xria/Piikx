@@ -10,6 +10,19 @@ import { SfuSubscriber } from "../src/client/sfu/subscriber";
 import { qualityEvidenceWindowFromMetrics } from "../src/client/media/viewer-quality-evidence";
 import { DEFAULT_QUALITY_SETTINGS, clientMessageSchema, type ClientMessage } from "../src/shared/protocol";
 
+// Debug stays off for every test except those that switch it on.
+const debug = vi.hoisted(() => ({
+  enabled: false,
+  events: [] as Array<{ scope: string; event: string; details: Record<string, unknown> }>,
+}));
+vi.mock("../src/client/lib/debug", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/client/lib/debug")>(),
+  get browserDebugEnabled() { return debug.enabled; },
+  debugEvent: (scope: string, event: string, details: Record<string, unknown> = {}) => {
+    if (debug.enabled) debug.events.push({ scope, event, details });
+  },
+}));
+
 const saltBytes = Uint8Array.from({ length: 32 }, (_, index) => index);
 const sfuConfig = {
   type: "sfu-config",
@@ -119,6 +132,12 @@ function mockSdk() {
       setParameters: vi.fn(async (parameters: { encodings: Array<Record<string, number>> }) => {
         localVideo.sender.parameters = parameters;
       }),
+      getStats: vi.fn(async () => new Map<string, object>([
+        ["out", { id: "out", type: "outbound-rtp", kind: "video", codecId: "codec", targetBitrate: 17_500_000,
+          qualityLimitationReason: "bandwidth", encoderImplementation: "MediaFoundationVideoEncodeAccelerator" }],
+        ["codec", { id: "codec", type: "codec", mimeType: "video/H264",
+          sdpFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032" }],
+      ])),
     },
     getRTCRtpTransceiver: vi.fn(() => ({ sender: localVideo.sender })),
   };
@@ -155,9 +174,12 @@ function mockSdk() {
       client.emit("connection-state-change", state, previous);
     },
   };
+  const parameters = new Map<string, unknown>([["FIRST_H264_PROFILE_LEVEL_ID", "42001f"], ["ENABLE_ENCODED_TRANSFORM", false]]);
   const sdk = {
     disableLogUpload: vi.fn(),
     setLogLevel: vi.fn(),
+    setParameter: vi.fn((key: string, value: unknown) => { parameters.set(key, value); }),
+    getParameter: vi.fn((key: string) => parameters.get(key)),
     createClient: vi.fn(() => client),
     createCustomVideoTrack: vi.fn(({ mediaStreamTrack }: { mediaStreamTrack: Track }) => {
       localVideo.track = mediaStreamTrack;
@@ -195,7 +217,17 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  debug.enabled = false;
+  debug.events.length = 0;
 });
+
+const h264Config = { ...sfuConfig, agora: { ...agora, codec: "h264" } } as const;
+
+function stubBrowserH264(...fmtps: string[]): void {
+  vi.stubGlobal("RTCRtpSender", {
+    getCapabilities: () => ({ codecs: fmtps.map(sdpFmtpLine => ({ mimeType: "video/H264", clockRate: 90_000, sdpFmtpLine })) }),
+  });
+}
 
 describe("Agora session", () => {
   it("loads only for an Agora config, encrypts before join, refreshes the current revision and renews only changed tokens", async () => {
@@ -252,6 +284,29 @@ describe("Agora session", () => {
     expect(onFailure).toHaveBeenCalledTimes(3);
     await session.disconnect();
     expect(onFailure).toHaveBeenCalledTimes(3);
+  });
+
+  it("asks for the browser's H.264 High send profile only when the host publishes H.264", async () => {
+    const options = { onRefreshRequired: vi.fn(), onFailure: vi.fn() };
+    stubBrowserH264(
+      "level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=640032",
+      "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+      "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032",
+    );
+    const host = mockSdk();
+    await new AgoraSession("host", { ...options, loadSdk: host.loadSdk }).connect(h264Config);
+    expect(host.sdk.setParameter).toHaveBeenCalledExactlyOnceWith("H264_PROFILE_LEVEL_ID", "640032");
+    expect(host.sdk.setParameter).toHaveBeenCalledBefore(host.sdk.createClient);
+    for (const [role, config] of [["audience", h264Config], ["host", sfuConfig]] as const) {
+      const other = mockSdk();
+      await new AgoraSession(role, { ...options, loadSdk: other.loadSdk }).connect(config);
+      expect(other.sdk.setParameter).not.toHaveBeenCalled();
+    }
+    // Without a High send profile (software H.264) the SDK default stays.
+    stubBrowserH264("level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f");
+    const software = mockSdk();
+    await new AgoraSession("host", { ...options, loadSdk: software.loadSdk }).connect(h264Config);
+    expect(software.sdk.setParameter).not.toHaveBeenCalled();
   });
 });
 
@@ -329,6 +384,45 @@ describe("Agora publisher", () => {
     expect(localVideo.setOptimizationMode).toHaveBeenLastCalledWith("motion");
     await publisher.disconnect();
     for (const source of [video, audio, replacementVideo, replacementAudio]) expect(source.stop).not.toHaveBeenCalled();
+  });
+
+  it("records the uplink limits and SDK switches in Debug without relying on quality evidence", async () => {
+    debug.enabled = true;
+    stubBrowserH264("level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032");
+    const { loadSdk, client, localVideo } = mockSdk();
+    // The SDK applies a server-pushed 18 Mbps limit to the sender cap.
+    Object.assign(localVideo, { _forceBitrateLimit: { max_bitrate: 18_000, min_bitrate: 100 } });
+    localVideo.sender.parameters = { encodings: [{ maxBitrate: 18_000_000 }] };
+    client.getLocalVideoStats.mockReturnValue({
+      sendResolutionWidth: 1920, sendResolutionHeight: 1080, sendFrameRate: 59, sendBitrate: 17_000_000,
+      currentPacketLossRate: 0, targetSendBitrate: 17_500_000, captureFrameRate: 60, encodeDelay: 4, codecType: "H264",
+    } as ReturnType<typeof client.getLocalVideoStats>);
+    const publisher = new AgoraPublisher({ send: vi.fn(() => true), onDisconnected: vi.fn() }, { loadSdk });
+    expect(await publisher.connect(h264Config)).toBe(true);
+    client.emit("exception", { code: 2003, msg: "SEND_VIDEO_BITRATE_TOO_LOW", uid: 7 });
+    expect(await publisher.activate(stream(new Track("video")), profile)).toBe(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    const recorded = (scope: string, event: string) => debug.events.filter(entry => entry.scope === scope && entry.event === event);
+    expect(recorded("agora", "connection-state")[0]!.details).toEqual(
+      { role: "host", state: "CONNECTED", previous: "DISCONNECTED", reason: null });
+    expect(recorded("agora", "exception")[0]!.details).toEqual(
+      { role: "host", code: 2003, message: "SEND_VIDEO_BITRATE_TOO_LOW" });
+    expect(recorded("agora", "sender")[0]!.details).toEqual({
+      connectionId: sfuConfig.connectionId, publicationGeneration: sfuConfig.publicationGeneration, role: "agora-send",
+      requestedBitrate: 8_500_500, encodingMaxBitrate: 18_000_000, serverMaxKbps: 18_000,
+      targetSendBitrate: 17_500_000, sendBitrate: 17_000_000, sendFrameRate: 59, captureFrameRate: 60, encodeDelay: 4,
+      sendResolution: "1920x1080", codecType: "H264",
+      h264Profile: "640032", h264FirstProfile: "42001f", encodedTransform: false,
+    });
+    expect(recorded("webrtc", "stats")[0]!.details).toMatchObject({
+      role: "agora-send", connectionId: sfuConfig.connectionId,
+      stats: expect.arrayContaining([
+        expect.objectContaining({ type: "outbound-rtp", targetBitrate: 17_500_000, qualityLimitationReason: "bandwidth" }),
+        expect.objectContaining({ type: "codec", sdpFmtpLine: expect.stringContaining("profile-level-id=640032") }),
+      ]),
+    });
+    await publisher.disconnect();
   });
 });
 
