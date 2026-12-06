@@ -360,7 +360,8 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
 
   EncoderInfo GetEncoderInfo() const override {
     EncoderInfo info;
-    info.implementation_name = "Windows Media Foundation H264";
+    const auto* active = encoder_ ? encoder_.get() : initial_.get();
+    info.implementation_name = active ? active->ImplementationName() : "Windows Hardware H264";
     info.is_hardware_accelerated = true;
     info.enable_cpu_overuse_detection = true;
     info.has_trusted_rate_controller = false;

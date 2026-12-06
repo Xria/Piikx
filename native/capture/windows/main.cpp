@@ -40,6 +40,7 @@
 #include "h264_encoder.h"
 #ifndef PIIK_H264_FIXTURE
 #include "adaptive_encoder.h"
+#include "nvenc_h264_encoder.h"
 #include "capture_control.h"
 #include "capture_input.h"
 #include "capture_snapshot.h"
@@ -1286,6 +1287,7 @@ class AudioCapabilityProbe final {
 };
 
 void WriteCapabilityProbe(AudioCapabilityProbe audio = AudioCapabilityProbe()) {
+  const auto backend = ReadH264Backend();
   const UINT32 build = WindowsBuild();
   bool window_capture = false;
   try {
@@ -1312,12 +1314,23 @@ void WriteCapabilityProbe(AudioCapabilityProbe audio = AudioCapabilityProbe()) {
        ++adapter_index) {
     if (adapter_index != 0) output << ',';
     const Adapter& adapter = adapters[adapter_index];
-    ActivationList encoders = EnumerateHardwareEncoders(adapter, false);
+    const auto encoders = backend == H264Backend::nvenc
+        ? ActivationList{} : EnumerateHardwareEncoders(adapter, false);
     output << "{\"index\":" << adapter.index << ",\"name\":"
            << JSONString(NarrowAscii(adapter.description.Description))
            << ",\"identity\":"
            << JSONString(LuidString(adapter.description.AdapterLuid))
            << ",\"hardwareH264\":[";
+    if (encoders.count == 0 && backend != H264Backend::mft && IsNvidiaAdapter(adapter)) {
+      try {
+        const auto device = CreateDevice(adapter);
+        const NvEncH264Encoder encoder(device.device.Get(), kDefaultVideoProfile);
+        output << "{\"index\":0,\"name\":" << JSONString(encoder.name)
+               << ",\"identity\":" << JSONString(encoder.identity) << '}';
+      } catch (const GateFailure&) {
+        // Capabilities are optional. The live selection reports detailed failures.
+      }
+    }
     for (UINT32 encoder_index = 0; encoder_index < encoders.count;
          ++encoder_index) {
       if (encoder_index != 0) output << ',';
@@ -1433,6 +1446,7 @@ bool SustainsEncodedCadence(VideoEncoder& hardware, ID3D11Device* device,
 struct VideoEncoderSelection final {
   OutputKind kind = OutputKind::vp8;
   std::unique_ptr<VideoEncoder> initial;
+  H264Backend backend = H264Backend::automatic;
 };
 
 using EncoderCandidate = std::pair<UINT, UINT>;
@@ -1475,6 +1489,7 @@ EncoderCandidate SelectEncoderCandidate(std::vector<EncoderCandidate> candidates
 VideoEncoderSelection SelectVideoEncoder(
     ProductArguments& arguments, const std::vector<Adapter>& adapters,
     DeviceContext& device) {
+  const auto backend = ReadH264Backend();
   if (arguments.codec == "vp8") {
     device = CreateDevice(SelectAdapter(adapters, arguments.adapter_index));
     return {};
@@ -1482,41 +1497,60 @@ VideoEncoderSelection SelectVideoEncoder(
   const auto deadline = EncoderClock::now() + std::chrono::seconds(4);
   std::unique_ptr<VideoEncoder> hardware;
   try {
+    const auto primary_mft_index = [&](UINT adapter_index) {
+      return adapter_index == arguments.adapter_index ? arguments.mft_index : 0;
+    };
     std::vector<EncoderCandidate> candidates;
     for (const auto& adapter : adapters) {
       RequireEncoderTime(deadline);
+      const bool try_nvenc = backend != H264Backend::mft && IsNvidiaAdapter(adapter);
+      const UINT preferred_mft = primary_mft_index(adapter.index);
+      if (try_nvenc) candidates.emplace_back(adapter.index, preferred_mft);
+      if (backend == H264Backend::nvenc) continue;
       try {
         const auto encoders = EnumerateHardwareEncoders(adapter, false);
-        for (UINT index = 0; index < encoders.count; ++index)
-          candidates.emplace_back(adapter.index, index);
+        for (UINT index = 0; index < encoders.count; ++index) {
+          if (!try_nvenc || index != preferred_mft)
+            candidates.emplace_back(adapter.index, index);
+        }
       } catch (const GateFailure& error) {
         LogEncoderRejection({adapter.index, 0}, error);
       }
     }
+    if (backend == H264Backend::nvenc && candidates.empty())
+      Fail("nvenc-adapter", "NVENC requires an NVIDIA adapter");
     const auto chosen = SelectEncoderCandidate(candidates,
         {arguments.adapter_index, arguments.mft_index}, deadline,
         [&](EncoderCandidate candidate) {
           const auto& adapter = SelectAdapter(adapters, candidate.first);
           auto next_device = CreateDevice(adapter);
           try {
-            const auto encoders = EnumerateHardwareEncoders(adapter);
-            auto selected = ActivateTransform(encoders, candidate.second, next_device.manager.Get());
-            auto next = std::make_unique<LiveEncoder>(std::move(selected), arguments.profile);
-            if (arguments.codec == "auto") {
+            const auto candidate_backend = candidate.second == primary_mft_index(adapter.index)
+                ? backend : H264Backend::mft;
+            // Share the same converter surfaces between backend probes.
+            EncoderProbeTextures textures;
+            const auto probe = [&](VideoEncoder& encoder) {
+              if (arguments.codec == "auto") {
+                RequireEncoderTime(deadline);
+                // Synthesis/conversion belongs to setup, outside the paced measurement.
+                if (!textures.front())
+                  textures = PrepareEncoderProbeTextures(next_device.device.Get(), arguments.profile);
+                if (!SustainsEncodedCadence(encoder, next_device.device.Get(),
+                        arguments.profile, deadline, textures))
+                  Fail("codec-probe-cadence", "hardware H264 did not sustain the target frame rate");
+              } else if (arguments.codec == "h264") {
+                // Explicit H264 validates output without Auto's cadence measurement.
+                if (!textures.front()) {
+                  FrameConverter converter(next_device.device.Get(), arguments.profile);
+                  textures.front() = CreateEncoderProbeTexture(
+                      next_device.device.Get(), converter, 0, arguments.profile);
+                }
+                encoder.Encode(textures.front().Get(), 0, true, deadline);
+              }
               RequireEncoderTime(deadline);
-              // Synthesis/conversion belongs to setup, outside the paced measurement.
-              const auto textures = PrepareEncoderProbeTextures(next_device.device.Get(), arguments.profile);
-              if (!SustainsEncodedCadence(*next, next_device.device.Get(),
-                      arguments.profile, deadline, textures))
-                Fail("codec-probe-cadence", "hardware H264 did not sustain the target frame rate");
-            }
-            if (arguments.codec == "h264") {
-              // Explicit H264 validates output without Auto's cadence measurement.
-              FrameConverter converter(next_device.device.Get(), arguments.profile);
-              const auto texture = CreateEncoderProbeTexture(
-                  next_device.device.Get(), converter, 0, arguments.profile);
-              next->Encode(texture.Get(), 0, true, deadline);
-            }
+            };
+            auto next = CreateH264Encoder(adapter, next_device, candidate.second, arguments.profile,
+                candidate_backend, probe);
             RequireEncoderTime(deadline);
             device = std::move(next_device);
             // Keep the proven hardware instance; the probe's VSE is already gone.
@@ -1535,9 +1569,9 @@ VideoEncoderSelection SelectVideoEncoder(
                                     : EncoderClock::duration::zero());
     arguments.adapter_index = chosen.first;
     arguments.mft_index = chosen.second;
-    return {OutputKind::h264, std::move(hardware)};
+    return {OutputKind::h264, std::move(hardware), backend};
   } catch (const GateFailure&) {
-    if (arguments.codec == "h264") throw;
+    if (arguments.codec == "h264" || backend == H264Backend::nvenc) throw;
     hardware.reset();
   }
   // Without a sustaining hardware candidate, Auto starts the ordinary VP8 path.
@@ -1790,10 +1824,9 @@ std::vector<std::unique_ptr<OutputWorker>> CreateOutputWorkers(
     const bool original = layer == original_layer;
     AdaptiveEncoder::Factory create;
     if (hardware) {
-      create = [&adapter, &device, encoder_index](const VideoProfile& selected_profile) -> std::unique_ptr<VideoEncoder> {
-        auto activations = EnumerateHardwareEncoders(adapter);
-        auto selected = ActivateTransform(activations, encoder_index, device.manager.Get());
-        return std::make_unique<LiveEncoder>(std::move(selected), selected_profile);
+      create = [&adapter, &device, encoder_index, backend = encoder.backend](
+          const VideoProfile& selected_profile) {
+        return CreateH264Encoder(adapter, device, encoder_index, selected_profile, backend);
       };
     }
     workers.push_back(std::make_unique<OutputWorker>(

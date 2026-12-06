@@ -69,6 +69,11 @@
     "source": "https://www.npmjs.com/package/https-proxy-agent/v/5.0.1",
     "sha256": "b81ec4774d6110248dac4a4a25556fd371dc73cd2d4260368d3b7f671cd87933"
   },
+  "nvenc-api@12.1": {
+    "file": "nvenc-api-12.1.txt",
+    "source": "https://raw.githubusercontent.com/FFmpeg/nv-codec-headers/1889e62e2d35ff7aa9baca2bceb14f053785e6f1/include/ffnvcodec/nvEncodeAPI.h",
+    "sha256": "f8c2243e5f4b7a6fb293df05801c88a85749c3784bb36b455a27b3bb8e957909"
+  },
   "agent-base@6.0.2": {
     "file": "tootallnate-agent-base-6.0.2.txt",
     "source": "https://www.npmjs.com/package/agent-base/v/6.0.2",

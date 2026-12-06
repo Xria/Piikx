@@ -170,6 +170,7 @@ export function writeAppLicenseNotices(repositoryRoot, packageRoot, goCommand, t
       "windows", "webrtc-dependencies.json"), "utf8"));
     const name = `webrtc@${dependencies.webrtc.version}`;
     text += section(name, pinnedNotice(name));
+    text += section("NVIDIA NVENC API 12.1 header (MIT)", pinnedNotice("nvenc-api@12.1"));
   }
   writeFileSync(join(packageRoot, "THIRD-PARTY-NOTICES.txt"), text + moduleSections(notices.modules));
 }

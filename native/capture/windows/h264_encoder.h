@@ -179,6 +179,8 @@ ComPtr<IMFSample> PullOutput(const SelectedTransform& selected,
 ComPtr<IMFSample> CreateSurfaceSample(ID3D11Texture2D* texture,
                                       LONGLONG timestamp100ns,
                                       LONGLONG duration100ns);
+std::optional<std::pair<size_t, size_t>> FindStartCode(
+    const std::vector<UINT8>& bytes, size_t from);
 NalSummary InspectAnnexB(const std::vector<UINT8>& bytes);
 std::vector<UINT8> ReadSample(IMFSample* sample);
 
@@ -203,6 +205,7 @@ class VideoEncoder {
                                     EncoderClock::time_point deadline =
                                         EncoderClock::time_point::max()) = 0;
   virtual void SetBitrate(UINT32 bitrate) = 0;
+  virtual const std::string& ImplementationName() const { return name; }
   const OutputKind kind;
   const std::string name;
   const std::string identity;

@@ -57,7 +57,7 @@ function Invoke-CaptureBuild([string]$command) {
     }
 }
 
-$objects = foreach ($name in @('main', 'process_audio', 'capture_target', 'h264_encoder', 'adaptive_encoder')) {
+$objects = foreach ($name in @('main', 'process_audio', 'capture_target', 'h264_encoder', 'nvenc_h264_encoder', 'adaptive_encoder')) {
     $source = Join-Path $helperDirectory ($name + '.cpp')
     $object = Join-Path $outputPath ($name + '.obj')
     $definitions = if ($name -eq 'adaptive_encoder') { '/DWEBRTC_WIN /DRTC_ENABLE_H265 /DNOMINMAX' } else { '' }
@@ -69,7 +69,7 @@ Invoke-CaptureBuild ('{0} /out:"{1}" {2} "{3}" {4}' -f $linkCommand,$executableP
 if ($Check) {
     $vp8Object = Join-Path $outputPath 'vp8_encoder.obj'
     Invoke-CaptureBuild ('cl.exe {0} /DNDEBUG "{1}" /Fo:"{2}"' -f $compileFlags,(Join-Path $helperDirectory 'vp8_encoder.cpp'),$vp8Object)
-    foreach ($name in @('audio_chunks', 'capture_geometry', 'capture_control', 'capture_target', 'capture_snapshot', 'output_worker', 'mft_event_reader', 'adaptive_encoder')) {
+    foreach ($name in @('audio_chunks', 'capture_geometry', 'capture_control', 'capture_target', 'capture_snapshot', 'output_worker', 'mft_event_reader', 'adaptive_encoder', 'nvenc_h264_encoder')) {
         $source = Join-Path $helperDirectory ($name + '.test.cpp')
         $object = Join-Path $outputPath ($name + '.test.obj')
         $executable = Join-Path $outputPath ($name + '.test.exe')
@@ -81,8 +81,11 @@ if ($Check) {
         if ($name -eq 'adaptive_encoder') {
             $codecObjects = '"{0}" "{1}"' -f (Join-Path $outputPath 'h264_encoder.obj'),$webrtc.Library
         }
+        if ($name -eq 'nvenc_h264_encoder') {
+            $codecObjects = '"{0}" "{1}"' -f (Join-Path $outputPath 'h264_encoder.obj'),(Join-Path $outputPath 'nvenc_h264_encoder.obj')
+        }
         if ($name -eq 'output_worker') {
-            $codecObjects = (@('h264_encoder', 'process_audio', 'capture_target') | ForEach-Object {
+            $codecObjects = (@('h264_encoder', 'nvenc_h264_encoder', 'process_audio', 'capture_target') | ForEach-Object {
                 '"{0}"' -f (Join-Path $outputPath ($_ + '.obj'))
             }) -join ' '
             $codecObjects += ' "{0}"' -f $webrtc.Library
@@ -97,7 +100,7 @@ if ($CheckColor) {
     $object = Join-Path $outputPath 'frame_converter.probe.obj'
     $executable = Join-Path $outputPath 'frame_converter.probe.exe'
     Invoke-CaptureBuild ('cl.exe {0} "{1}" /Fo:"{2}"' -f $compileFlags,$source,$object)
-    $dependencies = @('process_audio', 'capture_target', 'h264_encoder', 'adaptive_encoder') | ForEach-Object {
+    $dependencies = @('process_audio', 'capture_target', 'h264_encoder', 'nvenc_h264_encoder', 'adaptive_encoder') | ForEach-Object {
         '"{0}"' -f (Join-Path $outputPath ($_ + '.obj'))
     }
     Invoke-CaptureBuild ('{0} /out:"{1}" "{2}" {3} "{4}" {5}' -f $linkCommand,$executable,$object,($dependencies -join ' '),$webrtc.Library,$systemLibraries)
