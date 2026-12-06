@@ -197,3 +197,76 @@ func TestDebugScreenshotReleasePaths(t *testing.T) {
 		})
 	}
 }
+
+func TestDebugClipRoundRelaysSignalsOnlyForCurrentTargets(t *testing.T) {
+	var now atomic.Int64
+	now.Store(time.Now().UnixMilli())
+	h := startHarness(t, harnessOptions{now: now.Load})
+	host, clipViewer, frameViewer := openClient(t, h), openClient(t, h), openClient(t, h)
+	authenticate(t, host, h.room, protocol.RoleHost, "clip-host", -1, "clip-share", presenceOptions{roomSession: true})
+	clipAuth := authenticate(t, clipViewer, h.room, protocol.RoleViewer, "clip-viewer", -1, "", presenceOptions{})
+	frameAuth := authenticate(t, frameViewer, h.room, protocol.RoleViewer, "frame-viewer", -1, "", presenceOptions{})
+	clipViewer.sendText(`{"type":"subscribe-debug-screenshot","clip":true}`)
+	clipViewer.sendText(`{"type":"signaling-challenge","sequence":1}`)
+	clipViewer.next("signaling-challenge-response")
+	subscribeScreenshot(frameViewer)
+
+	host.sendJSON(map[string]any{"type": "request-debug-screenshot", "requestId": "clip-round_0001", "clipSeconds": 5})
+	started := nextScreenshotEvent[protocol.DebugScreenshotStartedMessage](host, "debug-screenshot-started")
+	supported := map[string]bool{}
+	for _, target := range started.Targets {
+		supported[target.PeerID] = target.Supported
+	}
+	if len(started.Targets) != 2 || !supported[clipAuth.PeerID] || supported[frameAuth.PeerID] {
+		t.Fatalf("clip targets = %+v", started)
+	}
+	request := nextScreenshotEvent[protocol.DebugClipRequestMessage](clipViewer, "debug-clip-request")
+	if request.RequestID != "clip-round_0001" || request.Seconds != 5 {
+		t.Fatalf("clip request = %+v", request)
+	}
+	// Challenges are rate limited, so the negative checks wait briefly instead.
+	const quiet = 200 * time.Millisecond
+	if _, ok := frameViewer.tryNext("debug-clip-request", quiet); ok {
+		t.Fatal("a Viewer without clip support received a clip request")
+	}
+
+	offer := `{"type":"offer","sdp":"v=0 clip offer"}`
+	clipViewer.sendText(`{"type":"debug-clip-signal","requestId":"clip-round_0001","description":` + offer + `}`)
+	toHost := nextScreenshotEvent[protocol.DebugClipSignalMessage](host, "debug-clip-signal")
+	if toHost.PeerID != clipAuth.PeerID || toHost.Description == nil || toHost.Description.SDP != "v=0 clip offer" {
+		t.Fatalf("Viewer signal at Host = %+v", toHost)
+	}
+	host.sendJSON(map[string]any{"type": "debug-clip-signal", "requestId": "clip-round_0001", "peerId": frameAuth.PeerID,
+		"candidate": map[string]any{"candidate": "candidate:to-non-target"}})
+	host.sendJSON(map[string]any{"type": "debug-clip-signal", "requestId": "stale-round_0001", "peerId": clipAuth.PeerID,
+		"candidate": map[string]any{"candidate": "candidate:stale"}})
+	host.sendJSON(map[string]any{"type": "debug-clip-signal", "requestId": "clip-round_0001", "peerId": clipAuth.PeerID,
+		"description": map[string]any{"type": "answer", "sdp": "v=0 clip answer"}})
+	toViewer := nextScreenshotEvent[protocol.DebugClipSignalMessage](clipViewer, "debug-clip-signal")
+	if toViewer.PeerID != "" || toViewer.Description == nil || toViewer.Description.SDP != "v=0 clip answer" {
+		t.Fatalf("Host signal at Viewer = %+v", toViewer)
+	}
+	frameViewer.sendText(`{"type":"debug-clip-signal","requestId":"clip-round_0001","candidate":{"candidate":"candidate:outsider"}}`)
+	if _, ok := host.tryNext("debug-clip-signal", quiet); ok {
+		t.Fatal("a non-target Viewer signal reached the Host")
+	}
+	if _, ok := frameViewer.tryNext("debug-clip-signal", 0); ok {
+		t.Fatal("a Host signal reached a non-target Viewer")
+	}
+
+	// The round holds the room for its recording plus the screenshot cooldown,
+	// then a new round replaces it even though the Viewer never reported back.
+	now.Add(9_999)
+	requestScreenshot(host, "during-clip")
+	if message := nextScreenshotEvent[protocol.DebugScreenshotRejectedMessage](host, "debug-screenshot-rejected"); message.Reason != "cooldown" || message.RetryAfterMs == nil || *message.RetryAfterMs != 1 {
+		t.Fatalf("clip cooldown rejection = %+v", message)
+	}
+	now.Add(1)
+	requestScreenshot(host, "after-clip")
+	host.next("debug-screenshot-started")
+	clipViewer.sendText(`{"type":"debug-clip-signal","requestId":"clip-round_0001","candidate":{"candidate":"candidate:late"}}`)
+	clipViewer.next("debug-screenshot-request")
+	if _, ok := host.tryNext("debug-clip-signal", quiet); ok {
+		t.Fatal("a replaced clip round still relayed signals")
+	}
+}

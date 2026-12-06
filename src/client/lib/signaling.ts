@@ -86,7 +86,7 @@ export class SignalingClient {
   private hostAudioAvailable: boolean | null = null;
   private coPlayPresenceEnabled = false;
   private coPlayGrants: CoPlayGrant[] = [];
-  private debugScreenshotEnabled = false;
+  private debugScreenshotSubscription: Extract<ClientMessage, { type: "subscribe-debug-screenshot" }> | null = null;
   private viewerReportStatus: Extract<ClientMessage, { type: "subscribe-viewer-report" }>["status"] | null = null;
   interactions: RoomInteractionSession | null = null;
   roomVoice: RoomVoiceSession | null = null;
@@ -177,14 +177,31 @@ export class SignalingClient {
     this.flushAudioPresence();
   }
 
-  enableDebugScreenshot(): void {
-    if (this.stopped || this.identity.role !== "viewer" || this.debugScreenshotEnabled) return;
-    this.debugScreenshotEnabled = true;
-    this.send({ type: "subscribe-debug-screenshot" });
+  /** clip also accepts recorded clip rounds; pass it only when this page can record. */
+  enableDebugScreenshot(clip = false): void {
+    if (this.stopped || this.identity.role !== "viewer" || this.debugScreenshotSubscription) return;
+    this.debugScreenshotSubscription = { type: "subscribe-debug-screenshot", ...(clip ? { clip: true as const } : {}) };
+    this.send(this.debugScreenshotSubscription);
   }
 
-  requestDebugScreenshot(requestId: string): boolean {
-    return this.send({ type: "request-debug-screenshot", requestId });
+  requestDebugScreenshot(requestId: string, clipSeconds?: number): boolean {
+    return this.send({ type: "request-debug-screenshot", requestId, ...(clipSeconds ? { clipSeconds } : {}) });
+  }
+
+  sendDebugClipSignal(
+    requestId: string,
+    signal: { description: RTCSessionDescriptionInit } | { candidate: RTCIceCandidateInit },
+    peerId?: string,
+  ): boolean {
+    const payload = "description" in signal
+      ? { description: { type: signal.description.type as "offer" | "answer", sdp: signal.description.sdp ?? "" } }
+      : { candidate: {
+        candidate: signal.candidate.candidate ?? "",
+        sdpMid: signal.candidate.sdpMid ?? null,
+        sdpMLineIndex: signal.candidate.sdpMLineIndex ?? null,
+        usernameFragment: signal.candidate.usernameFragment ?? null,
+      } };
+    return this.send({ type: "debug-clip-signal", requestId, ...(peerId ? { peerId } : {}), ...payload });
   }
 
   sendDebugScreenshotFailed(
@@ -542,7 +559,7 @@ export class SignalingClient {
         this.reconcileHostShareState(message);
         this.flushAudioPresence();
         this.flushCoPlayPresence();
-        if (this.debugScreenshotEnabled) this.send({ type: "subscribe-debug-screenshot" });
+        if (this.debugScreenshotSubscription) this.send(this.debugScreenshotSubscription);
         if (this.viewerReportStatus !== null) {
           this.send({ type: "subscribe-viewer-report", status: this.viewerReportStatus });
         }

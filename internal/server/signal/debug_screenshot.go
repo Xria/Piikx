@@ -9,6 +9,11 @@ import (
 // Debug screenshots are a Host-requested, in-memory exchange: Viewers upload
 // one PNG each over HTTP, the Host downloads and then releases it. A newer
 // round, Host departure, stopSharing and room close release a room's images.
+//
+// A clip round shares that round slot. Each Viewer records for clipSeconds
+// and sends the file to the Host over its own direct data channel; the server
+// keeps no file and relays only that connection's SDP and ICE candidates while
+// the Viewer remains a target.
 const (
 	debugScreenshotCooldownMs = 5_000
 	// A round with unanswered Viewers blocks a newer one for this long; the
@@ -16,6 +21,9 @@ const (
 	debugScreenshotBusyMs      = 15_000
 	debugScreenshotTokenTTLMs  = 60_000
 	debugScreenshotBudgetBytes = 64 << 20
+	// A clip target may signal for its recording plus this transfer window.
+	// The Host gives up 95 s after recording, so the window outlives its wait.
+	debugClipTransferWindowMs = 105_000
 )
 
 var (
@@ -49,12 +57,19 @@ type debugScreenshotRound struct {
 	requestID     string
 	hostSessionID string
 	startedAtMs   int64
+	// clipSeconds is zero for a screenshot round.
+	clipSeconds int64
 	// pending is keyed by Viewer session ID; images by download nonce.
 	pending map[string]*debugScreenshotTarget
 	images  map[string]debugScreenshotImage
 }
 
-func (s *Server) requestDebugScreenshot(sess *session, actor *authenticatedSession, requestID string) {
+// cooldownMs keeps a clip round from being replaced while it records.
+func (round *debugScreenshotRound) cooldownMs() int64 {
+	return debugScreenshotCooldownMs + round.clipSeconds*1_000
+}
+
+func (s *Server) requestDebugScreenshot(sess *session, actor *authenticatedSession, requestID string, clipSeconds int64) {
 	if actor.role != protocol.RoleHost {
 		s.sendError(sess, "FORBIDDEN", "Only the host may request debug screenshots")
 		return
@@ -74,19 +89,25 @@ func (s *Server) requestDebugScreenshot(sess *session, actor *authenticatedSessi
 	}
 	now := s.now()
 	if previous := s.debugScreenshots[roomID]; previous != nil {
-		if wait := previous.startedAtMs + debugScreenshotCooldownMs - now; wait > 0 {
+		if wait := previous.startedAtMs + previous.cooldownMs() - now; wait > 0 {
 			reject("cooldown", wait)
 			return
 		}
-		if len(previous.pending) > 0 && now < previous.startedAtMs+debugScreenshotBusyMs {
+		// A clip Viewer reports no success to the server, so only screenshot
+		// rounds hold the room after their cooldown.
+		if previous.clipSeconds == 0 && len(previous.pending) > 0 && now < previous.startedAtMs+debugScreenshotBusyMs {
 			reject("busy", 0)
 			return
 		}
 		s.releaseDebugScreenshots(roomID)
 	}
 	round := &debugScreenshotRound{
-		requestID: requestID, hostSessionID: sess.sessionID, startedAtMs: now,
+		requestID: requestID, hostSessionID: sess.sessionID, startedAtMs: now, clipSeconds: clipSeconds,
 		pending: map[string]*debugScreenshotTarget{}, images: map[string]debugScreenshotImage{},
+	}
+	targetTTLMs := int64(debugScreenshotTokenTTLMs)
+	if clipSeconds > 0 {
+		targetTTLMs = clipSeconds*1_000 + debugClipTransferWindowMs
 	}
 	targets := []protocol.DebugScreenshotTarget{}
 	var requests []*session
@@ -100,10 +121,11 @@ func (s *Server) requestDebugScreenshot(sess *session, actor *authenticatedSessi
 		if viewerSession.authenticated.displayName != nil {
 			name = protocol.DisplayName(*viewerSession.authenticated.displayName)
 		}
-		targets = append(targets, protocol.DebugScreenshotTarget{PeerID: viewer.PeerID, DisplayName: name, Supported: viewerSession.debugScreenshot})
-		if viewerSession.debugScreenshot {
+		supported := viewerSession.debugScreenshot && (clipSeconds == 0 || viewerSession.debugClip)
+		targets = append(targets, protocol.DebugScreenshotTarget{PeerID: viewer.PeerID, DisplayName: name, Supported: supported})
+		if supported {
 			round.pending[viewerSession.sessionID] = &debugScreenshotTarget{
-				peerID: viewer.PeerID, displayName: name, nonce: opaqueID(), expiresAtMs: now + debugScreenshotTokenTTLMs,
+				peerID: viewer.PeerID, displayName: name, nonce: opaqueID(), expiresAtMs: now + targetTTLMs,
 			}
 			requests = append(requests, viewerSession)
 		}
@@ -111,10 +133,49 @@ func (s *Server) requestDebugScreenshot(sess *session, actor *authenticatedSessi
 	s.debugScreenshots[roomID] = round
 	s.send(sess, protocol.DebugScreenshotStartedMessage{Type: "debug-screenshot-started", RequestID: requestID, Targets: targets})
 	for _, viewerSession := range requests {
+		if clipSeconds > 0 {
+			s.send(viewerSession, protocol.DebugClipRequestMessage{
+				Type: "debug-clip-request", RequestID: requestID, Seconds: protocol.Int(clipSeconds),
+			})
+			continue
+		}
 		s.send(viewerSession, protocol.DebugScreenshotRequestMessage{
 			Type: "debug-screenshot-request", RequestID: requestID,
 			UploadToken: viewerSession.sessionID + "." + round.pending[viewerSession.sessionID].nonce,
 		})
+	}
+}
+
+// relayDebugClipSignal forwards one clip transfer signal between the round's
+// Host and a current clip target. Late signals from a replaced round are dropped.
+func (s *Server) relayDebugClipSignal(sess *session, actor *authenticatedSession, message protocol.DebugClipSignalMessage) {
+	round := s.debugScreenshots[actor.roomID]
+	if round == nil || round.clipSeconds == 0 || round.requestID != message.RequestID {
+		return
+	}
+	now := s.now()
+	forward := protocol.DebugClipSignalMessage{
+		Type: "debug-clip-signal", RequestID: message.RequestID,
+		Description: message.Description, Candidate: message.Candidate,
+	}
+	switch actor.role {
+	case protocol.RoleHost:
+		if round.hostSessionID != sess.sessionID || message.PeerID == "" {
+			return
+		}
+		for viewerSessionID, target := range round.pending {
+			if target.peerID == message.PeerID && now < target.expiresAtMs {
+				s.sendToSession(viewerSessionID, forward)
+				return
+			}
+		}
+	case protocol.RoleViewer:
+		target := round.pending[sess.sessionID]
+		if message.PeerID != "" || target == nil || now >= target.expiresAtMs {
+			return
+		}
+		forward.PeerID = target.peerID
+		s.sendToSession(round.hostSessionID, forward)
 	}
 }
 
@@ -174,7 +235,7 @@ func (s *Server) expireDebugScreenshots() {
 				delete(round.pending, sessionID)
 			}
 		}
-		if len(round.images) == 0 && len(round.pending) == 0 && now >= round.startedAtMs+debugScreenshotCooldownMs {
+		if len(round.images) == 0 && len(round.pending) == 0 && now >= round.startedAtMs+round.cooldownMs() {
 			delete(s.debugScreenshots, roomID)
 		}
 	}

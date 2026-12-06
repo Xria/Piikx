@@ -122,6 +122,7 @@ describe("shared wire fixture", () => {
       [
         "client:abandon-room",
         "client:authenticate",
+        "client:debug-clip-signal",
         "client:debug-screenshot-failed",
         "client:refresh-sfu",
         "client:relay-capacity",
@@ -182,6 +183,8 @@ describe("shared wire fixture", () => {
     expect([...covered].sort()).toEqual([
       "authenticated",
       "co-play-presence",
+      "debug-clip-request",
+      "debug-clip-signal",
       "debug-screenshot-failed",
       "debug-screenshot-ready",
       "debug-screenshot-rejected",

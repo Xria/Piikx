@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from "react";
 import type { ViewerRoutePreference } from "../../../shared/protocol";
 import type { VideoFit, VideoRotation } from "../../media/video-geometry";
-import { DEBUG_SCREENSHOT_DELAY_OPTIONS, type RoomPreferences } from "../../lib/room-preferences";
+import { DEBUG_CLIP_SECONDS_OPTIONS, DEBUG_SCREENSHOT_DELAY_OPTIONS, type RoomPreferences } from "../../lib/room-preferences";
 import { visualScreenshotCopy } from "../../locales/visual";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
@@ -80,11 +80,14 @@ export function RemoteTouchSettings({ mode, onChange }: NonNullable<PlaybackSett
 export function PlaybackSettings({ picture, pictureActions, preview, remoteTouch, route, relayVolunteer, buffering, debugScreenshot, overlaySettings, reconnect }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "route" | "relayVolunteer" | "buffering"> & {
   picture?: PlaybackSettingsProps;
   pictureActions?: ReactNode;
-  debugScreenshot?: Pick<DebugScreenshotControl, "delaySeconds" | "onChangeDelaySeconds">;
+  debugScreenshot?: Pick<DebugScreenshotControl, "delaySeconds" | "onChangeDelaySeconds" | "clipSeconds" | "onChangeClipSeconds">;
   overlaySettings?: ReactNode; reconnect: ReactNode;
 }) {
   const { t, vis } = useCopy();
   const delayHintId = useId();
+  const clipHintId = useId();
+  const secondsLabel = (value: string) => vis ? visualScreenshotCopy["debug.screenshot.seconds"].replace("{seconds}", value)
+    : t("debug.screenshot.seconds", { seconds: value });
   const routeHint = route?.rejected ? "playback.routeRejected" : route?.sfuOnly ? "playback.routeSfuOnly"
     : route?.peerOnly ? "playback.routePeerOnly" : !route?.sfuAvailable ? "playback.routeNoSfu"
     : `playback.routeHint.${route.preference}` as const;
@@ -113,12 +116,14 @@ export function PlaybackSettings({ picture, pictureActions, preview, remoteTouch
       </div>
       <SegmentedChoice label={t("debug.screenshot.delayed")} describedBy={vis ? undefined : delayHintId}
         value={String(debugScreenshot.delaySeconds)} onChange={value => debugScreenshot.onChangeDelaySeconds(Number(value))}
-        options={DEBUG_SCREENSHOT_DELAY_OPTIONS.map(seconds => {
-          const value = String(seconds);
-          return { value, label: vis ? visualScreenshotCopy["debug.screenshot.seconds"].replace("{seconds}", value)
-            : t("debug.screenshot.seconds", { seconds: value }) };
-        })} />
+        options={DEBUG_SCREENSHOT_DELAY_OPTIONS.map(seconds => ({ value: String(seconds), label: secondsLabel(String(seconds)) }))} />
       {!vis && <p id={delayHintId}>{t("debug.screenshot.delayHint")}</p>}
+      {debugScreenshot.clipSeconds !== undefined && debugScreenshot.onChangeClipSeconds && <>
+        <SegmentedChoice label={t("debug.screenshot.clipSeconds")} describedBy={vis ? undefined : clipHintId}
+          value={String(debugScreenshot.clipSeconds)} onChange={value => debugScreenshot.onChangeClipSeconds?.(Number(value))}
+          options={DEBUG_CLIP_SECONDS_OPTIONS.map(seconds => ({ value: String(seconds), label: secondsLabel(String(seconds)) }))} />
+        {!vis && <p id={clipHintId}>{t("debug.screenshot.clipHint")}</p>}
+      </>}
     </section>}
     {buffering && <section aria-label={t("playback.buffering")}>
       <div className="lr-viewer-settings-heading"><h3><Glyph name="clock" size={17} /><span className={vis ? "visually-hidden" : undefined}>{t("playback.buffering")}</span></h3></div>

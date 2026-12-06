@@ -24,6 +24,21 @@ export const visualScreenshotCopy = {
   "debug.screenshot.noViewers": "👥 0",
   "debug.screenshot.redownload": "↻",
   "debug.screenshot.close": "×",
+  "debug.screenshot.clip": "⏺️",
+  "debug.screenshot.clipIn": "⏱️ {delay}″ → ⏺️ {seconds}″",
+  "debug.screenshot.clipCancel": "× ⏺️ {seconds}″",
+  "debug.screenshot.clipActive": "⏺️ 👤",
+  "debug.screenshot.clipSeconds": "⏺️ ⏳",
+  "debug.screenshot.clipHint": "⏱️ → 🎮 → ⏺️ → 👤 ⇢ 🖥️",
+  "debug.screenshot.clipResults": "⏺️",
+  "debug.screenshot.clipClose": "×",
+  "debug.screenshot.recording": "⏺️",
+  "debug.screenshot.transferring": "⇣ {percent}%",
+  "debug.screenshot.recordUnsupported": "⏺️ ⊘",
+  "debug.screenshot.recordFailed": "⏺️ ⚠️",
+  "debug.screenshot.p2pFailed": "⇄ ⊘",
+  "debug.screenshot.transferFailed": "⇣ ⚠️",
+  "debug.screenshot.disconnected": "👤 ✕",
 } satisfies Record<Extract<CopyKey, `debug.screenshot.${string}`>, string>;
 
 export const visualViewerReportCopy = {

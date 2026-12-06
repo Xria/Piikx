@@ -361,6 +361,10 @@ func DecodeServerMessage(data []byte) (ServerMessage, error) {
 		return decodeDebugScreenshotReady(data)
 	case "debug-screenshot-failed":
 		return decodeDebugScreenshotFailed(data)
+	case "debug-clip-request":
+		return decodeDebugClipRequest(data)
+	case "debug-clip-signal":
+		return decodeDebugClipSignal(data)
 	case "co-play-presence":
 		return decodeCoPlayPresence(data)
 	case "remote-input-peers":

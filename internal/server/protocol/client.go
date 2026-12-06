@@ -258,11 +258,13 @@ func DecodeClientMessage(data []byte) (ClientMessage, error) {
 	case "set-audio-presence":
 		return decodeSetAudioPresence(data)
 	case "subscribe-debug-screenshot":
-		return decodeEmptyClientMessage(data, SubscribeDebugScreenshotMessage{Type: messageType})
+		return decodeSubscribeDebugScreenshot(data)
 	case "request-debug-screenshot":
 		return decodeRequestDebugScreenshot(data)
 	case "debug-screenshot-failed":
 		return decodeViewerDebugScreenshotFailed(data)
+	case "debug-clip-signal":
+		return decodeDebugClipSignal(data)
 	case "subscribe-remote-input":
 		return decodeSubscribeRemoteInput(data)
 	case "subscribe-room-interactions":

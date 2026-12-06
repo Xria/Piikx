@@ -720,6 +720,7 @@ export function HostPage({
         signal: signalRef.current,
         native: nativeModeRef.current
           ? { client: nativeConnection.current, shareId: nativeShareGenerationRef.current } : null,
+        iceConfig: iceConfigRef.current,
       };
     },
   );
@@ -2914,7 +2915,8 @@ export function HostPage({
         onMessage: (message) => {
           if (signalRef.current !== signal || !isCurrentRoomAuthority(activeRoom)) return;
           if (message.type === "debug-screenshot-started" || message.type === "debug-screenshot-ready" ||
-            message.type === "debug-screenshot-failed" || message.type === "debug-screenshot-rejected") {
+            message.type === "debug-screenshot-failed" || message.type === "debug-screenshot-rejected" ||
+            message.type === "debug-clip-signal") {
             handleDebugScreenshot(message);
             return;
           }

@@ -38,7 +38,9 @@ import { RoomVoicePanel, RoomVoiceControls, RoomVoiceSettings } from "../room-vo
 import { getRuntimeCapabilities } from "../lib/api";
 import { browserDebugSequence } from "../lib/debug";
 import { startViewerDebugUploads } from "../lib/viewer-debug-upload";
+import { createViewerDebugClip } from "../media/viewer-debug-clip";
 import { createViewerDebugScreenshotUpload } from "../media/viewer-debug-screenshot";
+import { clipRecorderMimeType } from "../media/video-clip";
 import { ConnectionDetails } from "../components/living/ConnectionDetails";
 import { PawnDetail } from "../components/living/PawnDetail";
 import { Lcd } from "../components/living/RoomChip";
@@ -381,6 +383,7 @@ export function ViewerPage({
   const routeMetrics = routePresentation.evidence?.metrics ?? null;
   const readScreenshotRoute = useEffectEvent(() => ({
     codec: routeMetrics?.codec ?? undefined,
+    bitrateKbps: routeMetrics?.bitrateKbps,
     route: (agoraUpstream ? "agora"
       : assignedRouteKind === "sfu" || assignedRouteKind === "p2p" ? assignedRouteKind : undefined) as "p2p" | "sfu" | "agora" | undefined,
   }));
@@ -653,6 +656,7 @@ export function ViewerPage({
               setCoPlayParticipants([]);
               debugUploads?.cancel();
               screenshotUpload.cancel();
+              debugClip.cancel();
             }
             dispatchPresentation({ type: "signal", signal: status });
           }
@@ -685,6 +689,14 @@ export function ViewerPage({
             void screenshotUpload.upload(message);
             return;
           }
+          if (message.type === "debug-clip-request") {
+            void debugClip.start(message);
+            return;
+          }
+          if (message.type === "debug-clip-signal") {
+            void debugClip.handleSignal(message);
+            return;
+          }
           void handleMessage(message, messageAuthority.tokenFor(message));
         },
       },
@@ -693,6 +705,13 @@ export function ViewerPage({
     const screenshotUpload = createViewerDebugScreenshotUpload({
       getVideo: () => videoRef.current,
       readRoute: readScreenshotRoute,
+      sendFailure: (requestId, reason) => signal.sendDebugScreenshotFailed(requestId, reason),
+    });
+    const debugClip = createViewerDebugClip({
+      getVideo: () => videoRef.current,
+      getIceConfig: () => currentIceConfig,
+      readRoute: readScreenshotRoute,
+      sendSignal: (requestId, clipSignal) => signal.sendDebugClipSignal(requestId, clipSignal),
       sendFailure: (requestId, reason) => signal.sendDebugScreenshotFailed(requestId, reason),
     });
 
@@ -745,7 +764,7 @@ export function ViewerPage({
       }
       if (active && capabilities.audioPresence) signal.enableAudioPresence();
       if (active && capabilities.coPlayPresence) signal.enableCoPlayPresence();
-      if (active && capabilities.debugScreenshot === true) signal.enableDebugScreenshot();
+      if (active && capabilities.debugScreenshot === true) signal.enableDebugScreenshot(clipRecorderMimeType() !== null);
       if (active && capabilities.viewerReportCollection === true) {
         signal.enableViewerReport(typeof CompressionStream === "undefined" ? "unsupported"
           : debugUploads !== null ? "ready" : "debug-disabled");
@@ -2023,6 +2042,7 @@ export function ViewerPage({
       active = false;
       debugUploads?.dispose();
       screenshotUpload.cancel();
+      debugClip.cancel();
       applyScreenBufferRef.current = null;
       setScreenBufferStatus(null);
       requestRelayVolunteerRef.current = null;

@@ -30,20 +30,40 @@ const SCREENSHOT_SAMPLE: readonly DebugScreenshotEntry[] = [
   { id: "3-viewer-ren", role: "viewer", viewerName: "Ren", status: "waiting" },
   { id: "3-viewer-yun", role: "viewer", viewerName: "Yun", status: "legacy-unsupported" },
 ];
+const CLIP_SAMPLE: readonly DebugScreenshotEntry[] = [
+  { id: "clip-mika", role: "viewer", viewerName: "Mika", status: "download-started", width: 1920, height: 1080,
+    codec: "video/H264", route: "p2p", durationMs: 5_020, frames: 296, bytes: 12_600_000 },
+  { id: "clip-ren", role: "viewer", viewerName: "Ren", status: "transferring", progress: 62, width: 2560, height: 1440,
+    codec: "video/H264", route: "sfu", durationMs: 5_010, frames: 241, bytes: 15_100_000 },
+  { id: "clip-yun", role: "viewer", viewerName: "Yun", status: "p2p-failed" },
+  { id: "clip-sora", role: "viewer", viewerName: "Sora", status: "record-unsupported" },
+];
 
 function usePreviewDebugScreenshot(): DebugScreenshotControl {
   const [entries, setEntries] = useState<readonly DebugScreenshotEntry[]>([]);
   const [resultsOpen, setResultsOpen] = useState(false);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
-  const { cancelDelay: _cancelDelay, ...delayControl } = useDebugScreenshotDelay(true, () => cooldownSeconds > 0, capture);
+  const [resultsKind, setResultsKind] = useState<"frame" | "clip">("frame");
+  const [clipSeconds, setClipSeconds] = useState(5);
+  const { cancelDelay: _cancelDelay, ...delayControl } = useDebugScreenshotDelay(true, () => cooldownSeconds > 0,
+    kind => kind === "clip" ? captureClip() : capture());
   useEffect(() => {
     if (cooldownSeconds === 0) return;
     const timer = window.setTimeout(() => setCooldownSeconds(seconds => seconds - 1), 1_000);
     return () => window.clearTimeout(timer);
   }, [cooldownSeconds]);
 
+  function captureClip() {
+    setCooldownSeconds(5);
+    setResultsKind("clip");
+    setEntries(CLIP_SAMPLE.map(entry => entry.status === "download-started"
+      ? { ...entry, blob: new Blob(["preview clip"], { type: "video/mp4" }), filename: `piik-preview-${entry.id}.mp4` } : entry));
+    setResultsOpen(true);
+  }
+
   function capture() {
     setCooldownSeconds(5);
+    setResultsKind("frame");
     const canvas = document.createElement("canvas");
     canvas.width = 1920;
     canvas.height = 1080;
@@ -66,7 +86,8 @@ function usePreviewDebugScreenshot(): DebugScreenshotControl {
   }
 
   return {
-    ...delayControl, entries, resultsOpen, cooldownSeconds,
+    ...delayControl, entries, resultsOpen, cooldownSeconds, resultsKind, clipSeconds,
+    onChangeClipSeconds: setClipSeconds,
     onToggleResults: () => setResultsOpen(open => !open),
     onCloseResults: () => setResultsOpen(false),
     onRedownload: id => {

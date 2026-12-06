@@ -122,6 +122,60 @@
       "valid": false
     },
     {
+      "name": "debug clip viewer opts in",
+      "schema": "client",
+      "json": "{\"type\":\"subscribe-debug-screenshot\",\"clip\":true}",
+      "valid": true
+    },
+    {
+      "name": "debug clip opt in accepts only true",
+      "schema": "client",
+      "json": "{\"type\":\"subscribe-debug-screenshot\",\"clip\":false}",
+      "valid": false
+    },
+    {
+      "name": "debug clip host requests a round",
+      "schema": "client",
+      "json": "{\"type\":\"request-debug-screenshot\",\"requestId\":\"screenshot-round_01\",\"clipSeconds\":15}",
+      "valid": true
+    },
+    {
+      "name": "debug clip request rejects clips beyond the limit",
+      "schema": "client",
+      "json": "{\"type\":\"request-debug-screenshot\",\"requestId\":\"screenshot-round_01\",\"clipSeconds\":16}",
+      "valid": false
+    },
+    {
+      "name": "debug clip viewer reports a direct connection failure",
+      "schema": "client",
+      "json": "{\"type\":\"debug-screenshot-failed\",\"requestId\":\"screenshot-round_01\",\"reason\":\"p2p-failed\"}",
+      "valid": true
+    },
+    {
+      "name": "debug clip viewer sends its offer",
+      "schema": "client",
+      "json": "{\"type\":\"debug-clip-signal\",\"requestId\":\"screenshot-round_01\",\"description\":{\"type\":\"offer\",\"sdp\":\"v=0\"}}",
+      "valid": true
+    },
+    {
+      "name": "debug clip host sends a candidate to a viewer",
+      "schema": "client",
+      "json": "{\"type\":\"debug-clip-signal\",\"requestId\":\"screenshot-round_01\",\"peerId\":\"screenshot-viewer_01\",\"candidate\":{\"candidate\":\"candidate:1 1 udp 1 192.0.2.1 9 typ host\",\"sdpMid\":\"0\",\"sdpMLineIndex\":0}}",
+      "valid": true
+    },
+    {
+      "name": "debug clip signal carries exactly one payload",
+      "schema": "client",
+      "json": "{\"type\":\"debug-clip-signal\",\"requestId\":\"screenshot-round_01\",\"description\":{\"type\":\"offer\",\"sdp\":\"v=0\"},\"candidate\":{\"candidate\":\"\"}}",
+      "valid": false
+    },
+    {
+      "name": "debug clip signal rejects an empty payload",
+      "schema": "client",
+      "json": "{\"type\":\"debug-clip-signal\",\"requestId\":\"screenshot-round_01\"}",
+      "valid": false
+    },
+    {
       "name": "voice listening subscription opt in",
       "schema": "client",
       "json": "{\"type\":\"subscribe-room-voice\",\"deafened\":false}",
@@ -1651,6 +1705,27 @@
       "name": "debug screenshot failure rejects unknown fields",
       "json": "{\"type\":\"debug-screenshot-failed\",\"requestId\":\"screenshot-round_01\",\"reason\":\"disconnected\",\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\",\"retryAfterMs\":5000}",
       "valid": false
+    },
+    {
+      "name": "debug clip request asks a viewer to record",
+      "json": "{\"type\":\"debug-clip-request\",\"requestId\":\"screenshot-round_01\",\"seconds\":15}"
+    },
+    {
+      "name": "debug clip request rejects an empty clip",
+      "json": "{\"type\":\"debug-clip-request\",\"requestId\":\"screenshot-round_01\",\"seconds\":0}",
+      "valid": false
+    },
+    {
+      "name": "debug clip signal names the source viewer",
+      "json": "{\"type\":\"debug-clip-signal\",\"requestId\":\"screenshot-round_01\",\"peerId\":\"screenshot-viewer_01\",\"description\":{\"type\":\"offer\",\"sdp\":\"v=0\"}}"
+    },
+    {
+      "name": "debug clip signal reaches a viewer without a peer",
+      "json": "{\"type\":\"debug-clip-signal\",\"requestId\":\"screenshot-round_01\",\"candidate\":{\"candidate\":\"candidate:1 1 udp 1 192.0.2.1 9 typ host\"}}"
+    },
+    {
+      "name": "debug clip failure forwards the viewer reason",
+      "json": "{\"type\":\"debug-screenshot-failed\",\"requestId\":\"screenshot-round_01\",\"peerId\":\"screenshot-viewer_01\",\"displayName\":\"观众\",\"reason\":\"p2p-failed\"}"
     },
     {
       "name": "viewer-route-selection-accepted",

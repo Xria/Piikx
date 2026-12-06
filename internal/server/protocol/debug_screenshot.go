@@ -9,21 +9,31 @@ import (
 
 // Debug screenshots compare a Host's source picture with each Viewer's
 // decoded picture. Images travel over HTTP; these messages only coordinate.
+// A clip round records each Viewer's presented picture for a few seconds and
+// sends it to the Host over a temporary direct data channel; the server only
+// relays that connection's SDP and ICE candidates.
 
 const (
 	MaxDebugScreenshotDimension = 16_384
 	MaxDebugScreenshotBytes     = 12 << 20
+	MaxDebugClipSeconds         = 15
 )
 
 var debugColorSpaceValuePattern = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 
+// SubscribeDebugScreenshotMessage opts a Viewer in; Clip also accepts clip
+// rounds, so pages without a recorder never receive a clip request.
 type SubscribeDebugScreenshotMessage struct {
 	Type string `json:"type"`
+	Clip bool   `json:"clip,omitempty"`
 }
 
+// RequestDebugScreenshotMessage starts a screenshot round, or a clip round of
+// ClipSeconds when present.
 type RequestDebugScreenshotMessage struct {
-	Type      string `json:"type"`
-	RequestID string `json:"requestId"`
+	Type        string `json:"type"`
+	RequestID   string `json:"requestId"`
+	ClipSeconds *Int   `json:"clipSeconds,omitempty"`
 }
 
 // ViewerDebugScreenshotFailedMessage is a Viewer's report that it could not
@@ -34,9 +44,22 @@ type ViewerDebugScreenshotFailedMessage struct {
 	Reason    string `json:"reason"`
 }
 
+// DebugClipSignalMessage carries one SDP description or ICE candidate of a
+// clip transfer connection. The Host names the target Viewer in PeerID; the
+// server names the source Viewer in PeerID when forwarding to the Host.
+type DebugClipSignalMessage struct {
+	Type        string              `json:"type"`
+	RequestID   string              `json:"requestId"`
+	PeerID      string              `json:"peerId,omitempty"`
+	Description *SessionDescription `json:"description,omitempty"`
+	Candidate   *IceCandidate       `json:"candidate,omitempty"`
+}
+
 func (SubscribeDebugScreenshotMessage) isClientMessage()    {}
 func (RequestDebugScreenshotMessage) isClientMessage()      {}
 func (ViewerDebugScreenshotFailedMessage) isClientMessage() {}
+func (DebugClipSignalMessage) isClientMessage()             {}
+func (DebugClipSignalMessage) isServerMessage()             {}
 
 type DebugScreenshotRejectedMessage struct {
 	Type         string `json:"type"`
@@ -73,6 +96,12 @@ type DebugScreenshotRequestMessage struct {
 	UploadToken string `json:"uploadToken"`
 }
 
+type DebugClipRequestMessage struct {
+	Type      string `json:"type"`
+	RequestID string `json:"requestId"`
+	Seconds   Int    `json:"seconds"`
+}
+
 // DebugScreenshotColorSpace carries the decoder's VideoColorSpace fields.
 type DebugScreenshotColorSpace struct {
 	Primaries string `json:"primaries,omitempty"`
@@ -106,6 +135,7 @@ type DebugScreenshotFailedMessage struct {
 func (DebugScreenshotRejectedMessage) isServerMessage() {}
 func (DebugScreenshotStartedMessage) isServerMessage()  {}
 func (DebugScreenshotRequestMessage) isServerMessage()  {}
+func (DebugClipRequestMessage) isServerMessage()        {}
 func (DebugScreenshotReadyMessage) isServerMessage()    {}
 func (DebugScreenshotFailedMessage) isServerMessage()   {}
 
@@ -121,6 +151,12 @@ func ValidDebugScreenshotCodec(codec string) bool {
 	return videoMimeTypePattern.MatchString(codec)
 }
 
+// validViewerDebugScreenshotFailure lists the reasons a Viewer may report.
+// unsupported and p2p-failed belong to clip rounds.
+func validViewerDebugScreenshotFailure(reason string) bool {
+	return enumOf(reason, "no-frame", "capture-failed", "upload-failed", "unsupported", "p2p-failed")
+}
+
 func ValidDebugScreenshotRoute(route string) bool {
 	return enumOf(route, "p2p", "sfu", "agora")
 }
@@ -132,6 +168,24 @@ func DecodeDebugScreenshotColorSpace(data []byte) (DebugScreenshotColorSpace, er
 	return value, err
 }
 
+func decodeSubscribeDebugScreenshot(data []byte) (ClientMessage, error) {
+	var message SubscribeDebugScreenshotMessage
+	present, err := decodeObject(data, &message)
+	if err != nil {
+		return nil, err
+	}
+	if err = present.require("type"); err != nil {
+		return nil, err
+	}
+	if err = present.optional("clip"); err != nil {
+		return nil, err
+	}
+	if present.has("clip") && !message.Clip {
+		return nil, errors.New("invalid screenshot subscription")
+	}
+	return message, nil
+}
+
 func decodeRequestDebugScreenshot(data []byte) (ClientMessage, error) {
 	var message RequestDebugScreenshotMessage
 	present, err := decodeObject(data, &message)
@@ -141,8 +195,48 @@ func decodeRequestDebugScreenshot(data []byte) (ClientMessage, error) {
 	if err = present.require("type", "requestId"); err != nil {
 		return nil, err
 	}
-	if !ValidOpaqueID(message.RequestID) {
-		return nil, errors.New("invalid screenshot requestId")
+	if err = present.optional("clipSeconds"); err != nil {
+		return nil, err
+	}
+	if !ValidOpaqueID(message.RequestID) ||
+		(message.ClipSeconds != nil && !inRangeInt(*message.ClipSeconds, 1, MaxDebugClipSeconds)) {
+		return nil, errors.New("invalid screenshot request")
+	}
+	return message, nil
+}
+
+// decodeDebugClipSignal serves both directions. The signaling server checks
+// which side must name a peer.
+func decodeDebugClipSignal(data []byte) (DebugClipSignalMessage, error) {
+	var message DebugClipSignalMessage
+	present, err := decodeObject(data, &message)
+	if err != nil {
+		return message, err
+	}
+	if err = present.require("type", "requestId"); err != nil {
+		return message, err
+	}
+	if err = present.optional("peerId", "description", "candidate"); err != nil {
+		return message, err
+	}
+	if !ValidOpaqueID(message.RequestID) || (present.has("peerId") && !ValidOpaqueID(message.PeerID)) ||
+		(message.Description == nil) == (message.Candidate == nil) {
+		return message, errors.New("invalid clip signal")
+	}
+	return message, nil
+}
+
+func decodeDebugClipRequest(data []byte) (ServerMessage, error) {
+	var message DebugClipRequestMessage
+	present, err := decodeObject(data, &message)
+	if err != nil {
+		return nil, err
+	}
+	if err = present.require("type", "requestId", "seconds"); err != nil {
+		return nil, err
+	}
+	if !ValidOpaqueID(message.RequestID) || !inRangeInt(message.Seconds, 1, MaxDebugClipSeconds) {
+		return nil, errors.New("invalid clip request")
 	}
 	return message, nil
 }
@@ -156,7 +250,7 @@ func decodeViewerDebugScreenshotFailed(data []byte) (ClientMessage, error) {
 	if err = present.require("type", "requestId", "reason"); err != nil {
 		return nil, err
 	}
-	if !ValidOpaqueID(message.RequestID) || !enumOf(message.Reason, "no-frame", "capture-failed", "upload-failed") {
+	if !ValidOpaqueID(message.RequestID) || !validViewerDebugScreenshotFailure(message.Reason) {
 		return nil, errors.New("invalid screenshot failure")
 	}
 	return message, nil
@@ -281,7 +375,7 @@ func decodeDebugScreenshotFailed(data []byte) (ServerMessage, error) {
 		return nil, err
 	}
 	if !ValidOpaqueID(message.RequestID) || !ValidOpaqueID(message.PeerID) ||
-		!enumOf(message.Reason, "no-frame", "capture-failed", "upload-failed", "disconnected") {
+		(!validViewerDebugScreenshotFailure(message.Reason) && message.Reason != "disconnected") {
 		return nil, errors.New("invalid screenshot failure")
 	}
 	return message, nil

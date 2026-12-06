@@ -12,6 +12,15 @@ import { readRoomPreferences } from "../src/client/lib/room-preferences";
 import { SignalingClient } from "../src/client/lib/signaling";
 import { useHostDebugScreenshot } from "../src/client/media/use-host-debug-screenshot";
 import { createViewerDebugScreenshotUpload } from "../src/client/media/viewer-debug-screenshot";
+import { createViewerDebugClip } from "../src/client/media/viewer-debug-clip";
+import {
+  DEBUG_CLIP_CHANNEL,
+  buildClipFilename,
+  clipBitsPerSecond,
+  pickClipMimeType,
+  receiveClip,
+  sendClip,
+} from "../src/client/media/video-clip";
 import {
   buildScreenshotFilename,
   captureVideoFramePng,
@@ -197,10 +206,15 @@ function buttonsWithLabel(markup: string, label: string) {
 }
 
 type CaptureContext = NonNullable<ReturnType<Parameters<typeof useHostDebugScreenshot>[1]>>;
+type CaptureSignal = NonNullable<CaptureContext["signal"]>;
 
 async function mountHost(native: CaptureContext["native"] = null) {
-  const request = vi.fn((_id: string) => true);
-  const context: CaptureContext = { roomId, video: video(), signal: { requestDebugScreenshot: request }, native };
+  const request = vi.fn((_id: string, _clipSeconds?: number) => true);
+  const clipSignal = vi.fn<CaptureSignal["sendDebugClipSignal"]>(() => true);
+  const context: CaptureContext = {
+    roomId, video: video(), signal: { requestDebugScreenshot: request, sendDebugClipSignal: clipSignal }, native,
+    iceConfig: { iceServers: [{ urls: ["stun:stun.example.test:3478"] }] },
+  };
   const readContext = vi.fn((current: CaptureContext) => current);
   const page = Object.assign(new EventTarget(), {
     nodeType: 9, defaultView: window, createElement: document.createElement,
@@ -226,7 +240,7 @@ async function mountHost(native: CaptureContext["native"] = null) {
   return {
     get current() { return state!; },
     get control() { return state!.control!; },
-    request, readContext, render,
+    request, clipSignal, readContext, render,
     async capture() {
       await act(async () => { state!.control!.onCapture(); });
       return request.mock.lastCall![0];
@@ -286,7 +300,7 @@ describe("host debug screenshots", () => {
     const { native, captureDebugSnapshot } = nativeCapture(true);
     const latestVideo = video(2, 1280, 720);
     const latestRequest = vi.fn((_id: string) => true);
-    const latestContext = { roomId: "6204", video: latestVideo, signal: { requestDebugScreenshot: latestRequest }, native };
+    const latestContext = { roomId: "6204", video: latestVideo, signal: { requestDebugScreenshot: latestRequest, sendDebugClipSignal: vi.fn(() => true) }, native };
 
     await act(() => host.control.onDelayedCapture());
     expect(host.control).toMatchObject({ pendingDelaySeconds: 2, cooldownSeconds: 0, resultsOpen: false });
@@ -332,13 +346,18 @@ describe("host debug screenshots", () => {
     expect(markup).not.toContain("is-compact-only");
     expect(markup).toContain('role="radiogroup"');
     expect(markup).toContain(say("debug.screenshot.delayHint"));
-    expect(markup.match(/type="radio"/g)).toHaveLength(options.length);
+    // The delay choices come first, followed by the 5 s / 15 s clip lengths.
+    expect(markup.match(/type="radio"/g)).toHaveLength(options.length + 2);
+    expect(markup).toContain(say("debug.screenshot.clipHint"));
     for (const option of options) expect(markup).toContain(`type="radio" aria-label="${option}"`);
     expect(markup.match(/<input type="radio"[^>]*checked=""[^>]*>/)?.[0]).toContain(`aria-label="${options[1]}"`);
     expect(buttonsWithLabel(markup, delayedLabel("2"))).toHaveLength(2);
 
-    await act(() => choice.mock.lastCall![0].onChange("5"));
+    const choiceFor = (label: string) => choice.mock.calls.findLast(([props]) => props.label === label)![0];
+    await act(() => choiceFor(say("debug.screenshot.delayed")).onChange("5"));
     expect(readRoomPreferences().debugScreenshotDelaySeconds).toBe(5);
+    await act(() => choiceFor(say("debug.screenshot.clipSeconds")).onChange("15"));
+    expect(readRoomPreferences()).toMatchObject({ debugScreenshotDelaySeconds: 5, debugClipSeconds: 15 });
     button.mockClear();
     markup = renderControls(host.control);
     expect(markup.match(/<input type="radio"[^>]*checked=""[^>]*>/)?.[0]).toContain(`aria-label="${options[4]}"`);
@@ -353,7 +372,7 @@ describe("host debug screenshots", () => {
     expect(buttonsWithLabel(markup, say("debug.screenshot.action")).every(btn => btn.includes(' disabled=""'))).toBe(true);
     expect(markup).toContain('class="lr-debug-screenshot-countdown" aria-hidden="true">5</span>');
     await act(() => button.mock.calls.find(([props]) => props.title === "debug.screenshot.cancelDelay")![0].onClick!());
-    expect(event).toHaveBeenCalledWith("debug-screenshot", "delayed-canceled", { remainingSeconds: 5 });
+    expect(event).toHaveBeenCalledWith("debug-screenshot", "delayed-canceled", { remainingSeconds: 5, kind: "frame" });
     await act(() => vi.advanceTimersByTime(5_000));
     expect(host.control).toMatchObject({ pendingDelaySeconds: 0, cooldownSeconds: 0, resultsOpen: false });
     expect(host.request).not.toHaveBeenCalled();
@@ -501,12 +520,12 @@ describe("host debug screenshots", () => {
     });
     await act(() => vi.advanceTimersByTime(9_999));
     expect(status()).toMatchObject({
-      "viewer:no-frame-peer": "no-frame", "viewer:disconnected-peer": "failed", "viewer:waiting-peer": "waiting",
+      "viewer:no-frame-peer": "no-frame", "viewer:disconnected-peer": "disconnected", "viewer:waiting-peer": "waiting",
     });
     await act(() => vi.advanceTimersByTime(1));
     expect(status()).toEqual({
       "host-source": "download-started", "host-preview": "download-started", "viewer:ready-peer": "download-started",
-      "viewer:no-frame-peer": "no-frame", "viewer:disconnected-peer": "failed",
+      "viewer:no-frame-peer": "no-frame", "viewer:disconnected-peer": "disconnected",
       "viewer:waiting-peer": "timeout", "viewer:legacy-peer": "legacy-unsupported",
     });
   });
@@ -614,6 +633,161 @@ function startViewer(onMessage: (message: ServerMessage) => void = vi.fn()) {
   return { signal, sockets, authenticated };
 }
 
+class FakeClipPeer extends EventTarget {
+  static created: FakeClipPeer[] = [];
+  connectionState: RTCPeerConnectionState = "new";
+  localDescription: RTCSessionDescriptionInit | null = null;
+  remoteDescription: RTCSessionDescriptionInit | null = null;
+  addIceCandidate = vi.fn(async (_candidate: RTCIceCandidateInit) => {});
+  close = vi.fn(() => { this.connectionState = "closed"; });
+  constructor(readonly config: RTCConfiguration) {
+    super();
+    FakeClipPeer.created.push(this);
+  }
+  async setRemoteDescription(description: RTCSessionDescriptionInit) { this.remoteDescription = description; }
+  async createAnswer(): Promise<RTCSessionDescriptionInit> { return { type: "answer", sdp: "v=0 clip answer" }; }
+  async setLocalDescription(description: RTCSessionDescriptionInit) { this.localDescription = description; }
+  setState(state: RTCPeerConnectionState) {
+    this.connectionState = state;
+    this.dispatchEvent(new Event("connectionstatechange"));
+  }
+  openChannel(label = DEBUG_CLIP_CHANNEL) {
+    const channel = Object.assign(new EventTarget(), {
+      label, binaryType: "blob", readyState: "open",
+      close: vi.fn(() => { channel.readyState = "closed"; }),
+    });
+    this.dispatchEvent(Object.assign(new Event("datachannel"), { channel }));
+    return {
+      channel,
+      send: (data: string | ArrayBuffer) => channel.dispatchEvent(new MessageEvent("message", { data })),
+    };
+  }
+}
+
+describe("host debug clips", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(batchTime);
+    FakeClipPeer.created = [];
+    stubCanvas();
+    vi.stubGlobal("RTCPeerConnection", FakeClipPeer);
+    vi.stubGlobal("window", {
+      setTimeout, clearTimeout, HTMLIFrameElement: class {},
+      localStorage: {
+        getItem: (key: string) => storedPreferences.get(key) ?? null,
+        setItem: (key: string, value: string) => storedPreferences.set(key, value),
+      },
+    });
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  });
+
+  async function startClipRound() {
+    const host = await mountHost();
+    await act(() => host.control.onDelayedClip!());
+    expect(host.control).toMatchObject({ pendingKind: "clip", pendingDelaySeconds: 2 });
+    await act(async () => { vi.advanceTimersByTime(2_000); });
+    const [requestId, seconds] = host.request.mock.lastCall!;
+    expect(seconds).toBe(5);
+    await act(async () => host.current.handleMessage({
+      type: "debug-screenshot-started", requestId, targets: [
+        { peerId: "clip-peer-alice", displayName: "Alice", supported: true },
+        { peerId: "clip-peer-bob", displayName: "Bob", supported: true },
+        { peerId: "clip-peer-carol", displayName: "Carol", supported: false },
+      ],
+    }));
+    return { host, requestId };
+  }
+
+  const statuses = (control: DebugScreenshotControl) => Object.fromEntries(control.entries.map(entry => [entry.id, entry.status]));
+
+  it("receives a clip over the direct channel and reports each failure by reason", async () => {
+    const { host, requestId } = await startClipRound();
+    expect(host.control).toMatchObject({ resultsKind: "clip", clipActive: true, resultsOpen: true });
+    expect(statuses(host.control)).toEqual({
+      "viewer:clip-peer-alice": "recording", "viewer:clip-peer-bob": "recording", "viewer:clip-peer-carol": "legacy-unsupported",
+    });
+
+    await act(async () => host.current.handleMessage({
+      type: "debug-clip-signal", requestId, peerId: "clip-peer-alice", description: { type: "offer", sdp: "v=0 clip offer" },
+    }));
+    const [peer] = FakeClipPeer.created;
+    expect(peer.config.iceServers).toEqual([{ urls: ["stun:stun.example.test:3478"] }]);
+    expect(peer.remoteDescription).toEqual({ type: "offer", sdp: "v=0 clip offer" });
+    expect(host.clipSignal).toHaveBeenCalledWith(requestId, { description: { type: "answer", sdp: "v=0 clip answer" } }, "clip-peer-alice");
+    const candidate = { candidate: "candidate:1 1 udp 1 192.0.2.1 9 typ host" };
+    await act(async () => host.current.handleMessage({ type: "debug-clip-signal", requestId, peerId: "clip-peer-alice", candidate }));
+    expect(peer.addIceCandidate).toHaveBeenCalledWith(candidate);
+
+    peer.setState("connected");
+    const { channel, send } = peer.openChannel();
+    const bytes = new Uint8Array([1, 2, 3, 4, 5]);
+    await act(async () => send(JSON.stringify({
+      mimeType: "video/mp4;codecs=avc1,opus", bytes: bytes.length, width: 1920, height: 1080, durationMs: 5_020,
+      frames: 296, bitsPerSecond: 20_000_000, codec: "video/H264", route: "p2p",
+    })));
+    expect(host.control.entries.find(entry => entry.id === "viewer:clip-peer-alice")).toMatchObject({ status: "transferring", progress: 0 });
+    await act(async () => send(bytes.slice(0, 2).buffer));
+    expect(host.control.entries.find(entry => entry.id === "viewer:clip-peer-alice")?.progress).toBe(40);
+    await act(async () => send(bytes.slice(2).buffer));
+    expect(channel.close).toHaveBeenCalled();
+    expect(peer.close).toHaveBeenCalled();
+    const [blob, filename] = vi.mocked(downloadBlob).mock.lastCall!;
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);
+    // The batch time is taken when the countdown ends and recording starts.
+    expect(filename).toBe("piik-2026-01-02T03-04-07-678+08-00-r9527-clip-Alice-clip-pee-1920x1080-h264-p2p-5s.mp4");
+    expect(host.control.entries.find(entry => entry.id === "viewer:clip-peer-alice")).toMatchObject({
+      status: "download-started", durationMs: 5_020, frames: 296, bytes: 5,
+    });
+
+    // A late Viewer error cannot undo a received clip.
+    await act(async () => host.current.handleMessage({
+      type: "debug-screenshot-failed", requestId, peerId: "clip-peer-alice", displayName: "Alice", reason: "upload-failed",
+    }));
+    expect(host.control.clipActive).toBe(true);
+    await act(async () => host.current.handleMessage({
+      type: "debug-screenshot-failed", requestId, peerId: "clip-peer-bob", displayName: "Bob", reason: "unsupported",
+    }));
+    expect(statuses(host.control)).toMatchObject({ "viewer:clip-peer-alice": "download-started", "viewer:clip-peer-bob": "record-unsupported" });
+    expect(host.control.clipActive).toBe(false);
+  });
+
+  it("tells unreachable Viewers apart from silent ones when the round times out", async () => {
+    const { host, requestId } = await startClipRound();
+    await act(async () => host.current.handleMessage({
+      type: "debug-clip-signal", requestId, peerId: "clip-peer-alice", description: { type: "offer", sdp: "v=0 clip offer" },
+    }));
+    // Signals for other Viewers or rounds are ignored.
+    await act(async () => host.current.handleMessage({
+      type: "debug-clip-signal", requestId, peerId: "clip-peer-carol", description: { type: "offer", sdp: "v=0" },
+    }));
+    await act(async () => host.current.handleMessage({
+      type: "debug-clip-signal", requestId: "stale-round_0001", peerId: "clip-peer-bob", description: { type: "offer", sdp: "v=0" },
+    }));
+    expect(FakeClipPeer.created).toHaveLength(1);
+    await act(async () => { vi.advanceTimersByTime(5_000 + 90_000 + 5_000 - 1); });
+    expect(host.control.clipActive).toBe(true);
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(statuses(host.control)).toMatchObject({ "viewer:clip-peer-alice": "p2p-failed", "viewer:clip-peer-bob": "timeout" });
+    expect(FakeClipPeer.created[0].close).toHaveBeenCalled();
+    expect(host.control.clipActive).toBe(false);
+  });
+
+  it("reports a failed direct connection immediately and blocks captures while recording", async () => {
+    const { host, requestId } = await startClipRound();
+    expect(host.control.cooldownSeconds).toBe(10);
+    await act(() => host.control.onCapture());
+    await act(() => host.control.onDelayedCapture());
+    expect(host.request).toHaveBeenCalledTimes(1);
+    await act(async () => host.current.handleMessage({
+      type: "debug-clip-signal", requestId, peerId: "clip-peer-bob", description: { type: "offer", sdp: "v=0 clip offer" },
+    }));
+    await act(async () => FakeClipPeer.created[0].setState("failed"));
+    expect(statuses(host.control)["viewer:clip-peer-bob"]).toBe("p2p-failed");
+    await act(async () => host.current.reset());
+    expect(host.control).toMatchObject({ clipActive: false, entries: [] });
+  });
+});
+
 describe("viewer debug screenshot signaling", () => {
   it("subscribes only after authentication and resubscribes after reconnecting", async () => {
     const { signal, sockets, authenticated } = startViewer();
@@ -665,5 +839,110 @@ describe("viewer debug screenshot signaling", () => {
     } finally {
       signal.stop();
     }
+  });
+});
+
+describe("viewer debug clips", () => {
+  it("opts into clips only when asked and replays that subscription", () => {
+    const { signal, sockets, authenticated } = startViewer();
+    const socket = sockets[0]!;
+    try {
+      socket.receive(authenticated);
+      signal.enableDebugScreenshot(true);
+      signal.enableDebugScreenshot(false);
+      expect(socket.sent.filter(message => message.type === "subscribe-debug-screenshot"))
+        .toEqual([{ type: "subscribe-debug-screenshot", clip: true }]);
+    } finally {
+      signal.stop();
+    }
+  });
+
+  it.each([
+    ["no-frame", video(1), "video/mp4"],
+    ["unsupported", video(), undefined],
+  ] as const)("reports %s before opening any connection", async (reason, current, mimeType) => {
+    vi.stubGlobal("HTMLMediaElement", { HAVE_CURRENT_DATA: 2 });
+    vi.stubGlobal("RTCPeerConnection", vi.fn());
+    if (mimeType) vi.stubGlobal("MediaRecorder", Object.assign(vi.fn(), { isTypeSupported: (type: string) => type === mimeType }));
+    const sendFailure = vi.fn();
+    const clip = createViewerDebugClip({
+      getVideo: () => current,
+      getIceConfig: () => ({ iceServers: [] }),
+      readRoute: () => ({}),
+      sendSignal: vi.fn(),
+      sendFailure,
+    });
+    await clip.start({ type: "debug-clip-request", requestId: "clip-round_0001", seconds: 5 });
+    expect(sendFailure).toHaveBeenCalledWith("clip-round_0001", reason);
+    expect(RTCPeerConnection).not.toHaveBeenCalled();
+  });
+});
+
+describe("debug clip transfer", () => {
+  it("prefers VP8 WebM, falls back to MP4 and records near the received bitrate", () => {
+    expect(pickClipMimeType(type => type.startsWith("video/"))).toBe("video/webm;codecs=vp8,opus");
+    expect(pickClipMimeType(type => type === "video/mp4" || type === "video/webm")).toBe("video/webm");
+    expect(pickClipMimeType(type => type.startsWith("video/mp4"))).toBe("video/mp4;codecs=avc1,opus");
+    expect(pickClipMimeType(() => false)).toBeNull();
+    expect([undefined, 0, 500, 12_000, 40_000].map(clipBitsPerSecond))
+      .toEqual([8_000_000, 8_000_000, 2_000_000, 12_000_000, 25_000_000]);
+  });
+
+  function channelPair() {
+    const make = () => Object.assign(new EventTarget(), {
+      binaryType: "blob", readyState: "open", bufferedAmount: 0, bufferedAmountLowThreshold: 0,
+      send: vi.fn(), close: vi.fn(),
+    });
+    const sender = make();
+    const receiver = make();
+    sender.send.mockImplementation((data: string | ArrayBuffer) => {
+      queueMicrotask(() => receiver.dispatchEvent(new MessageEvent("message", { data })));
+    });
+    receiver.close.mockImplementation(() => {
+      for (const end of [sender, receiver]) {
+        end.readyState = "closed";
+        end.dispatchEvent(new Event("close"));
+      }
+    });
+    return { sender: sender as unknown as RTCDataChannel, receiver: receiver as unknown as RTCDataChannel };
+  }
+
+  const header = (bytes: number) => ({
+    mimeType: "video/webm;codecs=vp8,opus", bytes, width: 1280, height: 720, durationMs: 15_004, frames: 880,
+    bitsPerSecond: 8_000_000, route: "sfu" as const,
+  });
+
+  it("sends the file in chunks and finishes when the Host closes the channel on receipt", async () => {
+    const { sender, receiver } = channelPair();
+    const file = new Blob([new Uint8Array(150_000).map((_, index) => index % 251)]);
+    const progress: number[] = [];
+    const received = receiveClip(receiver, { signal: new AbortController().signal, onHeader: vi.fn(), onProgress: bytes => progress.push(bytes) });
+    await sendClip(sender, header(file.size), file, new AbortController().signal);
+    const { header: got, blob } = await received;
+    expect(got).toEqual(header(file.size));
+    expect(progress).toEqual([65_536, 131_072, 150_000]);
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array(await file.arrayBuffer()));
+    expect(blob.type).toBe("video/webm;codecs=vp8,opus");
+  });
+
+  it.each([
+    ["an invalid header", (send: (data: string | ArrayBuffer) => void) => send(JSON.stringify({ ...header(4), bytes: 0 }))],
+    ["more bytes than announced", (send: (data: string | ArrayBuffer) => void) => {
+      send(JSON.stringify(header(4)));
+      send(new Uint8Array(5).buffer);
+    }],
+  ])("rejects %s", async (_name, deliver) => {
+    const { receiver } = channelPair();
+    const received = receiveClip(receiver, { signal: new AbortController().signal, onHeader: vi.fn(), onProgress: vi.fn() });
+    deliver(data => receiver.dispatchEvent(new MessageEvent("message", { data })));
+    await expect(received).rejects.toThrow();
+    expect(receiver.close).toHaveBeenCalled();
+  });
+
+  it("names the file after the Viewer, its stream and the clip length", () => {
+    expect(buildClipFilename({
+      timestamp: batchStamp, roomId, displayName: "Mika / 观众", peerId: "peer_0123456789",
+      header: { width: 2560, height: 1440, mimeType: "video/webm", codec: "video/VP8", route: "agora" }, seconds: 15,
+    })).toBe(`${batchPrefix}clip-Mika 观众-peer_012-2560x1440-vp8-agora-15s.webm`);
   });
 });

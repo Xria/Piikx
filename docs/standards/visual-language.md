@@ -520,6 +520,7 @@ type checking rather than silently render a warning triangle.
 | Start and choose a source / 分享与选源 | `cast`, `share`, `switchSource` | Start sharing, capture a screen, replace the current capture source respectively. A captured window keeps window chrome or a display stand. |
 | Capture source / 采集来源 | `window`, `display` | An application window or a whole display; these nouns remain distinct from the source-switch action. |
 | Debug screenshot / 调试截图 | `screenshot` | A viewfinder with a central lens marks the action that captures still frames of the shared picture. |
+| Debug clip / 调试片段 | `record` | A frame with a solid record dot marks the action that records a short clip of what each Viewer is shown. |
 | Invitation URL / 邀请链接 | `link`, `InviteLink`, `linkOff` | A URL and its disabled/revoked form. Keep the chain when copying or rejecting it. Copying is local; a send-to-chat scene is a separate action. |
 | Credential / 凭证 | `key`, password dots | Site passphrase or room password, identified by the field label. Room-code admission with a password shows both fields. |
 | Restriction / 受限 | `lock` | Restricted entry, concealed password or a setting fixed by availability; show the affected object. A lock never promises anonymity or secure media. |

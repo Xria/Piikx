@@ -60,6 +60,7 @@ type session struct {
 	audioPresence              bool
 	coPlayPresence             bool
 	debugScreenshot            bool
+	debugClip                  bool
 	remoteInput                bool
 	inputEndpoint              string
 	inputSecret                string

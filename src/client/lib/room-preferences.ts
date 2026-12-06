@@ -8,6 +8,10 @@ export const DEBUG_SCREENSHOT_DELAY_OPTIONS = [1, 2, 3, 4, 5] as const;
 export const DEFAULT_DEBUG_SCREENSHOT_DELAY_SECONDS = 2;
 export const debugScreenshotDelaySecondsSchema = z.literal(DEBUG_SCREENSHOT_DELAY_OPTIONS)
   .catch(DEFAULT_DEBUG_SCREENSHOT_DELAY_SECONDS).default(DEFAULT_DEBUG_SCREENSHOT_DELAY_SECONDS);
+export const DEBUG_CLIP_SECONDS_OPTIONS = [5, 15] as const;
+export const DEFAULT_DEBUG_CLIP_SECONDS = 5;
+export const debugClipSecondsSchema = z.literal(DEBUG_CLIP_SECONDS_OPTIONS)
+  .catch(DEFAULT_DEBUG_CLIP_SECONDS).default(DEFAULT_DEBUG_CLIP_SECONDS);
 export const CHAT_OVERLAY_LIMITS = { scale: [.8, 1.3], opacity: [.4, 1], speed: [.5, 1.5] } as const;
 export const CHAT_OVERLAY_DEFAULTS = { scale: 1, opacity: 1, speed: 1, colorBySender: false };
 export const REMOTE_KEYBOARD_PAGES = ["letters", "symbols", "functions", "text"] as const;
@@ -19,6 +23,7 @@ const roomPreferencesSchema = z.object({
   pictureRotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).catch(0).default(0),
   previewAutoPause: z.boolean().default(true),
   debugScreenshotDelaySeconds: debugScreenshotDelaySecondsSchema,
+  debugClipSeconds: debugClipSecondsSchema,
   screenBufferTargetMs: z.number().min(0).max(MAX_PLAYBACK_BUFFER_TARGET_MS).nullable().default(null),
   routePreference: viewerRoutePreferenceSchema.default("auto"),
   hostRelay: routeRelaySchema.default("server"),

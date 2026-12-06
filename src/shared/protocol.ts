@@ -944,7 +944,19 @@ const signalingChallengeSequenceSchema = z
   .min(0)
   .max(Number.MAX_SAFE_INTEGER);
 
-const debugScreenshotViewerFailureReasons = ["no-frame", "capture-failed", "upload-failed"] as const;
+// unsupported and p2p-failed belong to clip rounds.
+const debugScreenshotViewerFailureReasons = ["no-frame", "capture-failed", "upload-failed", "unsupported", "p2p-failed"] as const;
+const MAX_DEBUG_CLIP_SECONDS = 15;
+const debugClipSecondsSchema = z.number().int().min(1).max(MAX_DEBUG_CLIP_SECONDS);
+// One SDP description or ICE candidate of a clip transfer connection. The Host
+// names the target Viewer; the server names the source Viewer for the Host.
+const debugClipSignalSchema = z.object({
+  type: z.literal("debug-clip-signal"),
+  requestId: opaqueIdSchema,
+  peerId: opaqueIdSchema.optional(),
+  description: sessionDescriptionSchema.optional(),
+  candidate: iceCandidateSchema.optional(),
+}).strict().refine(value => (value.description === undefined) !== (value.candidate === undefined));
 const viewerReportSubscriptionStatusSchema = z.enum(["ready", "debug-disabled", "unsupported"]);
 const viewerReportUploadFailureReasons = ["upload-failed", "timeout"] as const;
 
@@ -957,13 +969,18 @@ export const clientMessageSchema = z.union([
     requestId: opaqueIdSchema,
     reason: z.enum(viewerReportUploadFailureReasons),
   }).strict(),
-  z.object({ type: z.literal("subscribe-debug-screenshot") }).strict(),
-  z.object({ type: z.literal("request-debug-screenshot"), requestId: opaqueIdSchema }).strict(),
+  z.object({ type: z.literal("subscribe-debug-screenshot"), clip: z.literal(true).optional() }).strict(),
+  z.object({
+    type: z.literal("request-debug-screenshot"),
+    requestId: opaqueIdSchema,
+    clipSeconds: debugClipSecondsSchema.optional(),
+  }).strict(),
   z.object({
     type: z.literal("debug-screenshot-failed"),
     requestId: opaqueIdSchema,
     reason: z.enum(debugScreenshotViewerFailureReasons),
   }).strict(),
+  debugClipSignalSchema,
   z.object({ type: z.literal("set-relay-volunteer"), enabled: z.boolean(),
     capacity: z.number().int().min(0).max(MAX_VIEWERS_PER_ROOM_LIMIT),
     settings: z.boolean().optional(), physicalCapacity: z.number().int().min(0).max(MAX_VIEWERS_PER_ROOM_LIMIT).optional(),
@@ -1280,6 +1297,8 @@ export const serverMessageSchema = z.union([
     displayName: displayNameSchema,
     reason: z.enum([...debugScreenshotViewerFailureReasons, "disconnected"]),
   }).strict(),
+  z.object({ type: z.literal("debug-clip-request"), requestId: opaqueIdSchema, seconds: debugClipSecondsSchema }).strict(),
+  debugClipSignalSchema,
   z.object({ type: z.literal("relay-volunteer"), enabled: z.boolean(),
     capacity: z.number().int().min(0).max(MAX_VIEWERS_PER_ROOM_LIMIT),
     roomCapacity: z.number().int().min(1).max(MAX_VIEWERS_PER_ROOM_LIMIT).optional(),

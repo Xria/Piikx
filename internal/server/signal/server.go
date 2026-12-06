@@ -1483,9 +1483,16 @@ func (s *Server) handleAuthenticatedMessage(sess *session, authenticated *authen
 	case protocol.SubscribeDebugScreenshotMessage:
 		if authenticated.role == protocol.RoleViewer {
 			sess.debugScreenshot = true
+			sess.debugClip = m.Clip
 		}
 	case protocol.RequestDebugScreenshotMessage:
-		s.requestDebugScreenshot(sess, authenticated, m.RequestID)
+		var clipSeconds int64
+		if m.ClipSeconds != nil {
+			clipSeconds = int64(*m.ClipSeconds)
+		}
+		s.requestDebugScreenshot(sess, authenticated, m.RequestID, clipSeconds)
+	case protocol.DebugClipSignalMessage:
+		s.relayDebugClipSignal(sess, authenticated, m)
 	case protocol.ViewerDebugScreenshotFailedMessage:
 		if authenticated.role == protocol.RoleViewer {
 			s.failDebugScreenshot(authenticated.roomID, sess.sessionID, m.RequestID, m.Reason)
