@@ -26,6 +26,24 @@ export const visualScreenshotCopy = {
   "debug.screenshot.close": "×",
 } satisfies Record<Extract<CopyKey, `debug.screenshot.${string}`>, string>;
 
+export const visualViewerReportCopy = {
+  "debug.viewerReports.action": "💾",
+  "debug.viewerReports.cooldown": "{seconds}″",
+  "debug.viewerReports.collecting": "⏳ {saved}/{total}",
+  "debug.viewerReports.complete": "💾 {saved}/{total}",
+  "debug.viewerReports.empty": "👥 0",
+  "debug.viewerReports.waiting": "…",
+  "debug.viewerReports.saved": "✓",
+  "debug.viewerReports.debugDisabled": "⚙️ ×",
+  "debug.viewerReports.unsupported": "⊘",
+  "debug.viewerReports.failed": "×",
+  "debug.viewerReports.disconnected": "🔌 ×",
+  "debug.viewerReports.timeout": "⌛",
+  "debug.viewerReports.unavailable": "💾 ×",
+  "debug.viewerReports.requestDisconnected": "🔌 ×",
+  "debug.viewerReports.requestTimeout": "⌛",
+} satisfies Record<Extract<CopyKey, `debug.viewerReports.${string}`>, string>;
+
 // Visual mode expresses the same title states without language-specific copy.
 export const visualTitleFrames = {
   hostActive: { label: "📺", variations: [

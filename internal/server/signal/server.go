@@ -197,6 +197,7 @@ type Server struct {
 	// is the memory held by all stored images.
 	debugScreenshots     map[string]*debugScreenshotRound
 	debugScreenshotBytes int64
+	viewerReportRounds   map[string]*viewerReportRound
 
 	heartbeatStop func() bool
 	closing       bool
@@ -243,6 +244,7 @@ func New(options Options) (*Server, error) {
 		shares:                        map[string]roomShare{},
 		deferredViewerPresenceRooms:   map[string]struct{}{},
 		debugScreenshots:              map[string]*debugScreenshotRound{},
+		viewerReportRounds:            map[string]*viewerReportRound{},
 	}
 	if s.maxConnections <= 0 || s.maxUnauthenticatedConnections <= 0 ||
 		s.maxUnauthenticatedConnections > s.maxConnections {
@@ -445,6 +447,7 @@ func (s *Server) Close(ctx context.Context) error {
 	for roomID := range s.debugScreenshots {
 		s.releaseDebugScreenshots(roomID)
 	}
+	clear(s.viewerReportRounds)
 	for roomID := range s.voices {
 		s.closeRoomVoice(roomID)
 	}
@@ -675,6 +678,7 @@ func (s *Server) armHeartbeat() {
 		pings := s.heartbeat()
 		s.expireEmptyRooms()
 		s.expireDebugScreenshots()
+		s.expireViewerReportRounds()
 		s.armHeartbeat()
 		s.mu.Unlock()
 		for _, sess := range pings {
@@ -929,6 +933,7 @@ func (s *Server) completeAuthentication(sess *session, request authRequest, part
 	roomID := participant.RoomID
 	if participant.ReplacedSessionID != "" {
 		s.disconnectDebugScreenshot(roomID, participant.Role, participant.ReplacedSessionID)
+		s.disconnectViewerReport(roomID, participant.Role, participant.ReplacedSessionID)
 	}
 	shareGeneration := ""
 	if participant.Role == protocol.RoleHost && request.role == protocol.RoleHost {
@@ -1484,6 +1489,16 @@ func (s *Server) handleAuthenticatedMessage(sess *session, authenticated *authen
 	case protocol.ViewerDebugScreenshotFailedMessage:
 		if authenticated.role == protocol.RoleViewer {
 			s.failDebugScreenshot(authenticated.roomID, sess.sessionID, m.RequestID, m.Reason)
+		}
+	case protocol.SubscribeViewerReportMessage:
+		if authenticated.role == protocol.RoleViewer && s.viewerReportUpload {
+			sess.viewerReportStatus = m.Status
+		}
+	case protocol.RequestViewerReportsMessage:
+		s.requestViewerReports(sess, authenticated, m.RequestID)
+	case protocol.ViewerReportUploadFailedMessage:
+		if authenticated.role == protocol.RoleViewer {
+			s.failViewerReport(authenticated.roomID, sess.sessionID, m.RequestID, m.Reason)
 		}
 	case protocol.SubscribeCoPlayPresenceMessage:
 		if authenticated.role == protocol.RoleViewer {

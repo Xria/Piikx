@@ -267,6 +267,11 @@ the next attempt, subject to the Browser's bounded history. Sleeping or closed
 pages can miss the interval. Browser **Web report** downloads the in-page history.
 App Local makes the Browser report available through the download action.
 
+On supported Sites, a Host in Browser Debug mode can collect reports from
+online Viewers who have diagnostics enabled, with a 30-second room cooldown.
+Manual and automatic uploads share an incremental cursor and the same archive
+and retention limits, while the five-minute automatic timer runs independently.
+
 Server Debug is controlled by its startup environment or CLI. Browser `?debug=1`
 enables Browser collection and, for supported Hosted Viewers, the uploads above.
 App Native/capture and Server logging each use their own startup controls.

@@ -379,6 +379,16 @@ func DecodeServerMessage(data []byte) (ServerMessage, error) {
 		return decodeSharingStartFailed(data)
 	case "signaling-challenge-response":
 		return decodeChallengeResponse(data)
+	case "viewer-report-rejected":
+		return decodeViewerReportRejected(data)
+	case "viewer-report-started":
+		return decodeViewerReportStarted(data)
+	case "viewer-report-request":
+		return decodeViewerReportRequest(data)
+	case "viewer-report-saved":
+		return decodeViewerReportSaved(data)
+	case "viewer-report-failed":
+		return decodeViewerReportFailed(data)
 	case "viewer-report-upload":
 		var message ViewerReportUploadMessage
 		present, err := decodeObject(data, &message)

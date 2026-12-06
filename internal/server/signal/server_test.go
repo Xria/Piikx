@@ -410,6 +410,7 @@ type harnessOptions struct {
 	endpointMediaCopyCapacity           int
 	stunURLs                            []string
 	natPredictionEnabled                bool
+	viewerReportUpload                  bool
 	now                                 func() int64
 	store                               *room.Store
 	room                                *room.CreatedRoom
@@ -498,6 +499,7 @@ func startHarness(t *testing.T, options harnessOptions) *harness {
 			NATPredictionEnabled: options.natPredictionEnabled,
 		}),
 		NATPredictionEnabled: options.natPredictionEnabled,
+		ViewerReportUpload:   options.viewerReportUpload,
 		AllowedOrigins:       map[string]struct{}{allowedOrigin: {}},
 		SiteAccessAtUpgrade: func(request *http.Request) bool {
 			return options.siteAccessPassword == "" ||

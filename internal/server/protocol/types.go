@@ -224,6 +224,7 @@ type RuntimeCapabilities struct {
 	RemoteInput                bool     `json:"remoteInput,omitempty"`
 	ViewerRouteSelection       bool     `json:"viewerRouteSelection,omitempty"`
 	ViewerReportUpload         bool     `json:"viewerReportUpload,omitempty"`
+	ViewerReportCollection     bool     `json:"viewerReportCollection,omitempty"`
 	AudioPresence              bool     `json:"audioPresence,omitempty"`
 	CoPlayPresence             bool     `json:"coPlayPresence,omitempty"`
 	DebugScreenshot            bool     `json:"debugScreenshot,omitempty"`
@@ -240,7 +241,7 @@ func (v *RuntimeCapabilities) UnmarshalJSON(data []byte) error {
 	if present == nil {
 		return errors.New("runtime capabilities must be an object")
 	}
-	if err := present.optional("sfu", "sfuOnly", "roomInteractions", "roomVoice", "roomVoiceListeningPresence", "roomVoiceBitrate", "relayVolunteer", "roomRelayCapacity", "hostRoomSession", "natPrediction", "remoteInput", "viewerRouteSelection", "viewerReportUpload", "audioPresence", "coPlayPresence", "debugScreenshot", "agoraRelay", "roomReactionIds"); err != nil {
+	if err := present.optional("sfu", "sfuOnly", "roomInteractions", "roomVoice", "roomVoiceListeningPresence", "roomVoiceBitrate", "relayVolunteer", "roomRelayCapacity", "hostRoomSession", "natPrediction", "remoteInput", "viewerRouteSelection", "viewerReportUpload", "viewerReportCollection", "audioPresence", "coPlayPresence", "debugScreenshot", "agoraRelay", "roomReactionIds"); err != nil {
 		return err
 	}
 	for key, target := range map[string]*bool{
@@ -254,6 +255,7 @@ func (v *RuntimeCapabilities) UnmarshalJSON(data []byte) error {
 		"remoteInput":                &v.RemoteInput,
 		"viewerRouteSelection":       &v.ViewerRouteSelection,
 		"viewerReportUpload":         &v.ViewerReportUpload,
+		"viewerReportCollection":     &v.ViewerReportCollection,
 		"audioPresence":              &v.AudioPresence,
 		"coPlayPresence":             &v.CoPlayPresence,
 		"debugScreenshot":            &v.DebugScreenshot,

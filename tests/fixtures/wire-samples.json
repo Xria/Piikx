@@ -44,6 +44,42 @@
   },
   "clientMessages": [
     {
+      "name": "viewer report subscription",
+      "schema": "client",
+      "json": "{\"type\":\"subscribe-viewer-report\",\"status\":\"ready\"}",
+      "valid": true
+    },
+    {
+      "name": "viewer report subscription rejects a result status",
+      "schema": "client",
+      "json": "{\"type\":\"subscribe-viewer-report\",\"status\":\"waiting\"}",
+      "valid": false
+    },
+    {
+      "name": "viewer report host requests a round",
+      "schema": "client",
+      "json": "{\"type\":\"request-viewer-reports\",\"requestId\":\"report-round_01\"}",
+      "valid": true
+    },
+    {
+      "name": "viewer report request rejects unknown fields",
+      "schema": "client",
+      "json": "{\"type\":\"request-viewer-reports\",\"requestId\":\"report-round_01\",\"roomId\":\"1234\"}",
+      "valid": false
+    },
+    {
+      "name": "viewer report viewer sends a failure",
+      "schema": "client",
+      "json": "{\"type\":\"viewer-report-failed\",\"requestId\":\"report-round_01\",\"reason\":\"timeout\"}",
+      "valid": true
+    },
+    {
+      "name": "viewer report viewer cannot report disconnection",
+      "schema": "client",
+      "json": "{\"type\":\"viewer-report-failed\",\"requestId\":\"report-round_01\",\"reason\":\"disconnected\"}",
+      "valid": false
+    },
+    {
       "name": "debug screenshot viewer opts in",
       "schema": "client",
       "json": "{\"type\":\"subscribe-debug-screenshot\"}",
@@ -1437,6 +1473,78 @@
     }
   ],
   "serverMessages": [
+    {
+      "name": "viewer report cooldown rejection",
+      "json": "{\"type\":\"viewer-report-rejected\",\"requestId\":\"report-round_01\",\"reason\":\"cooldown\",\"retryAfterMs\":30000}"
+    },
+    {
+      "name": "viewer report unavailable rejection",
+      "json": "{\"type\":\"viewer-report-rejected\",\"requestId\":\"report-round_01\",\"reason\":\"unavailable\"}"
+    },
+    {
+      "name": "viewer report retry hint rejects null",
+      "json": "{\"type\":\"viewer-report-rejected\",\"requestId\":\"report-round_01\",\"reason\":\"cooldown\",\"retryAfterMs\":null}",
+      "valid": false
+    },
+    {
+      "name": "viewer report round targets",
+      "json": "{\"type\":\"viewer-report-started\",\"requestId\":\"report-round_01\",\"targets\":[{\"peerId\":\"report-viewer_01\",\"displayName\":\"观众\",\"status\":\"waiting\"}]}"
+    },
+    {
+      "name": "viewer report round without targets",
+      "json": "{\"type\":\"viewer-report-started\",\"requestId\":\"report-round_01\",\"targets\":[]}"
+    },
+    {
+      "name": "viewer report target rejects unknown fields",
+      "json": "{\"type\":\"viewer-report-started\",\"requestId\":\"report-round_01\",\"targets\":[{\"peerId\":\"report-viewer_01\",\"displayName\":\"观众\",\"status\":\"waiting\",\"sessionId\":\"report-viewer_01\"}]}",
+      "valid": false
+    },
+    {
+      "name": "viewer report target rejects subscription status",
+      "json": "{\"type\":\"viewer-report-started\",\"requestId\":\"report-round_01\",\"targets\":[{\"peerId\":\"report-viewer_01\",\"displayName\":\"观众\",\"status\":\"ready\"}]}",
+      "valid": false
+    },
+    {
+      "name": "viewer report upload request",
+      "json": "{\"type\":\"viewer-report-request\",\"requestId\":\"report-round_01\",\"uploadToken\":\"AAAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\"}"
+    },
+    {
+      "name": "viewer report upload request rejects a short token",
+      "json": "{\"type\":\"viewer-report-request\",\"requestId\":\"report-round_01\",\"uploadToken\":\"AAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\"}",
+      "valid": false
+    },
+    {
+      "name": "viewer report saved archive",
+      "json": "{\"type\":\"viewer-report-saved\",\"requestId\":\"report-round_01\",\"peerId\":\"report-viewer_01\",\"displayName\":\"观众\",\"filename\":\"viewer-20261206T150405.123456789+0800-r1234-1.json.gz\",\"savedAt\":\"2026-12-06T15:04:05.123+08:00\"}"
+    },
+    {
+      "name": "viewer report saved archive accepts a UTC leap date",
+      "json": "{\"type\":\"viewer-report-saved\",\"requestId\":\"report-round_01\",\"peerId\":\"report-viewer_01\",\"displayName\":\"观众\",\"filename\":\"viewer-20240229T000000.000000000Z-r1234-1.json.gz\",\"savedAt\":\"2024-02-29T00:00:00.000Z\"}"
+    },
+    {
+      "name": "viewer report saved archive rejects an invalid date",
+      "json": "{\"type\":\"viewer-report-saved\",\"requestId\":\"report-round_01\",\"peerId\":\"report-viewer_01\",\"displayName\":\"观众\",\"filename\":\"viewer-20261206T150405.123456789+0800-r1234-1.json.gz\",\"savedAt\":\"2026-02-30T15:04:05.123+08:00\"}",
+      "valid": false
+    },
+    {
+      "name": "viewer report saved archive rejects a non-millisecond timestamp",
+      "json": "{\"type\":\"viewer-report-saved\",\"requestId\":\"report-round_01\",\"peerId\":\"report-viewer_01\",\"displayName\":\"观众\",\"filename\":\"viewer-20261206T150405.123456789+0800-r1234-1.json.gz\",\"savedAt\":\"2026-12-06T15:04:05.1234+08:00\"}",
+      "valid": false
+    },
+    {
+      "name": "viewer report saved archive rejects a path",
+      "json": "{\"type\":\"viewer-report-saved\",\"requestId\":\"report-round_01\",\"peerId\":\"report-viewer_01\",\"displayName\":\"观众\",\"filename\":\"../viewer-20261206T150405.123456789+0800-r1234-1.json.gz\",\"savedAt\":\"2026-12-06T15:04:05.123+08:00\"}",
+      "valid": false
+    },
+    {
+      "name": "viewer report disconnection result",
+      "json": "{\"type\":\"viewer-report-failed\",\"requestId\":\"report-round_01\",\"peerId\":\"report-viewer_01\",\"displayName\":\"观众\",\"reason\":\"disconnected\"}"
+    },
+    {
+      "name": "viewer report failure rejects an unknown reason",
+      "json": "{\"type\":\"viewer-report-failed\",\"requestId\":\"report-round_01\",\"peerId\":\"report-viewer_01\",\"displayName\":\"观众\",\"reason\":\"unavailable\"}",
+      "valid": false
+    },
     {
       "name": "debug screenshot cooldown rejection",
       "json": "{\"type\":\"debug-screenshot-rejected\",\"requestId\":\"screenshot-round_01\",\"reason\":\"cooldown\",\"retryAfterMs\":5000}"

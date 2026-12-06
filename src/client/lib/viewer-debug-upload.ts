@@ -4,10 +4,12 @@ const UPLOAD_INTERVAL_MS = 5 * 60_000;
 const UPLOAD_TIMEOUT_MS = 30_000;
 const MAX_REPORT_BYTES = 1024 * 1024;
 
-async function packReport(afterSequence: number, signal: AbortSignal) {
+type ViewerReportUploadFailureReason = "upload-failed" | "timeout";
+
+async function packReport(afterSequence: number, signal: AbortSignal, allowEmpty: boolean) {
   const report = await collectBrowserDebug(afterSequence);
   const lastSequence = report.history.lastSequence;
-  if (lastSequence === null) return null;
+  if (!allowEmpty && lastSequence === null) return null;
 
   while (!signal.aborted) {
     const json = new Blob([JSON.stringify(report)]);
@@ -31,19 +33,87 @@ async function packReport(afterSequence: number, signal: AbortSignal) {
 
 // The room socket supplies authority. The larger report travels separately so
 // media negotiation retains the existing signaling message limit and queue.
-export function startViewerDebugUploads(requestTicket: () => boolean, initialSequence: number) {
+export function startViewerDebugUploads(
+  requestTicket: () => boolean,
+  initialSequence: number,
+  sendFailure?: (requestId: string, reason: ViewerReportUploadFailureReason) => void,
+) {
   if (!browserDebugEnabled || typeof CompressionStream === "undefined") return null;
   let afterSequence = initialSequence;
   let waitingForTicket = false;
   let inFlight: AbortController | null = null;
+  let pendingManual: { requestId: string; uploadToken: string; resolve: () => void } | null = null;
 
   const timer = window.setInterval(() => {
-    if (!inFlight) waitingForTicket = requestTicket();
+    if (!inFlight && !pendingManual) waitingForTicket = requestTicket();
   }, UPLOAD_INTERVAL_MS);
 
   function cancel(): void {
     waitingForTicket = false;
+    pendingManual?.resolve();
+    pendingManual = null;
     inFlight?.abort();
+  }
+
+  async function runUpload(uploadToken: string, requestId?: string): Promise<void> {
+    const controller = inFlight = new AbortController();
+    const { signal } = controller;
+    let timedOut = false;
+    let failed = false;
+    const deadline = window.setTimeout(() => {
+      if (signal.aborted) return;
+      timedOut = true;
+      controller.abort();
+    }, UPLOAD_TIMEOUT_MS);
+    try {
+      const data = await packReport(afterSequence, signal, requestId !== undefined);
+      if (signal.aborted) return;
+      if (!data) {
+        if (requestId !== undefined) {
+          debugEvent("debug-upload", "pack-failed", { manual: true, requestId });
+          failed = true;
+        }
+        return;
+      }
+      const response = await fetch("/api/viewer-debug-report", {
+        method: "POST",
+        headers: { "Content-Type": "application/gzip", Authorization: `Bearer ${uploadToken}` },
+        body: data.gzip,
+        redirect: "error",
+        signal,
+      });
+      if (signal.aborted) return;
+      if (response.status !== 204) {
+        debugEvent("debug-upload", "rejected", { status: response.status });
+        failed = true;
+        return;
+      }
+      afterSequence = data.lastSequence ?? afterSequence;
+      debugEvent("debug-upload", "saved", requestId === undefined
+        ? { bytes: data.gzip.size }
+        : { bytes: data.gzip.size, manual: true, requestId });
+    } catch (error) {
+      if (!signal.aborted) {
+        debugError("debug-upload", "failed", error);
+        failed = true;
+      }
+    } finally {
+      window.clearTimeout(deadline);
+      if (requestId !== undefined) {
+        if (timedOut) debugEvent("debug-upload", "timed-out", { manual: true, requestId });
+        if (timedOut || (failed && !signal.aborted)) {
+          try {
+            sendFailure?.(requestId, timedOut ? "timeout" : "upload-failed");
+          } catch (error) {
+            debugError("debug-upload", "failure-notice-failed", error, { requestId });
+          }
+        }
+      }
+      inFlight = null;
+      const next = pendingManual;
+      pendingManual = null;
+      if (next) void runUpload(next.uploadToken, next.requestId).then(next.resolve);
+    }
   }
 
   return {
@@ -53,34 +123,18 @@ export function startViewerDebugUploads(requestTicket: () => boolean, initialSeq
       cancel();
     },
     async upload(uploadToken: string) {
-      if (!waitingForTicket || inFlight) return;
+      if (!waitingForTicket) return;
       waitingForTicket = false;
-      const controller = inFlight = new AbortController();
-      const { signal } = controller;
-      const deadline = window.setTimeout(() => controller.abort(), UPLOAD_TIMEOUT_MS);
-      try {
-        const data = await packReport(afterSequence, signal);
-        if (!data || signal.aborted) return;
-        const response = await fetch("/api/viewer-debug-report", {
-          method: "POST",
-          headers: { "Content-Type": "application/gzip", Authorization: `Bearer ${uploadToken}` },
-          body: data.gzip,
-          redirect: "error",
-          signal,
-        });
-        if (response.status !== 204) {
-          debugEvent("debug-upload", "rejected", { status: response.status });
-          return;
-        }
-        if (signal.aborted) return;
-        afterSequence = data.lastSequence;
-        debugEvent("debug-upload", "saved", { bytes: data.gzip.size });
-      } catch (error) {
-        if (!signal.aborted) debugError("debug-upload", "failed", error);
-      } finally {
-        window.clearTimeout(deadline);
-        inFlight = null;
-      }
+      if (inFlight || pendingManual) return;
+      await runUpload(uploadToken);
+    },
+    uploadManual(requestId: string, uploadToken: string): Promise<void> {
+      waitingForTicket = false;
+      if (!inFlight) return runUpload(uploadToken, requestId);
+      return new Promise<void>(resolve => {
+        pendingManual?.resolve();
+        pendingManual = { requestId, uploadToken, resolve };
+      });
     },
   };
 }

@@ -68,14 +68,15 @@ const qualitySettings = {
 
 describe("runtime capabilities", () => {
   it("defaults missing capabilities off and ignores unknown descriptors", () => {
-    expect(runtimeCapabilitiesSchema.parse({})).toEqual({ sfu: false, agoraRelay: false, natPrediction: false, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
+    expect(runtimeCapabilitiesSchema.parse({})).toEqual({ sfu: false, agoraRelay: false, natPrediction: false, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, viewerReportCollection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
     expect(runtimeCapabilitiesSchema.parse({ sfu: true, extra: { enabled: true } }))
-      .toEqual({ sfu: true, agoraRelay: false, natPrediction: false, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
+      .toEqual({ sfu: true, agoraRelay: false, natPrediction: false, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, viewerReportCollection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
     expect(runtimeCapabilitiesSchema.parse({ natPrediction: true, SFU: true }))
-      .toEqual({ sfu: false, agoraRelay: false, natPrediction: true, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
+      .toEqual({ sfu: false, agoraRelay: false, natPrediction: true, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, viewerReportCollection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
     expect(runtimeCapabilitiesSchema.parse({ sfu: true, natPrediction: true }))
-      .toEqual({ sfu: true, agoraRelay: false, natPrediction: true, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
+      .toEqual({ sfu: true, agoraRelay: false, natPrediction: true, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, viewerReportCollection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
     expect(runtimeCapabilitiesSchema.parse({ debugScreenshot: true }).debugScreenshot).toBe(true);
+    expect(runtimeCapabilitiesSchema.parse({ viewerReportCollection: true }).viewerReportCollection).toBe(true);
     expect(runtimeCapabilitiesSchema.parse({ sfu: true, agoraRelay: true }).agoraRelay).toBe(true);
     expect(runtimeCapabilitiesSchema.parse({ sfu: true, sfuOnly: true }).sfuOnly).toBe(true);
     expect(runtimeCapabilitiesSchema.parse({ roomRelayCapacity: true }).roomRelayCapacity).toBe(true);
@@ -91,6 +92,7 @@ describe("runtime capabilities", () => {
       { roomReactionIds: [true] }, { roomReactionIds: [""] },
       { roomVoiceListeningPresence: null }, { roomVoiceListeningPresence: "true" }, { agoraRelay: "true" },
       { debugScreenshot: null }, { debugScreenshot: "true" },
+      { viewerReportCollection: null }, { viewerReportCollection: "true" },
     ]) {
       expect(runtimeCapabilitiesSchema.safeParse(value).success).toBe(false);
     }

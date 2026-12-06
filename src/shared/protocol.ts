@@ -256,6 +256,7 @@ export const runtimeCapabilitiesSchema = z.object({
   remoteInput: z.boolean().default(false),
   viewerRouteSelection: z.boolean().default(false),
   viewerReportUpload: z.boolean().optional(),
+  viewerReportCollection: z.boolean().default(false),
   audioPresence: z.boolean().default(false),
   coPlayPresence: z.boolean().default(false),
   debugScreenshot: z.boolean().default(false),
@@ -944,9 +945,18 @@ const signalingChallengeSequenceSchema = z
   .max(Number.MAX_SAFE_INTEGER);
 
 const debugScreenshotViewerFailureReasons = ["no-frame", "capture-failed", "upload-failed"] as const;
+const viewerReportSubscriptionStatusSchema = z.enum(["ready", "debug-disabled", "unsupported"]);
+const viewerReportUploadFailureReasons = ["upload-failed", "timeout"] as const;
 
 export const clientMessageSchema = z.union([
   z.object({ type: z.literal("request-viewer-report-upload") }).strict(),
+  z.object({ type: z.literal("subscribe-viewer-report"), status: viewerReportSubscriptionStatusSchema }).strict(),
+  z.object({ type: z.literal("request-viewer-reports"), requestId: opaqueIdSchema }).strict(),
+  z.object({
+    type: z.literal("viewer-report-failed"),
+    requestId: opaqueIdSchema,
+    reason: z.enum(viewerReportUploadFailureReasons),
+  }).strict(),
   z.object({ type: z.literal("subscribe-debug-screenshot") }).strict(),
   z.object({ type: z.literal("request-debug-screenshot"), requestId: opaqueIdSchema }).strict(),
   z.object({
@@ -1193,7 +1203,47 @@ const debugScreenshotColorSpaceSchema = z.object({
   fullRange: z.boolean().optional(),
 }).strict();
 
+const viewerReportTargetSchema = z.object({
+  peerId: opaqueIdSchema,
+  displayName: displayNameSchema,
+  status: z.enum(["waiting", "debug-disabled", "unsupported"]),
+}).strict();
+const viewerReportFilenameSchema = z.string().regex(
+  /^viewer-[0-9]{8}T[0-9]{6}\.[0-9]{9}(?:Z|\+0800)-r[1-9][0-9]{3}-[0-9]+\.json\.gz$/,
+);
+
 export const serverMessageSchema = z.union([
+  z.object({
+    type: z.literal("viewer-report-rejected"),
+    requestId: opaqueIdSchema,
+    reason: z.enum(["cooldown", "unavailable"]),
+    retryAfterMs: z.number().int().min(0).max(60_000).optional(),
+  }).strict(),
+  z.object({
+    type: z.literal("viewer-report-started"),
+    requestId: opaqueIdSchema,
+    targets: z.array(viewerReportTargetSchema).max(MAX_VIEWERS_PER_ROOM_LIMIT),
+  }).strict(),
+  z.object({
+    type: z.literal("viewer-report-request"),
+    requestId: opaqueIdSchema,
+    uploadToken: sessionTokenSchema,
+  }).strict(),
+  z.object({
+    type: z.literal("viewer-report-saved"),
+    requestId: opaqueIdSchema,
+    peerId: opaqueIdSchema,
+    displayName: displayNameSchema,
+    filename: viewerReportFilenameSchema,
+    savedAt: z.iso.datetime({ offset: true, precision: 3 }),
+  }).strict(),
+  z.object({
+    type: z.literal("viewer-report-failed"),
+    requestId: opaqueIdSchema,
+    peerId: opaqueIdSchema,
+    displayName: displayNameSchema,
+    reason: z.enum([...viewerReportUploadFailureReasons, "disconnected"]),
+  }).strict(),
   z.object({
     type: z.literal("debug-screenshot-rejected"),
     requestId: opaqueIdSchema,

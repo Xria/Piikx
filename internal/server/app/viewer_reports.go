@@ -9,12 +9,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 	"github.com/TNTcraftHIM/Piik/internal/server/signal"
 )
 
@@ -26,10 +26,7 @@ const (
 	viewerReportStampLayout  = "20060102T150405.000000000Z0700"
 )
 
-var (
-	utc8                 = time.FixedZone("UTC+8", 8*60*60)
-	viewerReportFilename = regexp.MustCompile(`^viewer-([0-9]{8}T[0-9]{6}\.[0-9]{9}(?:Z|\+0800))-r[1-9][0-9]{3}-[0-9]+\.json\.gz$`)
-)
+var utc8 = time.FixedZone("UTC+8", 8*60*60)
 
 type viewerReports struct {
 	directory string
@@ -49,7 +46,7 @@ func (s *Server) handleViewerReport(writer http.ResponseWriter, request *http.Re
 		return
 	}
 	token := bearerToken(request)
-	if signaling.ViewerReportRoom(token, false) == "" {
+	if !signaling.AuthorizeViewerReportUpload(token) {
 		sendJSON(writer, http.StatusUnauthorized, errorBody{"Unauthorized"})
 		return
 	}
@@ -62,10 +59,15 @@ func (s *Server) handleViewerReport(writer http.ResponseWriter, request *http.Re
 		return
 	}
 	archive := s.viewerReports
+	timer := time.NewTimer(10 * time.Second)
 	select {
 	case archive.slots <- struct{}{}:
+		timer.Stop()
 		defer func() { <-archive.slots }()
-	default:
+	case <-request.Context().Done():
+		timer.Stop()
+		return
+	case <-timer.C:
 		sendJSON(writer, http.StatusServiceUnavailable, errorBody{"Report store busy"})
 		return
 	}
@@ -79,15 +81,22 @@ func (s *Server) handleViewerReport(writer http.ResponseWriter, request *http.Re
 		sendJSON(writer, http.StatusBadRequest, errorBody{"Invalid report"})
 		return
 	}
-	roomID := signaling.ViewerReportRoom(token, true)
-	if roomID == "" {
+	grant, ok := signaling.ConsumeViewerReportToken(token)
+	if !ok {
 		sendJSON(writer, http.StatusUnauthorized, errorBody{"Unauthorized"})
 		return
 	}
-	if err := archive.save(roomID, body); err != nil {
+	filename, savedAt, err := archive.save(grant.RoomID, body)
+	if err != nil {
 		s.logger.Warn("Viewer debug report could not be saved")
+		if grant.Manual {
+			signaling.FailManualViewerReport(grant, "upload-failed")
+		}
 		sendJSON(writer, http.StatusServiceUnavailable, errorBody{"Report store unavailable"})
 		return
+	}
+	if grant.Manual {
+		signaling.CompleteManualViewerReport(grant, filename, savedAt)
 	}
 	writer.WriteHeader(http.StatusNoContent)
 }
@@ -106,28 +115,33 @@ func validViewerReport(body []byte) bool {
 	return len(data) > 0 && data[0] == '{' && json.Valid(data)
 }
 
-func (archive *viewerReports) save(roomID string, body []byte) error {
+func (archive *viewerReports) save(roomID string, body []byte) (filename string, savedAt string, err error) {
 	archive.mu.Lock()
 	defer archive.mu.Unlock()
 	if err := os.MkdirAll(archive.directory, 0700); err != nil {
-		return err
+		return "", "", err
 	}
 	if err := archive.makeSpace(int64(len(body))); err != nil {
-		return err
+		return "", "", err
 	}
 	file, err := os.CreateTemp(archive.directory, ".incoming-report-*")
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	defer os.Remove(file.Name())
 	_, writeErr := file.Write(body)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
-		return err
+		return "", "", err
 	}
-	stamp := time.Now().In(utc8).Format(viewerReportStampLayout)
+	receivedAt := time.Now().In(utc8)
+	stamp := receivedAt.Format(viewerReportStampLayout)
+	savedAt = receivedAt.Format("2006-01-02T15:04:05.000Z07:00")
 	suffix := strings.TrimPrefix(filepath.Base(file.Name()), ".incoming-report-")
-	name := "viewer-" + stamp + "-r" + roomID + "-" + suffix + ".json.gz"
-	return os.Rename(file.Name(), filepath.Join(archive.directory, name))
+	filename = "viewer-" + stamp + "-r" + roomID + "-" + suffix + ".json.gz"
+	if err := os.Rename(file.Name(), filepath.Join(archive.directory, filename)); err != nil {
+		return "", "", err
+	}
+	return filename, savedAt, nil
 }
 
 func (archive *viewerReports) makeSpace(incomingBytes int64) error {
@@ -155,7 +169,7 @@ func (archive *viewerReports) makeSpace(incomingBytes int64) error {
 			}
 			continue
 		}
-		match := viewerReportFilename.FindStringSubmatch(name)
+		match := protocol.ViewerReportFilenamePattern.FindStringSubmatch(name)
 		if match == nil {
 			continue
 		}

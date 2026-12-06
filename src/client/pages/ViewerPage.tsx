@@ -676,6 +676,11 @@ export function ViewerPage({
             void debugUploads?.upload(message.uploadToken);
             return;
           }
+          if (message.type === "viewer-report-request") {
+            if (debugUploads) void debugUploads.uploadManual(message.requestId, message.uploadToken);
+            else signal.sendViewerReportFailed(message.requestId, "upload-failed");
+            return;
+          }
           if (message.type === "debug-screenshot-request") {
             void screenshotUpload.upload(message);
             return;
@@ -734,12 +739,17 @@ export function ViewerPage({
       if (active && capabilities.viewerReportUpload) {
         debugUploads = startViewerDebugUploads(
           () => signal.send({ type: "request-viewer-report-upload" }), debugUploadStart,
+          (requestId, reason) => signal.sendViewerReportFailed(requestId, reason),
         );
         setDebugUploadEnabled(debugUploads !== null);
       }
       if (active && capabilities.audioPresence) signal.enableAudioPresence();
       if (active && capabilities.coPlayPresence) signal.enableCoPlayPresence();
       if (active && capabilities.debugScreenshot === true) signal.enableDebugScreenshot();
+      if (active && capabilities.viewerReportCollection === true) {
+        signal.enableViewerReport(typeof CompressionStream === "undefined" ? "unsupported"
+          : debugUploads !== null ? "ready" : "debug-disabled");
+      }
       if (active && capabilities.roomInteractions) setInteractionSession(signal.enableRoomInteractions(capabilities.roomReactionIds));
       if (active && capabilities.roomVoice) setRoomVoiceSession(signal.enableRoomVoice({ listeningPresence: capabilities.roomVoiceListeningPresence, bitrate: capabilities.roomVoiceBitrate }));
       if (active) {

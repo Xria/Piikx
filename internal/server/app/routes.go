@@ -96,6 +96,7 @@ func (s *Server) route(
 			RemoteInput:                true,
 			ViewerRouteSelection:       true,
 			ViewerReportUpload:         s.viewerReports != nil,
+			ViewerReportCollection:     s.viewerReports != nil,
 			AudioPresence:              true,
 			CoPlayPresence:             true,
 			DebugScreenshot:            true,

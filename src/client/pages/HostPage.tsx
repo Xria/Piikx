@@ -23,7 +23,8 @@ import {
   type RoutePolicy,
   type RouteRelay,
 } from "../../shared/protocol";
-import { AppHeader, LedStrip } from "../components/living/Header";
+import { AppHeader, BrowserDiagnosticsButton, LedStrip } from "../components/living/Header";
+import { ViewerReportButton, ViewerReportResults } from "../components/living/ViewerReportControl";
 import { WelcomeLine } from "../components/living/WelcomeLine";
 import type { CouchEntry } from "../components/living/Couch";
 import { SharingSettings } from "../components/living/SharingSettings";
@@ -36,6 +37,7 @@ import { CopyRoomInvite, RoomInviteField } from "../components/living/RoomInvite
 import { useTheaterMode } from "../components/living/use-theater-mode";
 import { useHostPreviewPlayback } from "../components/living/use-host-preview-playback";
 import { useHostDebugScreenshot } from "../media/use-host-debug-screenshot";
+import { useHostViewerReports } from "../lib/use-host-viewer-reports";
 import { readRoomPreferences, saveRoomPreferences } from "../lib/room-preferences";
 import type { VideoFit } from "../media/video-geometry";
 import type { RoomInteractionSession } from "../lib/room-interactions";
@@ -695,6 +697,17 @@ export function HostPage({
   const nativePreviewTailRef = useRef<Promise<void>>(Promise.resolve());
   const nativeSourcePathRef = useRef<NativeCapturePath | null>(null);
   const nativeShareCleanupRef = useRef<Promise<void>>(Promise.resolve());
+  const [serverViewerReportCollection, setServerViewerReportCollection] = useState(false);
+  const {
+    control: viewerReports,
+    handleMessage: handleViewerReportMessage,
+    handleDisconnected: handleViewerReportDisconnected,
+    reset: resetViewerReports,
+  } = useHostViewerReports(
+    browserDebugEnabled && serverViewerReportCollection && room !== null,
+    signalStatus === "connected",
+    requestId => signalRef.current?.requestViewerReports(requestId) === true,
+  );
   const [serverDebugScreenshot, setServerDebugScreenshot] = useState(false);
   const { control: debugScreenshot, handleMessage: handleDebugScreenshot, reset: resetDebugScreenshot } = useHostDebugScreenshot(
     browserDebugEnabled && serverDebugScreenshot && phase === "live",
@@ -968,6 +981,7 @@ export function HostPage({
 
   function disposeResources(notifyServer: boolean, keepRoomSession = false): void {
     resetDebugScreenshot();
+    if (!keepRoomSession) resetViewerReports();
     setAgoraQuotaExhausted(false);
     if (routePolicyDraftRef.current) {
       applyRoutePolicy(routePolicyDraftRef.current);
@@ -2848,6 +2862,8 @@ export function HostPage({
     previous?.stop();
     resetDebugScreenshot();
     setServerDebugScreenshot(false);
+    resetViewerReports();
+    setServerViewerReportCollection(false);
     hostRelayAvailableRef.current = false;
     requestedRelayCapacityRef.current = null;
     setHostRelaySupported(false);
@@ -2880,6 +2896,8 @@ export function HostPage({
             setSignalStatus(status);
             if (status === "connected") {
               setNoticeValue(current => current?.kind === "key" && current.key === "host.pause.signalRecovering" ? null : current);
+            } else {
+              handleViewerReportDisconnected();
             }
           }
         },
@@ -2898,6 +2916,11 @@ export function HostPage({
           if (message.type === "debug-screenshot-started" || message.type === "debug-screenshot-ready" ||
             message.type === "debug-screenshot-failed" || message.type === "debug-screenshot-rejected") {
             handleDebugScreenshot(message);
+            return;
+          }
+          if (message.type === "viewer-report-started" || message.type === "viewer-report-rejected" ||
+            message.type === "viewer-report-saved" || message.type === "viewer-report-failed") {
+            handleViewerReportMessage(message);
             return;
           }
           if (message.type === "relay-volunteer") {
@@ -3044,6 +3067,7 @@ export function HostPage({
     void getRuntimeCapabilities().then(capabilities => {
       if (signalRef.current === signal) {
         setServerDebugScreenshot(capabilities.debugScreenshot === true);
+        setServerViewerReportCollection(capabilities.viewerReportCollection === true);
         hostRelayAvailableRef.current = capabilities.roomRelayCapacity === true && !capabilities.sfuOnly;
         setHostRelaySupported(hostRelayAvailableRef.current);
         updateHostRelayCapacity();
@@ -4121,6 +4145,13 @@ export function HostPage({
     <div className="lr-app">
       <AppHeader
         atHome
+        {...(viewerReports ? {
+          diagnosticControl: <>
+            <BrowserDiagnosticsButton size="compact" quiet />
+            <ViewerReportButton control={viewerReports} />
+          </>,
+          diagnosticPanel: <ViewerReportResults control={viewerReports} />,
+        } : {})}
         onAppConnected={() => {
           if (nativeSourceRequestRef.current) void openCaptureSourcePicker();
         }}

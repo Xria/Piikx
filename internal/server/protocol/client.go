@@ -275,6 +275,12 @@ func DecodeClientMessage(data []byte) (ClientMessage, error) {
 		return decodeSignalingChallenge(data)
 	case "request-viewer-report-upload":
 		return decodeEmptyClientMessage(data, RequestViewerReportUploadMessage{Type: messageType})
+	case "subscribe-viewer-report":
+		return decodeSubscribeViewerReport(data)
+	case "request-viewer-reports":
+		return decodeRequestViewerReports(data)
+	case "viewer-report-failed":
+		return decodeViewerReportUploadFailed(data)
 	case "signal":
 		return decodeClientSignal(data)
 	case "restart-request":

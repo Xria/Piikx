@@ -65,6 +65,7 @@ type session struct {
 	inputSecret                string
 	nextInteractionAtMs        int64
 	viewerReportNonce          string
+	viewerReportStatus         string
 	viewerReportExpiresAtMs    int64
 	nextViewerReportAtMs       int64
 

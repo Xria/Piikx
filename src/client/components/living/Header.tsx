@@ -85,7 +85,11 @@ const webVersion = import.meta.env.VITE_PIIK_VERSION ?? "development";
 const webRelease = /^v\d+\.\d+\.\d+$/.test(webVersion)
   ? `https://github.com/TNTcraftHIM/Piik/releases/tag/${webVersion}` : null;
 
-function BrowserHelpContent({ active, diagnosticControl }: { active: boolean; diagnosticControl?: React.ReactNode }) {
+function BrowserHelpContent({ active, diagnosticControl, diagnosticPanel }: {
+  active: boolean;
+  diagnosticControl?: React.ReactNode;
+  diagnosticPanel?: React.ReactNode;
+}) {
   const { lang, vis, t } = useCopy();
   const guide = guideLink(lang, "troubleshooting");
   return <div className={`lr-help-content${vis ? " is-visual" : ""}`}>
@@ -103,10 +107,14 @@ function BrowserHelpContent({ active, diagnosticControl }: { active: boolean; di
         {diagnosticControl === undefined ? <BrowserDiagnosticsButton size="compact" quiet /> : diagnosticControl}
       </>}
     </nav>
+    {active && diagnosticPanel}
   </div>;
 }
 
-function BrowserHelpMenu({ diagnosticControl }: { diagnosticControl?: React.ReactNode }) {
+function BrowserHelpMenu({ diagnosticControl, diagnosticPanel }: {
+  diagnosticControl?: React.ReactNode;
+  diagnosticPanel?: React.ReactNode;
+}) {
   const { vis, t } = useCopy();
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -124,12 +132,16 @@ function BrowserHelpMenu({ diagnosticControl }: { diagnosticControl?: React.Reac
       className="lr-anchored-card lr-help-menu" onToggle={event => {
         if (event.target === event.currentTarget) setOpen(event.newState === "open");
       }}>
-      <BrowserHelpContent active={open} diagnosticControl={diagnosticControl} />
+      <BrowserHelpContent active={open} diagnosticControl={diagnosticControl} diagnosticPanel={diagnosticPanel} />
     </div>, document.body)}
   </>;
 }
 
-export function HeaderControls({ diagnosticControl, appControl }: { diagnosticControl?: React.ReactNode; appControl?: React.ReactNode } = {}) {
+export function HeaderControls({ diagnosticControl, diagnosticPanel, appControl }: {
+  diagnosticControl?: React.ReactNode;
+  diagnosticPanel?: React.ReactNode;
+  appControl?: React.ReactNode;
+} = {}) {
   const { vis, t } = useCopy();
   const controls = useRef<HTMLDivElement>(null), trigger = useRef<HTMLSpanElement>(null), options = useRef<HTMLDivElement>(null);
   const focusInline = useRef(false);
@@ -197,7 +209,9 @@ export function HeaderControls({ diagnosticControl, appControl }: { diagnosticCo
             {themeButton}
           </Tooltip>
         </div>
-        {compact ? <BrowserHelpContent active={open} diagnosticControl={diagnosticControl} /> : <BrowserHelpMenu diagnosticControl={diagnosticControl} />}
+        {compact
+          ? <BrowserHelpContent active={open} diagnosticControl={diagnosticControl} diagnosticPanel={diagnosticPanel} />
+          : <BrowserHelpMenu diagnosticControl={diagnosticControl} diagnosticPanel={diagnosticPanel} />}
       </div>
     </div>
   );
@@ -207,12 +221,14 @@ export function AppHeader({
   led,
   homeHref = "/",
   diagnosticControl,
+  diagnosticPanel,
   onAppConnected,
   atHome = false,
 }: {
   led?: React.ReactNode;
   homeHref?: string;
   diagnosticControl?: React.ReactNode;
+  diagnosticPanel?: React.ReactNode;
   onAppConnected?: () => void;
   atHome?: boolean;
 }) {
@@ -230,7 +246,7 @@ export function AppHeader({
       </a>}
       <div className="lr-top-right">
         {led}
-        <HeaderControls diagnosticControl={diagnosticControl}
+        <HeaderControls diagnosticControl={diagnosticControl} diagnosticPanel={diagnosticPanel}
           appControl={homeHref !== "/client" ? <AppConnectionButton onConnected={onAppConnected} /> : undefined} />
       </div>
     </header>

@@ -132,6 +132,7 @@ func (s *Server) handleDisconnect(sess *session) {
 	}
 	if actor := sess.authenticated; actor != nil && !s.closing {
 		s.disconnectDebugScreenshot(actor.roomID, actor.role, sess.sessionID)
+		s.disconnectViewerReport(actor.roomID, actor.role, sess.sessionID)
 	}
 	if sess.revoked {
 		return
@@ -241,6 +242,7 @@ func (s *Server) closeRoom(closed room.ClosedRoom) {
 	s.router.deleteRoom(closed.RoomID)
 	delete(s.shares, closed.RoomID)
 	s.releaseDebugScreenshots(closed.RoomID)
+	delete(s.viewerReportRounds, closed.RoomID)
 	for _, sessionID := range closed.SessionIDs {
 		sess := s.sessionsByID[sessionID]
 		if sess == nil {
@@ -269,6 +271,7 @@ func (s *Server) revokeGrantViewers(roomID string, update room.ViewerGrantUpdate
 				continue
 			}
 			s.failDebugScreenshot(roomID, viewer.SessionID, "", "disconnected")
+			s.failViewerReport(roomID, viewer.SessionID, "", "disconnected")
 			s.sendToSession(viewer.SessionID, protocol.ViewerGrantRevokedMessage{
 				Type:                          "viewer-grant-revoked",
 				ViewerAuthorizationGeneration: update.PreviousViewerAuthorizationGeneration,

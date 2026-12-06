@@ -87,6 +87,7 @@ export class SignalingClient {
   private coPlayPresenceEnabled = false;
   private coPlayGrants: CoPlayGrant[] = [];
   private debugScreenshotEnabled = false;
+  private viewerReportStatus: Extract<ClientMessage, { type: "subscribe-viewer-report" }>["status"] | null = null;
   interactions: RoomInteractionSession | null = null;
   roomVoice: RoomVoiceSession | null = null;
   private voiceIceConfig: IceConfig = { iceServers: [] };
@@ -191,6 +192,23 @@ export class SignalingClient {
     reason: Extract<ClientMessage, { type: "debug-screenshot-failed" }>["reason"],
   ): void {
     this.send({ type: "debug-screenshot-failed", requestId, reason });
+  }
+
+  enableViewerReport(status: Extract<ClientMessage, { type: "subscribe-viewer-report" }>["status"]): void {
+    if (this.stopped || this.identity.role !== "viewer" || this.viewerReportStatus === status) return;
+    this.viewerReportStatus = status;
+    this.send({ type: "subscribe-viewer-report", status });
+  }
+
+  requestViewerReports(requestId: string): boolean {
+    return this.send({ type: "request-viewer-reports", requestId });
+  }
+
+  sendViewerReportFailed(
+    requestId: string,
+    reason: Extract<ClientMessage, { type: "viewer-report-failed" }>["reason"],
+  ): void {
+    this.send({ type: "viewer-report-failed", requestId, reason });
   }
 
   setAudioAvailable(available: boolean): void {
@@ -525,6 +543,9 @@ export class SignalingClient {
         this.flushAudioPresence();
         this.flushCoPlayPresence();
         if (this.debugScreenshotEnabled) this.send({ type: "subscribe-debug-screenshot" });
+        if (this.viewerReportStatus !== null) {
+          this.send({ type: "subscribe-viewer-report", status: this.viewerReportStatus });
+        }
       }
       if ((message.type === "sharing-started" || message.type === "sharing-start-failed") &&
         this.pendingShareGeneration === message.shareGeneration) {
