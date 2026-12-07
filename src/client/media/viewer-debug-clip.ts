@@ -6,7 +6,8 @@ import {
   DEBUG_CLIP_TRANSFER_MS,
   MAX_DEBUG_CLIP_BYTES,
   clipBitsPerSecond,
-  clipRecorderMimeType,
+  clipRecorderSupported,
+  pickClipEncoderConfig,
   recordPresentedVideo,
   sendClip,
   waitForClipChannel,
@@ -22,7 +23,7 @@ type ClipRoute = Pick<Extract<ServerMessage, { type: "debug-screenshot-ready" }>
 interface ClipSession {
   requestId: string;
   abort: AbortController;
-  connection: RTCPeerConnection;
+  connection: RTCPeerConnection | null;
 }
 
 /**
@@ -43,7 +44,7 @@ export function createViewerDebugClip({ getVideo, getIceConfig, readRoute, sendS
     const session = current;
     current = null;
     session?.abort.abort();
-    session?.connection.close();
+    session?.connection?.close();
   }
 
   async function start({ requestId, seconds }: ClipRequest) {
@@ -57,40 +58,43 @@ export function createViewerDebugClip({ getVideo, getIceConfig, readRoute, sendS
       fail("no-frame");
       return;
     }
-    const mimeType = clipRecorderMimeType();
-    if (!mimeType) {
+    if (!clipRecorderSupported()) {
       fail("unsupported");
       return;
     }
-    const iceConfig = getIceConfig();
-    let connection: RTCPeerConnection;
-    try {
-      if (!iceConfig) throw new Error("No ICE configuration");
-      connection = new RTCPeerConnection({ iceServers: iceConfig.iceServers });
-    } catch {
-      fail("p2p-failed");
-      return;
-    }
 
-    const session: ClipSession = current = { requestId, abort: new AbortController(), connection };
+    const session: ClipSession = current = { requestId, abort: new AbortController(), connection: null };
     const { signal } = session.abort;
     const deadline = window.setTimeout(() => session.abort.abort(), seconds * 1_000 + DEBUG_CLIP_TRANSFER_MS);
-    const channel = connection.createDataChannel(DEBUG_CLIP_CHANNEL, { ordered: true });
-    connection.addEventListener("icecandidate", ({ candidate }) => {
-      if (candidate && current === session) sendSignal(requestId, { candidate: candidate.toJSON() });
-    });
-    const { codec, route, bitrateKbps } = readRoute();
-    const bitsPerSecond = clipBitsPerSecond(bitrateKbps);
-    let stage: "record" | "connect" | "send" = "connect";
+    let stage: "config" | "record" | "connect" | "send" = "config";
     try {
+      const { codec, route, bitrateKbps } = readRoute();
+      const bitsPerSecond = clipBitsPerSecond(bitrateKbps);
+      const config = await pickClipEncoderConfig(video.videoWidth, video.videoHeight, bitsPerSecond);
+      if (current !== session) return;
+      signal.throwIfAborted();
+      if (!config) {
+        fail("unsupported");
+        return;
+      }
+
+      stage = "connect";
+      const iceConfig = getIceConfig();
+      if (!iceConfig) throw new Error("No ICE configuration");
+      const connection = session.connection = new RTCPeerConnection({ iceServers: iceConfig.iceServers });
+      const channel = connection.createDataChannel(DEBUG_CLIP_CHANNEL, { ordered: true });
+      connection.addEventListener("icecandidate", ({ candidate }) => {
+        if (candidate && current === session) sendSignal(requestId, { candidate: candidate.toJSON() });
+      });
+
       // Connect while recording so the file can leave as soon as it is done.
       const offer = await connection.createOffer();
       await connection.setLocalDescription(offer);
       if (current !== session) return;
       sendSignal(requestId, { description: connection.localDescription ?? offer });
       stage = "record";
-      debugEvent("debug-screenshot", "clip-recording", { requestId, seconds, mimeType, bitsPerSecond });
-      const clip = await recordPresentedVideo(video, { seconds, mimeType, videoBitsPerSecond: bitsPerSecond, signal });
+      debugEvent("debug-screenshot", "clip-recording", { requestId, seconds, encoderCodec: config.codec, bitsPerSecond });
+      const clip = await recordPresentedVideo(video, { seconds, config, signal });
       if (clip.blob.size === 0 || clip.blob.size > MAX_DEBUG_CLIP_BYTES) throw new Error("Unusable clip size");
       stage = "connect";
       await waitForClipChannel(channel, connection, signal);
@@ -107,17 +111,18 @@ export function createViewerDebugClip({ getVideo, getIceConfig, readRoute, sendS
     } catch (error) {
       if (current !== session) return;
       debugEvent("debug-screenshot", "clip-error", { requestId, stage, error: String(error) });
-      fail(stage === "record" ? "capture-failed" : stage === "connect" ? "p2p-failed" : "upload-failed");
+      const reason = { config: "unsupported", record: "capture-failed", connect: "p2p-failed", send: "upload-failed" } as const;
+      fail(reason[stage]);
     } finally {
       window.clearTimeout(deadline);
       if (current === session) current = null;
-      connection.close();
+      session.connection?.close();
     }
   }
 
   async function handleSignal({ requestId, description, candidate }: ClipSignal) {
     const session = current;
-    if (!session || session.requestId !== requestId) return;
+    if (!session?.connection || session.requestId !== requestId) return;
     try {
       if (description) await session.connection.setRemoteDescription(description);
       else if (candidate) await session.connection.addIceCandidate(candidate);

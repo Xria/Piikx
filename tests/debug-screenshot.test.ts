@@ -17,7 +17,7 @@ import {
   DEBUG_CLIP_CHANNEL,
   buildClipFilename,
   clipBitsPerSecond,
-  pickClipMimeType,
+  pickClipEncoderConfig,
   receiveClip,
   sendClip,
 } from "../src/client/media/video-clip";
@@ -858,12 +858,17 @@ describe("viewer debug clips", () => {
   });
 
   it.each([
-    ["no-frame", video(1), "video/mp4"],
-    ["unsupported", video(), undefined],
-  ] as const)("reports %s before opening any connection", async (reason, current, mimeType) => {
+    ["no-frame", video(1)],
+    ["unsupported", video()],
+  ] as const)("reports %s before opening any connection", async (reason, current) => {
+    const isConfigSupported = vi.fn(async () => ({ supported: false }));
+    vi.stubGlobal("window", { setTimeout, clearTimeout });
     vi.stubGlobal("HTMLMediaElement", { HAVE_CURRENT_DATA: 2 });
+    vi.stubGlobal("HTMLVideoElement", { prototype: { requestVideoFrameCallback: vi.fn() } });
+    vi.stubGlobal("HTMLCanvasElement", vi.fn());
+    vi.stubGlobal("VideoFrame", vi.fn());
+    vi.stubGlobal("VideoEncoder", Object.assign(vi.fn(), { isConfigSupported }));
     vi.stubGlobal("RTCPeerConnection", vi.fn());
-    if (mimeType) vi.stubGlobal("MediaRecorder", Object.assign(vi.fn(), { isTypeSupported: (type: string) => type === mimeType }));
     const sendFailure = vi.fn();
     const clip = createViewerDebugClip({
       getVideo: () => current,
@@ -874,20 +879,51 @@ describe("viewer debug clips", () => {
     });
     await clip.start({ type: "debug-clip-request", requestId: "clip-round_0001", seconds: 5 });
     expect(sendFailure).toHaveBeenCalledWith("clip-round_0001", reason);
+    expect(isConfigSupported).toHaveBeenCalledTimes(reason === "unsupported" ? 6 : 0);
     expect(RTCPeerConnection).not.toHaveBeenCalled();
   });
 });
 
-describe("debug clip transfer", () => {
-  it("prefers VP8 WebM, falls back to MP4 and records near the received bitrate", () => {
-    expect(pickClipMimeType(type => type.startsWith("video/"))).toBe("video/webm;codecs=vp8,opus");
-    expect(pickClipMimeType(type => type === "video/mp4" || type === "video/webm")).toBe("video/webm");
-    expect(pickClipMimeType(type => type.startsWith("video/mp4"))).toBe("video/mp4;codecs=avc1,opus");
-    expect(pickClipMimeType(() => false)).toBeNull();
+describe("debug clip encoding", () => {
+  it("rounds dimensions up and selects an AVC level for both picture size and bitrate", async () => {
+    const support = vi.fn(async (_config: VideoEncoderConfig) => ({ supported: true }));
+    expect(await pickClipEncoderConfig(1919, 1079, 20_000_000, support)).toEqual({
+      codec: "avc1.640028", width: 1920, height: 1080, bitrate: 20_000_000,
+      hardwareAcceleration: "prefer-hardware", avc: { format: "avc" },
+    });
+    expect(await pickClipEncoderConfig(1920, 1080, 25_000_000, support)).toMatchObject({ codec: "avc1.640029" });
+    expect(await pickClipEncoderConfig(2560, 1440, 20_000_000, support)).toMatchObject({ codec: "avc1.640032" });
+  });
+
+  it("tries High, Main and Constrained Baseline in hardware before retrying without a hardware preference", async () => {
+    const support = vi.fn(async (config: VideoEncoderConfig) => ({
+      supported: config.hardwareAcceleration === "no-preference" && config.codec === "avc1.4d0028",
+    }));
+    expect(await pickClipEncoderConfig(1920, 1080, 20_000_000, support)).toMatchObject({
+      codec: "avc1.4d0028", hardwareAcceleration: "no-preference",
+    });
+    expect(support.mock.calls.map(([config]) => [config.codec, config.hardwareAcceleration])).toEqual([
+      ["avc1.640028", "prefer-hardware"], ["avc1.4d0028", "prefer-hardware"], ["avc1.424028", "prefer-hardware"],
+      ["avc1.640028", "no-preference"], ["avc1.4d0028", "no-preference"],
+    ]);
+  });
+
+  it("checks Constrained Baseline first on WebKit", async () => {
+    vi.stubGlobal("navigator", { vendor: "Apple Computer, Inc.", userAgent: "AppleWebKit Safari" });
+    const support = vi.fn(async (_config: VideoEncoderConfig) => ({ supported: true }));
+    expect(await pickClipEncoderConfig(1920, 1080, 20_000_000, support)).toMatchObject({
+      codec: "avc1.424028", hardwareAcceleration: "prefer-hardware",
+    });
+    expect(support).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the received bitrate within the clip limits", () => {
     expect([undefined, 0, 500, 12_000, 40_000].map(clipBitsPerSecond))
       .toEqual([8_000_000, 8_000_000, 2_000_000, 12_000_000, 25_000_000]);
   });
+});
 
+describe("debug clip transfer", () => {
   function channelPair() {
     const make = () => Object.assign(new EventTarget(), {
       binaryType: "blob", readyState: "open", bufferedAmount: 0, bufferedAmountLowThreshold: 0,
@@ -908,7 +944,7 @@ describe("debug clip transfer", () => {
   }
 
   const header = (bytes: number) => ({
-    mimeType: "video/webm;codecs=vp8,opus", bytes, width: 1280, height: 720, durationMs: 15_004, frames: 880,
+    mimeType: "video/mp4;codecs=avc1.640028,mp4a.40.2", bytes, width: 1280, height: 720, durationMs: 15_004, frames: 880,
     bitsPerSecond: 8_000_000, route: "sfu" as const,
   });
 
@@ -922,7 +958,7 @@ describe("debug clip transfer", () => {
     expect(got).toEqual(header(file.size));
     expect(progress).toEqual([65_536, 131_072, 150_000]);
     expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array(await file.arrayBuffer()));
-    expect(blob.type).toBe("video/webm;codecs=vp8,opus");
+    expect(blob.type).toBe(header(file.size).mimeType);
   });
 
   it.each([
@@ -942,7 +978,7 @@ describe("debug clip transfer", () => {
   it("names the file after the Viewer, its stream and the clip length", () => {
     expect(buildClipFilename({
       timestamp: batchStamp, roomId, displayName: "Mika / 观众", peerId: "peer_0123456789",
-      header: { width: 2560, height: 1440, mimeType: "video/webm", codec: "video/VP8", route: "agora" }, seconds: 15,
-    })).toBe(`${batchPrefix}clip-Mika 观众-peer_012-2560x1440-vp8-agora-15s.webm`);
+      header: { width: 2560, height: 1440, codec: "video/H264", route: "agora" }, seconds: 15,
+    })).toBe(`${batchPrefix}clip-Mika 观众-peer_012-2560x1440-h264-agora-15s.mp4`);
   });
 });

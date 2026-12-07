@@ -51,6 +51,7 @@
     "@vitejs/plugin-react": "6.0.5",
     "agora-rtc-sdk-ng": "4.24.10",
     "esbuild": "0.28.2",
+    "mediabunny": "1.66.5",
     "qrcode.react": "4.2.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",

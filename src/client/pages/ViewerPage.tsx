@@ -40,7 +40,7 @@ import { browserDebugSequence } from "../lib/debug";
 import { startViewerDebugUploads } from "../lib/viewer-debug-upload";
 import { createViewerDebugClip } from "../media/viewer-debug-clip";
 import { createViewerDebugScreenshotUpload } from "../media/viewer-debug-screenshot";
-import { clipRecorderMimeType } from "../media/video-clip";
+import { clipRecorderSupported } from "../media/video-clip";
 import { ConnectionDetails } from "../components/living/ConnectionDetails";
 import { PawnDetail } from "../components/living/PawnDetail";
 import { Lcd } from "../components/living/RoomChip";
@@ -764,7 +764,7 @@ export function ViewerPage({
       }
       if (active && capabilities.audioPresence) signal.enableAudioPresence();
       if (active && capabilities.coPlayPresence) signal.enableCoPlayPresence();
-      if (active && capabilities.debugScreenshot === true) signal.enableDebugScreenshot(clipRecorderMimeType() !== null);
+      if (active && capabilities.debugScreenshot === true) signal.enableDebugScreenshot(clipRecorderSupported());
       if (active && capabilities.viewerReportCollection === true) {
         signal.enableViewerReport(typeof CompressionStream === "undefined" ? "unsupported"
           : debugUploads !== null ? "ready" : "debug-disabled");
