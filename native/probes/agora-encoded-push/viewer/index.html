@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agora encoded video viewer</title>
+<style>
+  :root { color-scheme: dark; font: 16px system-ui, sans-serif; color: #e9edf4; background: #11151b; }
+  body { margin: 0 auto; padding: 24px; max-width: 1440px; }
+  header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 18px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  h2 { font-size: 1rem; margin: 0 0 12px; }
+  #status, #logStatus { margin: 0; color: #a9b7c9; }
+  button { font: inherit; font-weight: 600; background: #263244; color: inherit; border: 1px solid #45566e; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  #rejoin { background: #8fe0c9; color: #102722; border-color: #8fe0c9; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 360px); align-items: start; gap: 16px; }
+  #stage { aspect-ratio: 16 / 9; background: #080b10; border: 1px solid #313d4c; border-radius: 10px; overflow: hidden; }
+  #video { width: 100%; height: 100%; }
+  aside { background: #191f28; border: 1px solid #313d4c; border-radius: 10px; padding: 16px; }
+  pre { font: .78rem/1.55 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 55vh; overflow: auto; margin: 0 0 12px; }
+  #logStatus { font-size: .82rem; }
+  @media (max-width: 780px) { main { grid-template-columns: minmax(0, 1fr); } body { padding: 14px; } }
+</style>
+<header>
+  <div><h1>Agora encoded video viewer</h1><p id="status" role="status">Loading configuration…</p></div>
+  <div><button id="leave" disabled>Leave</button> <button id="rejoin" disabled>Rejoin</button></div>
+</header>
+<main>
+  <div id="stage"><div id="video"></div></div>
+  <aside><h2>Receiver stats</h2><pre id="stats">Waiting for the publisher.</pre><p id="logStatus"></p></aside>
+</main>
+<script src="/AgoraRTC_N-production.js"></script>
+<script type="module">
+  const status = document.querySelector('#status');
+  const stats = document.querySelector('#stats');
+  const logStatus = document.querySelector('#logStatus');
+  const video = document.querySelector('#video');
+  const leaveButton = document.querySelector('#leave');
+  const rejoinButton = document.querySelector('#rejoin');
+  const safeCode = (value) => typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value) ? value : null;
+  const errorCode = (error) => safeCode(error?.code) ?? 'UNAVAILABLE';
+  let client, config, session, busy = false, attempt = 0;
+  // ?inspect=sps logs profile_idc/level_idc from the first three received key frames.
+  const inspectSps = new URLSearchParams(location.search).get('inspect') === 'sps';
+
+  async function report(event, fields = {}, owner = session) {
+    const data = { t: new Date().toISOString(), event, attempt: owner?.attempt ?? attempt, ...fields };
+    try {
+      const response = await fetch('/stats', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+      });
+      if (!response.ok) throw new Error();
+    } catch {
+      logStatus.textContent = 'Could not save an event to the local stats log.';
+    }
+  }
+
+  function buttons() {
+    leaveButton.disabled = busy || !session;
+    rejoinButton.disabled = busy || !client;
+  }
+
+  function clearVideo(owner) {
+    owner.video?.track?.stop();
+    owner.video = undefined;
+    video.replaceChildren();
+  }
+
+  function firstFrame(owner, publication) {
+    if (session !== owner || owner.video !== publication || owner.firstAt !== undefined) return;
+    owner.firstAt = performance.now();
+    owner.firstIso = new Date().toISOString();
+    if (owner.joinedAt !== undefined) recordFirstFrame(owner);
+  }
+
+  function recordFirstFrame(owner) {
+    const fromJoinStart = owner.firstAt - owner.joinStart;
+    status.textContent = 'Playing · first decoded frame after ' + fromJoinStart.toFixed(1) + ' ms';
+    void report('first-decoded-frame', {
+      firstDecodedFrameAt: owner.firstIso,
+      publisherUid: config.publisherUid,
+      joinToFirstFrameMs: owner.firstAt - owner.joinedAt,
+      joinStartToFirstFrameMs: fromJoinStart,
+    }, owner);
+  }
+
+  async function subscribe(user, kind) {
+    const owner = session;
+    if (!owner || kind !== 'video' || user.uid !== config.publisherUid || owner.video) return;
+    const publication = { previous: new Map() };
+    owner.video = publication;
+    try {
+      await client.subscribe(user, 'video');
+      if (session !== owner || owner.video !== publication) return;
+      const track = user.videoTrack;
+      publication.track = track;
+      if (inspectSps) inspectKeyFrames(owner, track);
+      track.once('first-frame-decoded', () => firstFrame(owner, publication));
+      track.play(video, { fit: 'contain' });
+      void report('subscribed', { publisherUid: user.uid }, owner);
+    } catch (error) {
+      if (session !== owner || owner.video !== publication) return;
+      clearVideo(owner);
+      status.textContent = 'Video subscription failed';
+      void report('subscribe-failed', { code: errorCode(error) }, owner);
+    }
+  }
+
+  function spsFields(bytes) {
+    for (let i = 0; i + 6 < bytes.length; i++) {
+      if (bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 1 && (bytes[i + 3] & 31) === 7) {
+        return { profileIdc: bytes[i + 4], constraintFlags: bytes[i + 5], levelIdc: bytes[i + 6] };
+      }
+    }
+    return { profileIdc: null };
+  }
+
+  // Agora receivers deliver no frames to RTCRtpScriptTransform; the legacy
+  // createEncodedStreams() works once ENABLE_ENCODED_TRANSFORM is set before
+  // createClient.
+  function inspectKeyFrames(owner, track) {
+    let keyFrames = 0;
+    try {
+      const { readable, writable } = track.getRTCRtpTransceiver().receiver.createEncodedStreams();
+      readable.pipeThrough(new TransformStream({
+        transform(frame, controller) {
+          if (frame.type === 'key' && keyFrames < 3) {
+            keyFrames++;
+            void report('key-frame-sps', { bytes: frame.data.byteLength, ...spsFields(new Uint8Array(frame.data)) }, owner);
+          }
+          controller.enqueue(frame);
+        },
+      })).pipeTo(writable).catch(() => {});
+    } catch (error) {
+      void report('inspect-failed', { code: errorCode(error) }, owner);
+    }
+  }
+
+  function inboundSample(entry, codec, previous) {
+    const delta = (key) => {
+      if (!Number.isFinite(entry[key]) || !Number.isFinite(previous?.[key])) return null;
+      const change = entry[key] - previous[key];
+      return change >= 0 ? change : null;
+    };
+    const ms = entry.timestamp - previous?.timestamp;
+    const bytes = delta('bytesReceived');
+    const frames = delta('framesDecoded');
+    const delay = delta('jitterBufferDelay');
+    const emitted = delta('jitterBufferEmittedCount');
+    const keys = [
+      'bytesReceived', 'framesDecoded', 'framesDropped', 'keyFramesDecoded', 'freezeCount',
+      'totalFreezesDuration', 'pliCount', 'nackCount', 'packetsLost', 'jitterBufferDelay',
+      'jitterBufferEmittedCount', 'frameWidth', 'frameHeight', 'decoderImplementation',
+    ];
+    return {
+      id: entry.id,
+      kbps: bytes !== null && ms > 0 ? bytes * 8 / ms : null,
+      decodedFps: frames !== null && ms > 0 ? frames * 1000 / ms : entry.framesPerSecond ?? null,
+      jitterBufferMsPerEmittedFrame: delay !== null && emitted > 0 ? delay * 1000 / emitted : null,
+      ...Object.fromEntries(keys.map((key) => [key, entry[key] ?? null])),
+      codec: codec ? { mimeType: codec.mimeType ?? null, sdpFmtpLine: codec.sdpFmtpLine ?? null } : null,
+    };
+  }
+
+  async function sample() {
+    const owner = session;
+    const publication = owner?.video;
+    const track = publication?.track;
+    if (!track || publication.sampling) return;
+    publication.sampling = true;
+    try {
+      const reports = await track.getRTCRtpTransceiver()?.receiver.getStats();
+      if (owner !== session || owner.video !== publication) return;
+      const inbound = [];
+      const current = new Map();
+      reports?.forEach((entry) => {
+        if (entry.type !== 'inbound-rtp' || (entry.kind ?? entry.mediaType) !== 'video') return;
+        inbound.push(inboundSample(entry, reports.get(entry.codecId), publication.previous.get(entry.id)));
+        current.set(entry.id, entry);
+      });
+      publication.previous = current;
+      const agora = client.getRemoteVideoStats()[config.publisherUid] ?? null;
+      const fields = { publisherUid: config.publisherUid, inbound, agora };
+      stats.textContent = JSON.stringify(fields, null, 2);
+      void report('viewer-stats', fields, owner);
+    } catch (error) {
+      if (owner === session && owner.video === publication) {
+        void report('stats-failed', { code: errorCode(error) }, owner);
+      }
+    } finally {
+      publication.sampling = false;
+    }
+  }
+
+  async function leave() {
+    if (!session) return;
+    const owner = session;
+    session = undefined;
+    clearVideo(owner);
+    try {
+      await client.leave();
+    } catch (error) {
+      session = owner;
+      void report('leave-failed', { code: errorCode(error) }, owner);
+      throw error;
+    }
+    status.textContent = 'Left the channel';
+    stats.textContent = 'Waiting for the publisher.';
+    void report('left', {}, owner);
+  }
+
+  async function join() {
+    const owner = { attempt: ++attempt };
+    session = owner;
+    status.textContent = 'Joining…';
+    try {
+      await client.setClientRole('audience', { level: config.audienceLevel });
+      if (config.encSecret) {
+        const salt = Uint8Array.from(atob(config.encSaltB64), (byte) => byte.charCodeAt(0));
+        client.setEncryptionConfig('aes-128-gcm2', config.encSecret, salt);
+      }
+      owner.joinStart = performance.now();
+      void report('join-start', { audienceLevel: config.audienceLevel }, owner);
+      const uid = await client.join(config.appId, config.channel, config.viewerToken, config.viewerUid);
+      owner.joinedAt = performance.now();
+      status.textContent = 'Joined · waiting for video';
+      void report('joined', { viewerUid: uid, joinMs: owner.joinedAt - owner.joinStart }, owner);
+      if (owner.firstAt !== undefined) recordFirstFrame(owner);
+    } catch (error) {
+      session = undefined;
+      clearVideo(owner);
+      status.textContent = 'Join failed · ' + errorCode(error);
+      void report('join-failed', { code: errorCode(error) }, owner);
+    }
+  }
+
+  async function action(operation) {
+    if (busy) return;
+    busy = true;
+    buttons();
+    try {
+      await operation();
+    } catch {
+      status.textContent = 'Could not leave the channel';
+    } finally {
+      busy = false;
+      buttons();
+    }
+  }
+
+  async function start() {
+    try {
+      const response = await fetch('/config');
+      if (!response.ok) throw new Error();
+      config = await response.json();
+      AgoraRTC.setLogLevel(4);
+      AgoraRTC.disableLogUpload();
+      if (inspectSps) AgoraRTC.setParameter('ENABLE_ENCODED_TRANSFORM', true);
+      client = AgoraRTC.createClient({ mode: 'live', codec: 'h264' });
+      client.on('connection-state-change', (current, previous, reason) => {
+        void report('connection-state-change', {
+          current: safeCode(current), previous: safeCode(previous), reason: safeCode(reason),
+        });
+      });
+      client.on('exception', ({ code, msg, uid }) => {
+        void report('exception', { code, message: safeCode(msg), uid });
+      });
+      client.on('user-published', subscribe);
+      client.on('user-unpublished', (user, kind) => {
+        if (kind === 'video' && user.uid === config.publisherUid && session?.video) {
+          clearVideo(session);
+          status.textContent = 'Joined · waiting for video';
+          stats.textContent = 'Waiting for the publisher.';
+          void report('unpublished', { publisherUid: user.uid });
+        }
+      });
+      leaveButton.onclick = () => action(leave);
+      rejoinButton.onclick = () => action(async () => { await leave(); await join(); });
+      setInterval(sample, 2000);
+      await action(join);
+    } catch {
+      status.textContent = 'Viewer configuration or SDK unavailable';
+    }
+  }
+
+  void start();
+</script>
+</html>
