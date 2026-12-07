@@ -40,7 +40,7 @@ if ($Sdk) {
 $archive = Join-Path $cache ('Agora_Native_SDK_for_Windows_v{0}_FULL.zip' -f $pin.version)
 $marker = $archive + '.extracted'
 $root = Join-Path $extract 'Agora_Native_SDK_for_Windows_FULL\sdk'
-if (!(Test-Path -LiteralPath $marker) -or
+if ((Test-Path -LiteralPath $marker -PathType Leaf) -and
     [IO.File]::ReadAllText($marker).Trim() -ieq $pin.sha256) {
     $layout = Get-SdkLayout $root
     if ($layout) { return $layout }
@@ -63,6 +63,7 @@ if (!(Test-Archive $archive)) {
         if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download }
     }
 }
+if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker }
 & tar.exe -xf $archive -C $extract
 if ($LASTEXITCODE -ne 0) { throw 'Could not extract the Agora SDK.' }
 $layout = Get-SdkLayout $root

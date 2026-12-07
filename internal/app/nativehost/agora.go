@@ -51,6 +51,7 @@ type AgoraStatsSample struct {
 type agoraPublication struct {
 	session       *Session
 	key           publicationKey
+	start         time.Time
 	cancel        context.CancelFunc
 	prepareDone   chan struct{}
 	consumer      *mediaedge.AgoraConsumer
@@ -87,7 +88,7 @@ func (session *Session) BeginAgoraPublication(ctx context.Context, generation, c
 	}
 	joinCtx, cancel := context.WithCancel(ctx)
 	stopCancel := context.AfterFunc(session.ctx, cancel)
-	p := &agoraPublication{session: session, key: key, cancel: cancel, prepareDone: make(chan struct{}),
+	p := &agoraPublication{session: session, key: key, start: time.Now(), cancel: cancel, prepareDone: make(chan struct{}),
 		maxBitrate: cfg.MaxBitrate, paused: cfg.Paused, published: true}
 	if session.agoraPending == nil {
 		session.agoraPending = make(map[publicationKey]*agoraPublication)
@@ -124,11 +125,7 @@ func (session *Session) BeginAgoraPublication(ctx context.Context, generation, c
 		}
 		p.consumer = consumer
 		if audio != nil {
-			var renderTimeMs int64
-			p.unregisterPCM = audio.RegisterPCMConsumer(func(pcm []byte, duration time.Duration) {
-				p.sendAudio(pcm, renderTimeMs)
-				renderTimeMs += duration.Milliseconds()
-			})
+			p.unregisterPCM = audio.RegisterPCMConsumer(p.sendAudio)
 		}
 		config := nativeagora.StartConfig{
 			AppID: cfg.AppID, Channel: cfg.Channel, UID: cfg.UID, Token: cfg.Token,
@@ -181,6 +178,11 @@ func launchAgora(ctx context.Context, path string, config nativeagora.StartConfi
 	return proc, nil
 }
 
+// Both streams share this clock because the SDK aligns audio and video by their timestamps.
+func (p *agoraPublication) timestampMs() int64 {
+	return p.start.UnixMilli() + time.Since(p.start).Milliseconds()
+}
+
 func (p *agoraPublication) sendVideo(frame encoded.Frame, width, height uint32) {
 	p.session.mu.Lock()
 	fps := p.session.captureFPS
@@ -188,18 +190,18 @@ func (p *agoraPublication) sendVideo(frame encoded.Frame, width, height uint32) 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.proc != nil && !p.paused && p.published {
-		p.proc.SendVideo(frame.Data, frame.Recovery, frame.PTS.Milliseconds(), width, height, fps)
+		p.proc.SendVideo(frame.Data, frame.Recovery, p.timestampMs(), width, height, fps)
 	}
 }
 
-func (p *agoraPublication) sendAudio(pcm []byte, renderTimeMs int64) {
+func (p *agoraPublication) sendAudio(pcm []byte, _ time.Duration) {
 	if !p.current() {
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.proc != nil && !p.paused && p.published {
-		p.proc.SendAudio(pcm, renderTimeMs)
+		p.proc.SendAudio(pcm, p.timestampMs())
 	}
 }
 

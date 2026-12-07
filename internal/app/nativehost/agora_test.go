@@ -149,6 +149,7 @@ func TestAgoraPublicationLifecycle(t *testing.T) {
 		return fake, nil
 	})
 	const generation, connection = "agora_generation", "agora_connection"
+	before := time.Now().UnixMilli()
 	media, err := session.PrepareAgoraPublication(t.Context(), generation, connection, config)
 	if err != nil || !media.Audio || media.Layers[0].Width != 1920 {
 		t.Fatalf("prepare = %+v, %v", media, err)
@@ -158,23 +159,37 @@ func TestAgoraPublicationLifecycle(t *testing.T) {
 		t.Fatalf("expected current connected event, got %s", event.State)
 	}
 	handlers.OnUplinkTarget(2_000_000)
-	writeAgoraVideo(capture, time.Second, 1920, 1080)
+	previousVideo := before
+	for _, pts := range []time.Duration{time.Millisecond, 34 * time.Millisecond} {
+		writeAgoraVideo(capture, pts, 1920, 1080)
+		frame := waitAgoraValue(t, fake.video)
+		if frame.width != 1920 || frame.height != 1080 || frame.fps != 30 || !frame.key {
+			t.Fatalf("forwarded video = %+v", frame)
+		}
+		if after := time.Now().UnixMilli(); frame.at < previousVideo || frame.at > after {
+			t.Fatalf("video timestamp with capture PTS %v = %d, want Unix ms in [%d, %d]", pts, frame.at, previousVideo, after)
+		}
+		previousVideo = frame.at
+	}
 	if bitrate := waitAgoraValue(t, capture.video.bitrate); bitrate != 2_000_000 {
 		t.Fatalf("encoder demand = %d", bitrate)
-	}
-	if frame := waitAgoraValue(t, fake.video); frame != (agoraMediaFrame{1000, 1920, 1080, 30, true}) {
-		t.Fatalf("forwarded video = %+v", frame)
 	}
 	if err := session.SetVolume(0.5); err != nil {
 		t.Fatal(err)
 	}
 	pcm := make([]byte, nativeaudio.FrameBytes)
 	binary.LittleEndian.PutUint16(pcm[len(pcm)-2:], 1000)
-	for _, at := range []int64{0, 20} {
+	previousAudio := before
+	for range 2 {
 		capture.audio.frames <- nativecapture.Frame{Kind: nativecapture.FramePCM, Duration: 20 * time.Millisecond, Data: pcm}
-		if frame := waitAgoraValue(t, fake.audio); frame != (agoraPCMFrame{at, 500}) {
+		frame := waitAgoraValue(t, fake.audio)
+		if frame.lastSample != 500 {
 			t.Fatalf("forwarded audio = %+v", frame)
 		}
+		if after := time.Now().UnixMilli(); frame.at < previousAudio || frame.at > after {
+			t.Fatalf("audio timestamp = %d, want Unix ms in [%d, %d]", frame.at, previousAudio, after)
+		}
+		previousAudio = frame.at
 	}
 
 	handlers.OnIntraRequest(1)
