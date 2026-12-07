@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/TNTcraftHIM/Piik/internal/app/mediaedge"
+	"github.com/TNTcraftHIM/Piik/internal/app/nativeagora"
 	"github.com/TNTcraftHIM/Piik/internal/app/nativecapture"
 	"github.com/TNTcraftHIM/Piik/internal/app/remoteinput"
 	"github.com/TNTcraftHIM/Piik/internal/diagnostics"
@@ -62,12 +63,18 @@ type Event struct {
 	NatTraversalPath      string
 	Quality               *mediaedge.QualitySample
 	PublicationQuality    *mediaedge.PublicationQualitySample
+	Reason                int
+	ErrorCode             int
+	Stage                 string
+	AgoraStats            *AgoraStatsSample
 }
 
 type Options struct {
 	PeerInterface    func() string
 	ShareID          string
 	CaptureProcess   string
+	AgoraProcess     string
+	AgoraLauncher    nativeagora.Launcher
 	Capture          CaptureProvider
 	Video            nativecapture.VideoOptions
 	Profile          QualityProfile
@@ -82,18 +89,20 @@ type Options struct {
 }
 
 type Session struct {
-	shareID      string
-	capture      CaptureProvider
-	videoOptions nativecapture.VideoOptions
-	profile      QualityProfile
-	edgeCapacity int
-	stream       CaptureStream
-	audioStream  CaptureStream
-	engine       *mediaedge.Engine
-	source       *mediaedge.Source
-	audioSource  *mediaedge.AudioSource
-	mixer        *audioMix
-	events       func(context.Context, Event)
+	shareID       string
+	capture       CaptureProvider
+	videoOptions  nativecapture.VideoOptions
+	profile       QualityProfile
+	edgeCapacity  int
+	stream        CaptureStream
+	audioStream   CaptureStream
+	engine        *mediaedge.Engine
+	source        *mediaedge.Source
+	audioSource   *mediaedge.AudioSource
+	mixer         *audioMix
+	events        func(context.Context, Event)
+	agoraProcess  string
+	agoraLauncher nativeagora.Launcher
 
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -101,10 +110,14 @@ type Session struct {
 	ready       chan error
 	videoActive chan struct{}
 
-	mu           sync.Mutex
-	updateMu     sync.Mutex
-	edges        map[string]*mediaedge.Edge
-	publications map[publicationKey]*mediaedge.Publication
+	mu             sync.Mutex
+	updateMu       sync.Mutex
+	edges          map[string]*mediaedge.Edge
+	publications   map[publicationKey]*mediaedge.Publication
+	agoras         map[publicationKey]*agoraPublication
+	agoraPending   map[publicationKey]*agoraPublication
+	profileLevelID string
+	captureFPS     uint32
 
 	captureApplied     chan struct{}
 	captureChanged     chan struct{}
@@ -163,6 +176,8 @@ func Start(parent context.Context, options Options) (*Session, error) {
 		stream:         stream,
 		engine:         engine,
 		events:         options.Events,
+		agoraProcess:   options.AgoraProcess,
+		agoraLauncher:  options.AgoraLauncher,
 		ctx:            ctx,
 		cancel:         cancel,
 		done:           make(chan error, 1),
@@ -804,6 +819,7 @@ func (session *Session) commitCapture(
 		session.captureUnavailable = state.unavailableLayers
 		session.videoOptions = options
 		session.profile = profile
+		session.profileLevelID, session.captureFPS = state.ProfileLevelID, state.FPS
 		select {
 		case session.captureChanged <- struct{}{}:
 		default:
@@ -956,6 +972,7 @@ func (session *Session) Close() error {
 // Do not wait for run here: Close uses this to unblock run's readers.
 func (session *Session) retire() {
 	session.remoteInput.Close()
+	session.retireAgora()
 	session.mu.Lock()
 	source, stream := session.source, session.stream
 	audioSource, audioStream := session.audioSource, session.audioStream
@@ -1151,6 +1168,7 @@ func (session *Session) runVideo() error {
 					}
 				}
 				status.applyBackend(&session.videoOptions)
+				session.profileLevelID, session.captureFPS = status.ProfileLevelID, status.FPS
 				session.mu.Unlock()
 				slog.Debug("piik-client", "event", "capture-state", "state", status.State, "codec", status.Codec,
 					"share", diagnostics.ID(session.shareID), "width", status.Width, "height", status.Height, "fps", status.FPS,

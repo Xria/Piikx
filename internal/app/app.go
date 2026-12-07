@@ -27,6 +27,7 @@ import (
 	"github.com/TNTcraftHIM/Piik/internal/app/launcher"
 	"github.com/TNTcraftHIM/Piik/internal/app/loopback"
 	"github.com/TNTcraftHIM/Piik/internal/app/mediaedge"
+	"github.com/TNTcraftHIM/Piik/internal/app/nativeagora"
 	"github.com/TNTcraftHIM/Piik/internal/app/nativeaudio"
 	"github.com/TNTcraftHIM/Piik/internal/app/nativecapture"
 	"github.com/TNTcraftHIM/Piik/internal/app/nativecontrol"
@@ -60,6 +61,7 @@ type Options struct {
 	Debug          bool
 	LogDir         string
 	CaptureProcess string
+	AgoraProcess   string
 	PublicOrigin   string
 	TunnelProcess  string
 	Ready          func(string)
@@ -150,7 +152,7 @@ func Run(ctx context.Context, options Options) (returnedErr error) {
 			slog.Warn("Could not load the native P2P interface preference", diagnostics.Error(err))
 		}
 	}
-	nativeMedia := discoverNativeMedia(ctx, options.CaptureProcess)
+	nativeMedia := discoverNativeMedia(ctx, options.CaptureProcess, options.AgoraProcess)
 	input, inputErr := remoteinput.New(ctx, nativeMedia.capture.RemoteInput)
 	if inputErr != nil {
 		slog.Warn("Remote control is unavailable", "reason", inputErr)
@@ -168,6 +170,9 @@ func Run(ctx context.Context, options Options) (returnedErr error) {
 			"localAccessProtected": config.LocalAccessPassword != ""})
 		recorder.Context("capture", nativeMedia.capture)
 		recorder.Binary("captureExecutable", nativeMedia.captureProcess)
+		if nativeMedia.capabilities.AgoraPublish {
+			recorder.Binary("agoraExecutable", nativeMedia.agoraProcess)
+		}
 		options.console.send(consoleDebug{logPath: recorder.LogPath(), export: func() (string, error) {
 			snapshot := input.Diagnostics()
 			recorder.Context("remoteInput", snapshot)
@@ -176,7 +181,8 @@ func Run(ctx context.Context, options Options) (returnedErr error) {
 		slog.Debug("piik-client", "event", "native-capabilities",
 			"video", nativeMedia.capabilities.Video, "processAudio", nativeMedia.capabilities.ProcessAudio,
 			"systemAudio", nativeMedia.capabilities.SystemAudio, "hardwareH264", nativeMedia.capabilities.HardwareH264,
-			"softwareVP8", nativeMedia.capabilities.SoftwareVP8, diagnostics.Error(nativeMedia.discoveryErr))
+			"softwareVP8", nativeMedia.capabilities.SoftwareVP8, "agoraPublish", nativeMedia.capabilities.AgoraPublish,
+			diagnostics.Error(nativeMedia.discoveryErr))
 	}
 	recordContext(options, config)
 	qualityPreference, preferenceErr := appconfig.LoadQualityPreference(configPath)
@@ -688,12 +694,15 @@ type nativeRuntime struct {
 	capabilities   loopback.NativeMediaCapabilities
 	capture        nativecapture.Capabilities
 	captureProcess string
+	agoraProcess   string
 	discoveryErr   error
 }
 
 func (runtime nativeRuntime) controlFactory(input *remoteinput.Manager, peerInterface func() string) func() loopback.ControlSession {
 	return func() loopback.ControlSession {
-		return nativecontrol.New(runtime.captureProcess, runtime.capture, true, input, peerInterface)
+		control := nativecontrol.New(runtime.captureProcess, runtime.capture, true, input, peerInterface)
+		control.SetAgoraProcess(runtime.agoraProcess)
+		return control
 	}
 }
 
@@ -705,7 +714,21 @@ func allowedOrigins(sites []string, localPort int) []string {
 	return append(origins, sites...)
 }
 
-func discoverNativeMedia(ctx context.Context, configuredPath string) nativeRuntime {
+func discoverAgoraProcess(summary nativecapture.Summary, configuredPath string) string {
+	if !summary.Video || !summary.HardwareH264 {
+		return ""
+	}
+	path := strings.TrimSpace(configuredPath)
+	if path == "" {
+		path = nativeagora.PackagedExecutable()
+	}
+	if nativeagora.Available(path) {
+		return path
+	}
+	return ""
+}
+
+func discoverNativeMedia(ctx context.Context, configuredPath, configuredAgoraPath string) nativeRuntime {
 	path := strings.TrimSpace(configuredPath)
 	if path == "" {
 		path = nativecapture.PackagedExecutable()
@@ -716,8 +739,10 @@ func discoverNativeMedia(ctx context.Context, configuredPath string) nativeRunti
 			capabilities: loopback.NativeMediaCapabilities{ReceiverReuse: true, MaxRelayChildren: mediaedge.MaxRelayChildren}}
 	}
 	summary := capabilities.Summary()
+	agoraPath := discoverAgoraProcess(summary, configuredAgoraPath)
 	return nativeRuntime{
 		captureProcess: path,
+		agoraProcess:   agoraPath,
 		capture:        capabilities,
 		capabilities: loopback.NativeMediaCapabilities{
 			MaxVideoResolution: protocol.QualityResolution{
@@ -731,6 +756,7 @@ func discoverNativeMedia(ctx context.Context, configuredPath string) nativeRunti
 			ReceiverReuse:                true,
 			MaxRelayChildren:             mediaedge.MaxRelayChildren,
 			Video:                        summary.Video,
+			AgoraPublish:                 agoraPath != "",
 			DebugSnapshot:                summary.DebugSnapshot,
 			CaptureBorderControl:         summary.CaptureBorderControl,
 			Microphone:                   summary.Microphone,

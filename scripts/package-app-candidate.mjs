@@ -7,6 +7,7 @@ import {
   copyFileSync,
   createWriteStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -66,6 +67,8 @@ function serverDescriptor(directory) {
   }
   return join(directory, descriptors[0]);
 }
+
+const repositoryRoot = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 
 async function download(url, path) {
   const response = await fetch(url);
@@ -261,6 +264,24 @@ async function verifyPackage(root, target, revision, temporaryRoot) {
     const probe = JSON.parse(run(capture, ["--probe"], root));
     if (probe?.protocol !== 7) fail("Packaged native capture probe is invalid");
   }
+  const agoraRoot = join(runtimeRoot, "runtime", "agora");
+  const agoraHelper = join(agoraRoot, "piik-agora-publish.exe");
+  if (target.goos === "windows" && existsSync(agoraHelper)) {
+    const { requiredDlls } = JSON.parse(readFileSync(join(repositoryRoot, "native", "agora",
+      "windows", "agora-dependencies.json"), "utf8"));
+    for (const name of requiredDlls) {
+      const dll = lstatSync(join(agoraRoot, name), { throwIfNoEntry: false });
+      if (!dll?.isFile() || dll.size === 0) fail(`Packaged Agora runtime DLL is missing: ${name}`);
+    }
+    const notice = join(agoraRoot, "THIRD-PARTY-NOTICES.txt");
+    if (!existsSync(notice) || !readFileSync(notice, "utf8").trim()) {
+      fail("Packaged Agora third-party notice is missing");
+    }
+    const probe = JSON.parse(run(agoraHelper, ["--probe"], root));
+    if (probe?.protocol !== 1 || probe?.helper !== "piik-agora-publish") {
+      fail("Packaged Agora publisher probe is invalid");
+    }
+  }
   await verifyLocalPackage(runtimeRoot, target, temporaryRoot);
 }
 
@@ -315,19 +336,19 @@ function verifyPlatformAssets(root, target) {
 
 const { values, positionals } = parseArgs({
   args: process.argv.slice(2), allowPositionals: true,
-  options: { "tunnel-asset": { type: "string" } },
+  options: { "tunnel-asset": { type: "string" }, agora: { type: "string" } },
 });
 if (positionals.length !== 3) {
   fail(
-    "Usage: node scripts/package-app-candidate.mjs <server-release-directory> <target> <new-output-directory> [--tunnel-asset <raw-release-asset>]",
+    "Usage: node scripts/package-app-candidate.mjs <server-release-directory> <target> <new-output-directory> [--tunnel-asset <raw-release-asset>] [--agora <directory>]",
   );
 }
 
-const repositoryRoot = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 const serverRoot = realpathSync(resolve(positionals[0]));
 const target = appPackageTarget(positionals[1]);
 const outputRoot = resolve(process.cwd(), positionals[2]);
 if (!target) fail("App package target is invalid");
+if (values.agora !== undefined && target.goos !== "windows") fail("Agora runtime requires a Windows App package target");
 if (process.platform !== target.nodePlatform || process.arch !== target.nodeArch) {
   fail(`App candidate ${target.id} requires its native runner`);
 }
@@ -381,6 +402,7 @@ try {
     tunnel,
   ];
   if (capture) assembleArguments.push("--capture", capture);
+  if (values.agora !== undefined) assembleArguments.push("--agora", resolve(values.agora));
   run(process.execPath, assembleArguments, repositoryRoot);
 
   mkdirSync(outputRoot, { recursive: false, mode: 0o700 });

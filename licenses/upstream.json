@@ -24,6 +24,11 @@
     "source": "https://github.com/cloudflare/cloudflared/tree/dc57315806d5faa8715f728fd37b5302c81c467b",
     "sha256": "cd740e0682e6b4ccef71e7f0821b8208a04ba85d702049430a7ffa5524a0ac20"
   },
+  "agora-native-sdk-windows@4.7.0": {
+    "file": "agora-native-sdk-windows-4.7.0.txt",
+    "source": "https://download.agora.io/sdk/release/Agora_Native_SDK_for_Windows_v4.7.0_FULL.zip",
+    "sha256": "8876c217d322a06ed263259bd88231acee67f2ff780ec93b890bbdcebfd22306"
+  },
   "agora-rtc-sdk-ng@4.24.10": {
     "file": "agora-web-sdk-4.24.10.txt",
     "source": "https://www.npmjs.com/package/agora-rtc-sdk-ng/v/4.24.10",

@@ -64,6 +64,7 @@ export const nativeHealthSchema = nativeDiscoveryIdentitySchema.extend({
       encoderQualityPreference: z.boolean().optional(),
       singleOutput: z.boolean().optional(),
       debugSnapshot: z.boolean().optional(),
+      agoraPublish: z.boolean().optional(),
     })
     .prefault({}),
 });
@@ -254,13 +255,20 @@ export const receiveAnswerResponseSchema = z
   })
   .strict();
 
-export const publicationResponseSchema = z
+const publicationIdentity = {
+  shareId: opaqueIdentifierSchema,
+  publicationGeneration: opaqueIdentifierSchema,
+  connectionId: opaqueIdentifierSchema,
+};
+
+const uint32Schema = z.number().int().nonnegative().max(0xffff_ffff);
+const nonnegativeIntSchema = z.number().int().nonnegative();
+
+const sfuPublicationResponseSchema = z
   .object({
     ...responseBase,
+    ...publicationIdentity,
     type: z.enum(["publication-offer", "publication-media"]),
-    shareId: opaqueIdentifierSchema,
-    publicationGeneration: opaqueIdentifierSchema,
-    connectionId: opaqueIdentifierSchema,
     sdp: z
       .string()
       .max(48 * 1024)
@@ -268,6 +276,25 @@ export const publicationResponseSchema = z
     media: sfuMediaSchema,
   })
   .strict();
+
+// The App can join before it knows the dimensions of its first encoded frame.
+const agoraPublicationResponseSchema = z.object({
+  ...responseBase,
+  ...publicationIdentity,
+  type: z.enum(["agora-publication-ready", "agora-publication-updated"]),
+  media: sfuMediaSchema.safeExtend({
+    codec: z.literal("h264"),
+    layers: z.array(sfuMediaSchema.shape.layers.element.extend({
+      width: uint32Schema,
+      height: uint32Schema,
+    })).length(1),
+  }),
+}).strict();
+
+export const publicationResponseSchema = z.discriminatedUnion("type", [
+  sfuPublicationResponseSchema,
+  agoraPublicationResponseSchema,
+]);
 
 export const nativeAckResponseSchema = z
   .object({
@@ -289,6 +316,8 @@ export const nativeAckResponseSchema = z
       "publication-candidate-accepted",
       "publication-layers-accepted",
       "publication-closed",
+      "agora-token-renewed",
+      "agora-publication-closed",
     ]),
   })
   .strict();
@@ -312,6 +341,51 @@ export type RemoteControlState = z.infer<typeof remoteControlStateSchema>;
 export const nativeEventSchema = z.discriminatedUnion("type", [
   remoteControlStateSchema.extend({ ...eventBase, type: z.literal("remote-control-state") }).strict(),
   z.object({ ...eventBase, type: z.literal("audio-state"), sourceAudio: z.boolean(), microphone: z.boolean(), failed: z.boolean() }).strict(),
+  z.object({
+    ...eventBase,
+    ...publicationIdentity,
+    type: z.literal("agora-publication-state"),
+    state: z.enum(["connected", "reconnecting", "disconnected", "failed", "closed"]),
+    reason: z.number().int().optional(),
+    errorCode: z.number().int().optional(),
+    stage: z.string().max(64).optional(),
+  }).strict(),
+  z.object({
+    ...eventBase,
+    ...publicationIdentity,
+    type: z.literal("agora-publication-token-expiring"),
+  }).strict(),
+  z.object({
+    ...eventBase,
+    ...publicationIdentity,
+    type: z.literal("agora-publication-stats"),
+    sampleTimestampMs: nonnegativeIntSchema,
+    sampleWindowMs: z.number().int().min(1).max(60_000),
+    requestedBitrate: uint32Schema,
+    targetSendBitrate: uint32Schema,
+    sendBitrate: z.number().nonnegative(),
+    audioSendBitrate: z.number().nonnegative(),
+    pushedBitrate: z.number().nonnegative(),
+    sendFrameRate: z.number().nonnegative(),
+    pushedVideoFrames: nonnegativeIntSchema,
+    pushVideoFailures: nonnegativeIntSchema,
+    skippedDeltaFrames: nonnegativeIntSchema,
+    droppedVideoFrames: nonnegativeIntSchema,
+    pushedAudioFrames: nonnegativeIntSchema,
+    pushAudioFailures: nonnegativeIntSchema,
+    droppedAudioFrames: nonnegativeIntSchema,
+    txPacketLossRate: z.number().int().min(-1).max(100),
+    rttMs: z.number().int().min(-1),
+    intraRequests: nonnegativeIntSchema,
+    intraForwarded: nonnegativeIntSchema,
+    width: uint32Schema,
+    height: uint32Schema,
+    audio: z.boolean(),
+    audioBitrate: uint32Schema,
+    h264Profile: z.string(),
+    published: z.boolean(),
+    paused: z.boolean(),
+  }).strict(),
   z
     .object({
       ...eventBase,

@@ -194,6 +194,7 @@ import {
   NativeSenderPeer,
   shouldUseBrowserQualityCandidate,
 } from "../native/native-sender-peer";
+import { NativeAgoraPublisher, shouldUseNativeAgoraPublisher } from "../native/native-agora-publisher";
 import { NativeSfuPublisher } from "../native/native-sfu-publisher";
 import { SfuPublisher } from "../sfu/publisher";
 import { AgoraPublisher } from "../agora/publisher";
@@ -683,6 +684,7 @@ export function HostPage({
   const nativeMediaIngressRef = useRef<NativeMediaIngress | null>(null);
   const nativeEventCleanupRef = useRef<(() => void) | null>(null);
   const nativeModeRef = useRef(false);
+  const nativeSingleOutputRef = useRef(false);
   const nativeSourceAudioRef = useRef<boolean | undefined>(undefined);
   const nativeSourceSelectionRef = useRef<Extract<ShareSourceSelection, { kind: "native" }> | null>(null);
   const loadAudioApplications = useCallback(async (signal: AbortSignal) => {
@@ -920,7 +922,22 @@ export function HostPage({
             ? signalRef.current?.send(message) === true : false,
           onDisconnected, onStats,
         };
-        if (config.agora) return new AgoraPublisher(events);
+        if (config.agora) {
+          const client = nativeConnection.current;
+          const shareId = nativeShareGenerationRef.current;
+          if (client && shareId && shouldUseNativeAgoraPublisher({
+            nativeMode: nativeModeRef.current,
+            agora: config.agora,
+            nativeCodec: videoCodecRef.current.primary,
+            agoraPublish: client.health.nativeMedia.agoraPublish,
+            hasShareId: !!shareId,
+            singleOutput: nativeSingleOutputRef.current,
+            resolution: qualitySettingsRef.current.resolution,
+          })) {
+            return new NativeAgoraPublisher(client, shareId, events);
+          }
+          return new AgoraPublisher(events);
+        }
         if (nativeModeRef.current) {
           const client = nativeConnection.current;
           const shareId = nativeShareGenerationRef.current;
@@ -1526,6 +1543,7 @@ export function HostPage({
       // may fail immediately after becoming ready.
       nativeConnection.adopt(client);
       nativeShareGenerationRef.current = nativeShareId;
+      nativeSingleOutputRef.current = singleOutput === true && client.health.nativeMedia.singleOutput === true;
       if (replacement) {
         replacement.nativePending = false;
         setSourceSwitch({ ...replacement });
@@ -1857,6 +1875,7 @@ export function HostPage({
     nativeEventCleanupRef.current = null;
     nativeShareGenerationRef.current = null;
     nativeModeRef.current = false;
+    nativeSingleOutputRef.current = false;
     nativeSourceAudioRef.current = undefined;
     nativeSourceSelectionRef.current = null;
     setNativeActive(false);

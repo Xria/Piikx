@@ -4,8 +4,8 @@ Piik-owned code uses the root [MIT license](../LICENSE). Dependencies retain
 their own licenses; MIT does not replace their copyright notices or terms.
 
 The [pinned source index](./upstream.json) records exact upstream commits and
-SHA-256 values for Cloudflared, the WebRTC SDK, and npm packages that omit license
-files.
+SHA-256 values for Cloudflared, the WebRTC SDK, the Agora Native SDK, and npm
+packages that omit license files.
 The retained text normalizes line endings and incidental whitespace only.
 The Cloudflared text includes its root and dependency LICENSE, COPYING, and
 NOTICE files, including platform variants. Generate its dependency inventory
@@ -32,6 +32,10 @@ The application release and App assembly each add the Go toolchain notice
 and the license files of the modules actually compiled into that binary; the
 App package also carries the pinned Cloudflared notices. Missing license
 texts or changed pinned contents stop packaging.
+
+Windows App packages that include the Agora publisher carry a
+[pinned proprietary SDK notice](./agora-native-sdk-windows-4.7.0.txt) alongside
+the Agora runtime DLLs.
 
 LiveKit media-core packages are version-pinned under Apache-2.0. The
 [scoped dependency repairs](../internal/thirdparty/README.md) record the retained

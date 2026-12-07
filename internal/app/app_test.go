@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,10 +29,23 @@ import (
 	"github.com/TNTcraftHIM/Piik/internal/app/lan"
 	"github.com/TNTcraftHIM/Piik/internal/app/launcher"
 	"github.com/TNTcraftHIM/Piik/internal/app/loopback"
+	"github.com/TNTcraftHIM/Piik/internal/app/nativeagora"
+	"github.com/TNTcraftHIM/Piik/internal/app/nativecapture"
 	serverconfig "github.com/TNTcraftHIM/Piik/internal/server/config"
 )
 
 func TestMain(tests *testing.M) {
+	if mode := os.Getenv("PIIK_APP_CAPTURE_PROBE_FIXTURE"); mode != "" && len(os.Args) == 2 && os.Args[1] == "--probe" {
+		capture := nativecapture.Capabilities{Protocol: 7, Platform: runtime.GOOS, PlatformBuild: "fixture", VideoCapture: true}
+		if mode == "h264" {
+			capture.Adapters = []nativecapture.Adapter{{Name: "fixture", Identity: "fixture",
+				HardwareH264: []nativecapture.Encoder{{Name: "h264", Identity: "h264"}}}}
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(capture); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if mode := os.Getenv("PIIK_APP_TUNNEL_FIXTURE"); mode != "" {
 		if err := os.WriteFile(os.Getenv("PIIK_APP_TUNNEL_STARTED"), nil, 0600); err != nil {
 			os.Exit(1)
@@ -909,7 +923,7 @@ func TestAppDiagnosticDirectoryHonorsExplicitSelection(t *testing.T) {
 }
 
 func TestMissingCaptureKeepsViewerControlAvailable(t *testing.T) {
-	native := discoverNativeMedia(t.Context(), "missing-capture-process")
+	native := discoverNativeMedia(t.Context(), "missing-capture-process", "")
 	if native.capabilities.Video || native.capabilities.HardwareH264 {
 		t.Fatalf("missing native capture = %+v", native)
 	}
@@ -925,10 +939,45 @@ func TestMissingCaptureKeepsViewerControlAvailable(t *testing.T) {
 
 func TestFailedCaptureProbeRetainsItsCause(t *testing.T) {
 	path := t.TempDir() // A directory exists but cannot run as a capture sidecar.
-	native := discoverNativeMedia(t.Context(), path)
+	native := discoverNativeMedia(t.Context(), path, "")
 	if native.discoveryErr == nil || native.captureProcess != path || native.capabilities.Video {
 		t.Fatalf("failed probe lost its diagnostic context: %+v", native)
 	}
+}
+
+func TestDiscoverNativeMediaAgora(t *testing.T) {
+	t.Setenv("PIIK_APP_CAPTURE_PROBE_FIXTURE", "h264")
+	capture, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	agora := filepath.Join(dir, "piik-agora-publish.exe")
+	check := func(want bool) {
+		t.Helper()
+		native := discoverNativeMedia(t.Context(), capture, agora)
+		if native.discoveryErr != nil || native.capabilities.AgoraPublish != want ||
+			(native.agoraProcess == agora) != want {
+			t.Fatalf("Agora capability = %v, want %v (discovery error %v)", native.capabilities.AgoraPublish, want, native.discoveryErr)
+		}
+	}
+	for _, name := range nativeagora.RequiredDLLs {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(false)
+	if err := os.WriteFile(agora, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	t.Setenv("PIIK_APP_CAPTURE_PROBE_FIXTURE", "software")
+	check(false)
+	t.Setenv("PIIK_APP_CAPTURE_PROBE_FIXTURE", "h264")
+	if err := os.Remove(filepath.Join(dir, nativeagora.RequiredDLLs[0])); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
 }
 
 func TestLaunchURLPreservesLocalAccessInsideThePrivateFragment(t *testing.T) {

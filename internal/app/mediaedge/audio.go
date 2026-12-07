@@ -39,6 +39,8 @@ type AudioSource struct {
 	mu               sync.Mutex
 	encodeMu         sync.Mutex
 	edges            map[*Edge]bool
+	pcmConsumers     map[uint64]func([]byte, time.Duration)
+	nextPCMConsumer  uint64
 	reservations     int
 	localReservation bool
 	closed           bool
@@ -121,6 +123,18 @@ func (source *AudioSource) WritePCMWithDropped(pcm []byte, duration time.Duratio
 		pcm = adjusted[:]
 	}
 	source.appliedVolume = source.volume
+	source.mu.Lock()
+	var consumers []func([]byte, time.Duration)
+	if len(source.pcmConsumers) != 0 {
+		consumers = make([]func([]byte, time.Duration), 0, len(source.pcmConsumers))
+		for _, consume := range source.pcmConsumers {
+			consumers = append(consumers, consume)
+		}
+	}
+	source.mu.Unlock()
+	for _, consume := range consumers {
+		consume(pcm, duration)
+	}
 	packet, err := source.encoder.Encode(pcm)
 	if err != nil {
 		return err
@@ -130,6 +144,28 @@ func (source *AudioSource) WritePCMWithDropped(pcm []byte, duration time.Duratio
 	// Connection lifecycle owns those failures; they do not end the PCM source.
 	_ = source.samples.WriteSample(media.Sample{Data: packet, Duration: duration, PrevDroppedPackets: dropped})
 	return nil
+}
+
+// RegisterPCMConsumer taps gain-adjusted samples before Opus encoding.
+// The callback borrows read-only PCM for the duration of the call.
+func (source *AudioSource) RegisterPCMConsumer(fn func(pcm []byte, duration time.Duration)) func() {
+	source.mu.Lock()
+	if source.closed || fn == nil {
+		source.mu.Unlock()
+		return func() {}
+	}
+	if source.pcmConsumers == nil {
+		source.pcmConsumers = make(map[uint64]func([]byte, time.Duration))
+	}
+	source.nextPCMConsumer++
+	id := source.nextPCMConsumer
+	source.pcmConsumers[id] = fn
+	source.mu.Unlock()
+	return func() {
+		source.mu.Lock()
+		delete(source.pcmConsumers, id)
+		source.mu.Unlock()
+	}
 }
 
 func (source *AudioSource) SetVolume(volume float64) error {
@@ -274,6 +310,7 @@ func (source *AudioSource) Close() error {
 		return nil
 	}
 	source.closed = true
+	clear(source.pcmConsumers)
 	edges := make([]*Edge, 0, len(source.edges))
 	for edge := range source.edges {
 		edges = append(edges, edge)

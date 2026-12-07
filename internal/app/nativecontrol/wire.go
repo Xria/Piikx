@@ -3,6 +3,7 @@ package nativecontrol
 import (
 	"github.com/TNTcraftHIM/Piik/internal/app/mediaedge"
 	"github.com/TNTcraftHIM/Piik/internal/app/nativecapture"
+	"github.com/TNTcraftHIM/Piik/internal/app/nativehost"
 	"github.com/TNTcraftHIM/Piik/internal/app/remoteinput"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 	"github.com/pion/webrtc/v4"
@@ -329,6 +330,51 @@ type publicationIdentity struct {
 	ShareID               string `json:"shareId"`
 	PublicationGeneration string `json:"publicationGeneration"`
 	ConnectionID          string `json:"connectionId"`
+}
+
+type prepareAgoraPublicationRequest struct {
+	publicationIdentity
+	Agora struct {
+		AppID         string `json:"appId"`
+		Channel       string `json:"channel"`
+		UID           uint32 `json:"uid"`
+		Token         string `json:"token"`
+		Codec         string `json:"codec"`
+		PublisherUID  uint32 `json:"publisherUid"`
+		AudienceLevel int    `json:"audienceLevel"`
+		Encryption    struct {
+			Mode   string `json:"mode"`
+			Secret string `json:"secret"`
+			Salt   string `json:"salt"`
+		} `json:"encryption"`
+	} `json:"agora"`
+	MaxBitrate uint32 `json:"maxBitrate"`
+	Paused     *bool  `json:"paused"`
+}
+
+type renewAgoraTokenRequest struct {
+	publicationIdentity
+	Token string `json:"token"`
+}
+
+type updateAgoraPublicationRequest struct {
+	publicationIdentity
+	MaxBitrate *uint32 `json:"maxBitrate"`
+	Paused     *bool   `json:"paused"`
+	Published  *bool   `json:"published"`
+}
+
+type agoraPublicationStateEvent struct {
+	eventEnvelope
+	State     string `json:"state"`
+	Reason    int    `json:"reason,omitempty"`
+	ErrorCode int    `json:"errorCode,omitempty"`
+	Stage     string `json:"stage,omitempty"`
+}
+
+type agoraPublicationStatsEvent struct {
+	eventEnvelope
+	nativehost.AgoraStatsSample
 }
 
 type preparePublicationRequest struct {

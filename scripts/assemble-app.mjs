@@ -92,7 +92,7 @@ function executableMatchesTarget(path, target) {
 }
 
 function assertTargetExecutable(path, target, label) {
-  if (!lstatSync(path).isFile() || !executableMatchesTarget(path, target)) {
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile() || !executableMatchesTarget(path, target)) {
     fail(`${label} does not match App package target ${target.id}`);
   }
 }
@@ -158,19 +158,20 @@ const positional = process.argv.slice(2, 4);
 const options = process.argv.slice(4);
 if (positional.length !== 2 || options.length % 2 !== 0) {
   fail(
-    "Usage: node scripts/assemble-app.mjs <server-release.json> <new-output-directory> --target <target> [--capture <executable>] [--tunnel <executable>]",
+    "Usage: node scripts/assemble-app.mjs <server-release.json> <new-output-directory> --target <target> [--capture <executable>] [--tunnel <executable>] [--agora <directory>]",
   );
 }
 
 let targetArgument = null;
 let captureArgument = null;
 let tunnelArgument = null;
+let agoraArgument = null;
 for (let index = 0; index < options.length; index += 2) {
   const name = options[index];
   const value = options[index + 1];
   if (
     !value ||
-    (name !== "--target" && name !== "--capture" && name !== "--tunnel")
+    (name !== "--target" && name !== "--capture" && name !== "--tunnel" && name !== "--agora")
   ) {
     fail("App package option is invalid");
   }
@@ -180,12 +181,15 @@ for (let index = 0; index < options.length; index += 2) {
     captureArgument = value;
   } else if (name === "--tunnel" && tunnelArgument === null) {
     tunnelArgument = value;
+  } else if (name === "--agora" && agoraArgument === null) {
+    agoraArgument = value;
   } else {
     fail("App package option is duplicated");
   }
 }
 const target = appPackageTarget(targetArgument);
 if (!target) fail("App package target is invalid");
+if (agoraArgument && target.goos !== "windows") fail("Agora runtime requires a Windows App package target");
 if (target.cgo && process.platform !== target.nodePlatform) {
   fail(`App target ${target.id} requires a native macOS runner with its SDK and cgo`);
 }
@@ -195,12 +199,23 @@ const descriptorPath = realpathSync(resolve(positional[0]));
 const outputRoot = resolve(process.cwd(), positional[1]);
 const capturePath = captureArgument ? realpathSync(resolve(captureArgument)) : null;
 const tunnelPath = tunnelArgument ? realpathSync(resolve(tunnelArgument)) : null;
+const agoraPath = agoraArgument ? realpathSync(resolve(agoraArgument)) : null;
 assertOutputDirectory(repositoryRoot, outputRoot, target);
 if (capturePath && !target.captureName) {
   fail("Capture runtime is invalid for the App package target");
 }
 if (capturePath) assertTargetExecutable(capturePath, target, "Capture runtime");
 if (tunnelPath) assertTargetExecutable(tunnelPath, target, "Public tunnel runtime");
+const agoraHelper = "piik-agora-publish.exe";
+let agoraFiles = [];
+if (agoraPath) {
+  const { requiredDlls } = JSON.parse(readFileSync(join(repositoryRoot, "native", "agora",
+    "windows", "agora-dependencies.json"), "utf8"));
+  agoraFiles = [agoraHelper, ...requiredDlls];
+  for (const name of agoraFiles) {
+    assertTargetExecutable(join(agoraPath, name), target, `Agora runtime ${name}`);
+  }
+}
 
 const descriptor = readDescriptor(descriptorPath);
 const version = descriptor.version;
@@ -250,6 +265,12 @@ try {
     chmodSync(packagedTunnel, 0o755);
   }
 
+  if (agoraPath) {
+    const agoraRoot = join(runtimeRoot, "runtime", "agora");
+    mkdirSync(agoraRoot, { recursive: true });
+    for (const name of agoraFiles) copyFileSync(join(agoraPath, name), join(agoraRoot, name));
+  }
+
   const appName = target.appName;
   const appPath = join(runtimeRoot, appName);
   const goCommand = process.env.PIIK_GO?.trim() || "go";
@@ -296,6 +317,7 @@ try {
     app: relative(packageRoot, appPath).replaceAll("\\", "/"),
     nativeCapture: packagedCapture ? relative(packageRoot, packagedCapture).replaceAll("\\", "/") : null,
     publicTunnel: packagedTunnel ? relative(packageRoot, packagedTunnel).replaceAll("\\", "/") : null,
+    nativeAgora: agoraPath ? `runtime/agora/${agoraHelper}` : null,
     platformAssets,
   })}\n`);
 } catch (error) {

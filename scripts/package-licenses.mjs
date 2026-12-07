@@ -149,10 +149,19 @@ export function writeAppLicenseNotices(repositoryRoot, packageRoot, goCommand, t
     writeFileSync(join(packageRoot, "runtime", "tunnel", "THIRD-PARTY-NOTICES.txt"),
       pinnedNotice(`cloudflared@${tunnelVersion}`));
   }
+  const agoraRoot = join(packageRoot, "runtime", "agora");
+  const hasAgora = target.goos === "windows" && existsSync(join(agoraRoot, "piik-agora-publish.exe"));
+  if (hasAgora) {
+    const { version } = JSON.parse(readFileSync(join(repositoryRoot, "native", "agora",
+      "windows", "agora-dependencies.json"), "utf8"));
+    writeFileSync(join(agoraRoot, "THIRD-PARTY-NOTICES.txt"),
+      pinnedNotice(`agora-native-sdk-windows@${version}`));
+  }
   const notices = goNotices(repositoryRoot, goCommand, target, "./cmd/piik-app");
   let text = "Piik App third-party software notices\n" +
     WEB_NOTICE_LINE +
     (tunnelVersion ? "Cloudflared: runtime/tunnel/THIRD-PARTY-NOTICES.txt\n" : "") +
+    (hasAgora ? "Agora Native SDK: runtime/agora/THIRD-PARTY-NOTICES.txt\n" : "") +
     notices.toolchain;
   const linuxCapture = target.goos === "linux" && target.captureName &&
     existsSync(join(packageRoot, "runtime", "native", target.captureName));

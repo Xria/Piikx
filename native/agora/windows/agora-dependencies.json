@@ -1,0 +1,14 @@
+{
+  "version": "4.7.0",
+  "url": "https://download.agora.io/sdk/release/Agora_Native_SDK_for_Windows_v4.7.0_FULL.zip",
+  "sha256": "4745d1d1a8a3f8d873ddc230f210894b9b0175ac225879c62b3c7a808cf0dcd7",
+  "size": 106756701,
+  "requiredDlls": [
+    "agora_rtc_sdk.dll",
+    "libagora-fdkaac.dll",
+    "libagora-soundtouch.dll",
+    "libagora_ffmpeg.dll",
+    "libaosl.dll",
+    "video_dec.dll"
+  ]
+}

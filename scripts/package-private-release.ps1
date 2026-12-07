@@ -68,7 +68,9 @@ try {
     # this revision's Windows Server release.
     $serverProvenance = Join-Path $release 'server-windows'
     node scripts/package-server-release.mjs $serverProvenance --os windows --arch amd64
-    node scripts/package-app-candidate.mjs $serverProvenance windows-amd64 $appOutput
+    $agoraOutput = Join-Path $Repository 'build\agora-publish'
+    & (Join-Path $Repository 'native\agora\windows\build.ps1') -OutputDirectory $agoraOutput -Check
+    node scripts/package-app-candidate.mjs $serverProvenance windows-amd64 $appOutput --agora $agoraOutput
 
     $appDirectory = Join-Path $appOutput 'piik-app-windows-amd64'
     Expand-Archive -LiteralPath (Join-Path $appOutput 'piik-app-windows-amd64.zip') -DestinationPath $appDirectory

@@ -29,6 +29,13 @@ type outputGroup struct {
 	clockPending bool
 }
 
+func (group *outputGroup) hasCurrent(consumer groupConsumer) bool {
+	if agora, ok := consumer.(*AgoraConsumer); ok {
+		return agora.slot.Load() == int32(group.slot)
+	}
+	return consumer.CurrentSource() == group.media.Source
+}
+
 type outputDemand struct {
 	consumer groupConsumer
 	budget   uint32
@@ -48,7 +55,7 @@ func (source *Source) groupForMedia(media *forwarding.Source) *outputGroup {
 }
 
 func (source *Source) collectDemands(edges []*Edge, publications []*Publication) []outputDemand {
-	demands := make([]outputDemand, 0, len(edges)+len(publications))
+	demands := make([]outputDemand, 0, len(edges)+len(publications)+len(source.agoras))
 	ceiling := source.media.TrackInfo().Layers[0].Bitrate
 	layered := len(source.formats) == 2
 	for _, edge := range edges {
@@ -73,6 +80,9 @@ func (source *Source) collectDemands(edges []*Edge, publications []*Publication)
 			original: required > 1,
 			budget:   uint32(max(1000, min(budget, int64(ceiling))))})
 	}
+	for consumer := range source.agoras {
+		demands = append(demands, consumer.demand(ceiling))
+	}
 	return demands
 }
 
@@ -92,12 +102,15 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 		source.memberships = make(map[groupConsumer]*outputGroup)
 	}
 	present := make(map[groupConsumer]bool, len(demands))
-	hasLowerDemand := false
+	hasLowerDemand, hasOriginalTransport := false, false
 	for _, demand := range demands {
 		present[demand.consumer] = true
 		hasLowerDemand = hasLowerDemand || demand.active && demand.lower
 		if layered {
 			plan.Active[1] = plan.Active[1] || demand.active && demand.original
+			if _, agora := demand.consumer.(*AgoraConsumer); !agora {
+				hasOriginalTransport = hasOriginalTransport || demand.active && demand.original
+			}
 		}
 	}
 	for consumer := range source.memberships {
@@ -108,7 +121,7 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 	compatible := func(group *outputGroup, demand outputDemand) bool {
 		for _, other := range demands {
 			if other.active && other.lower && other.budget != demand.budget &&
-				(other.consumer.CurrentSource() == group.media.Source || source.memberships[other.consumer] == group) {
+				(group.hasCurrent(other.consumer) || source.memberships[other.consumer] == group) {
 				return false
 			}
 		}
@@ -118,7 +131,7 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 	// adjusting in place. Membership order must not give stale demand priority.
 	for _, demand := range demands {
 		group := source.memberships[demand.consumer]
-		if demand.active && demand.lower && group != nil && demand.consumer.CurrentSource() != group.media.Source && !compatible(group, demand) {
+		if demand.active && demand.lower && group != nil && !group.hasCurrent(demand.consumer) && !compatible(group, demand) {
 			delete(source.memberships, demand.consumer)
 		}
 	}
@@ -128,7 +141,7 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 			return false
 		}
 		for _, demand := range demands {
-			if demand.active && (demand.consumer.CurrentSource() == group.media.Source || source.memberships[demand.consumer] == group) {
+			if demand.active && (group.hasCurrent(demand.consumer) || source.memberships[demand.consumer] == group) {
 				return true
 			}
 		}
@@ -152,7 +165,7 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 		for slot := 0; slot < len(source.outputBitrates); slot++ {
 			group := source.groups[slot]
 			if group != nil && source.outputBitrates[slot] > 0 && group.budget == demand.budget {
-				if demand.consumer.CurrentSource() != group.media.Source && !compatible(group, demand) {
+				if !group.hasCurrent(demand.consumer) && !compatible(group, demand) {
 					continue
 				}
 				if selected == nil || inUse(group) {
@@ -242,13 +255,14 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 		}
 	}
 	for _, group := range source.groups {
-		active := layered && group.slot == 0 && plan.Active[1] && !hasLowerDemand
+		active := layered && group.slot == 0 && hasOriginalTransport && !hasLowerDemand
 		for _, demand := range demands {
 			if !demand.active {
 				continue
 			}
+			_, agora := demand.consumer.(*AgoraConsumer)
 			if source.memberships[demand.consumer] == group ||
-				demand.consumer.CurrentSource() == group.media.Source && (demand.lower || !demand.original || group.slot != 0) {
+				group.hasCurrent(demand.consumer) && (agora || demand.lower || !demand.original || group.slot != 0) {
 				active = true
 			}
 		}
@@ -272,7 +286,7 @@ func (source *Source) requestGroup(consumer groupConsumer, group *outputGroup) {
 	if !group.active {
 		group.start = source.inputPTS
 	}
-	if source.memberships[consumer] != group && consumer.CurrentSource() != group.media.Source {
+	if source.memberships[consumer] != group && !group.hasCurrent(consumer) {
 		source.groupRecovery.Or(uint32(1) << group.slot)
 	}
 	source.memberships[consumer] = group
@@ -325,6 +339,19 @@ func (source *Source) installGroup(group *outputGroup, original bool) {
 		next = group.media.Source
 	}
 	for consumer, wanted := range source.memberships {
+		if agora, ok := consumer.(*AgoraConsumer); ok {
+			if !agora.isActive() || wanted != group {
+				continue
+			}
+			if group != nil {
+				_ = agora.ReplaceSource(next)
+				agora.slot.Store(int32(group.slot))
+			} else if original && agora.wantOriginal {
+				_ = agora.ReplaceSource(next)
+				agora.slot.Store(1)
+			}
+			continue
+		}
 		if wanted == group && (original || group != nil) && consumer.CurrentSource() != next {
 			err := consumer.ReplaceSource(next)
 			if slog.Default().Enabled(source.engine.ctx, slog.LevelDebug) {

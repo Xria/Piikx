@@ -19,6 +19,7 @@ import (
 
 	"github.com/TNTcraftHIM/Piik/internal/app/loopback"
 	"github.com/TNTcraftHIM/Piik/internal/app/mediaedge"
+	"github.com/TNTcraftHIM/Piik/internal/app/nativeagora"
 	"github.com/TNTcraftHIM/Piik/internal/app/nativecapture"
 	"github.com/TNTcraftHIM/Piik/internal/app/nativehost"
 	"github.com/TNTcraftHIM/Piik/internal/app/nativeviewer"
@@ -44,6 +45,8 @@ var (
 
 type Session struct {
 	captureProcess string
+	agoraProcess   string
+	agoraLauncher  nativeagora.Launcher
 	capture        nativehost.CaptureProvider
 	sources        sourceProvider
 	capabilities   nativecapture.Capabilities
@@ -114,6 +117,12 @@ func (session *Session) Events() <-chan any {
 	return session.events
 }
 
+func (session *Session) SetAgoraProcess(path string) {
+	session.mu.Lock()
+	session.agoraProcess = path
+	session.mu.Unlock()
+}
+
 type protocolViolation string
 
 func (err protocolViolation) Error() string { return string(err) }
@@ -144,6 +153,10 @@ func (session *Session) Handle(ctx context.Context, payload []byte) (result any,
 		return result, returnedErr
 	case "prepare-publication", "publication-media", "publication-answer", "publication-candidate", "publication-layers", "close-publication":
 		return session.handlePublication(envelope, payload)
+	case "prepare-agora-publication", "renew-agora-token", "update-agora-publication", "close-agora-publication":
+		result, returnedErr = session.handleAgoraPublication(ctx, envelope, payload, complete)
+		asynchronous = result == nil && returnedErr == nil
+		return result, returnedErr
 	case "capture-options":
 		var request captureOptionsRequest
 		if err := decodeStrict(payload, &request); err != nil || request.Type != envelope.Type {
@@ -752,6 +765,7 @@ func (session *Session) startShare(
 		session.mu.Unlock()
 		return nil, errors.New("native share is already active")
 	}
+	agoraProcess, agoraLauncher := session.agoraProcess, session.agoraLauncher
 	session.mu.Unlock()
 	// Old pages reject unknown events. Only an opted-in page can own input
 	// requests; this advertises support, not permission for any Viewer.
@@ -763,6 +777,8 @@ func (session *Session) startShare(
 		RemoteInput:    input,
 		ShareID:        request.ShareID,
 		CaptureProcess: session.captureProcess,
+		AgoraProcess:   agoraProcess,
+		AgoraLauncher:  agoraLauncher,
 		Capture:        session.capture,
 		Video: nativecapture.VideoOptions{
 			Target:                request.Source,
@@ -1138,6 +1154,13 @@ func eventMessage(event nativehost.Event) any {
 		return audioStateEvent{eventEnvelope: base, SourceAudio: event.SourceAudio, Microphone: event.Microphone, Failed: event.Failed}
 	case "publication-quality":
 		return publicationQualityEvent{eventEnvelope: base, PublicationQualitySample: *event.PublicationQuality}
+	case "agora-publication-state":
+		return agoraPublicationStateEvent{eventEnvelope: base, State: event.State, Reason: event.Reason,
+			ErrorCode: event.ErrorCode, Stage: event.Stage}
+	case "agora-publication-token-expiring":
+		return base
+	case "agora-publication-stats":
+		return agoraPublicationStatsEvent{eventEnvelope: base, AgoraStatsSample: *event.AgoraStats}
 	case "edge-candidate", "publication-candidate":
 		return edgeCandidateEvent{eventEnvelope: base, Candidate: event.Candidate}
 	case "edge-state", "publication-state":

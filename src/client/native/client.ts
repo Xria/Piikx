@@ -6,9 +6,11 @@ import { fetchDebugScreenshotPng } from "../media/video-screenshot";
 import { NATIVE_CLIENT_PORT_START, NATIVE_CLIENT_PORT_END } from "./discovery-ports";
 
 import type {
+  AgoraConfig,
   IceConfig,
   QualitySettings,
   SignalPayload,
+  SfuMedia,
   SfuSignalMessage,
   PunchPrediction,
 } from "../../shared/protocol";
@@ -594,6 +596,88 @@ export class NativeClient {
     );
   }
 
+  async prepareAgoraPublication(
+    shareId: string,
+    publicationGeneration: string,
+    connectionId: string,
+    agora: AgoraConfig,
+    maxBitrate: number,
+    paused: boolean,
+  ): Promise<SfuMedia> {
+    const response = await this.request(
+      "prepare-agora-publication",
+      {
+        shareId, publicationGeneration, connectionId,
+        agora: { ...agora, encryption: { ...agora.encryption, mode: "aes-128-gcm2" } },
+        maxBitrate, paused,
+      },
+      publicationResponseSchema,
+      20_000,
+    );
+    if (
+      response.type !== "agora-publication-ready" ||
+      response.shareId !== shareId ||
+      response.publicationGeneration !== publicationGeneration ||
+      response.connectionId !== connectionId
+    ) {
+      throw new Error("Native Agora publication identity or response type changed");
+    }
+    return response.media;
+  }
+
+  async renewAgoraToken(
+    shareId: string,
+    publicationGeneration: string,
+    connectionId: string,
+    token: string,
+  ): Promise<void> {
+    const response = await this.request(
+      "renew-agora-token",
+      { shareId, publicationGeneration, connectionId, token },
+      nativeAckResponseSchema,
+    );
+    if (response.type !== "agora-token-renewed") {
+      throw new Error("Unexpected native Agora token response");
+    }
+  }
+
+  async updateAgoraPublication(
+    shareId: string,
+    publicationGeneration: string,
+    connectionId: string,
+    update: { maxBitrate?: number; paused?: boolean; published?: boolean },
+  ): Promise<SfuMedia> {
+    const response = await this.request(
+      "update-agora-publication",
+      { shareId, publicationGeneration, connectionId, ...update },
+      publicationResponseSchema,
+    );
+    if (
+      response.type !== "agora-publication-updated" ||
+      response.shareId !== shareId ||
+      response.publicationGeneration !== publicationGeneration ||
+      response.connectionId !== connectionId
+    ) {
+      throw new Error("Native Agora publication identity or response type changed");
+    }
+    return response.media;
+  }
+
+  async closeAgoraPublication(
+    shareId: string,
+    publicationGeneration: string,
+    connectionId: string,
+  ): Promise<void> {
+    const response = await this.request(
+      "close-agora-publication",
+      { shareId, publicationGeneration, connectionId },
+      nativeAckResponseSchema,
+    );
+    if (response.type !== "agora-publication-closed") {
+      throw new Error("Unexpected native Agora close response");
+    }
+  }
+
   async prepareLocalEdge(
     shareId: string,
     connectionId: string,
@@ -852,7 +936,10 @@ export class NativeClient {
       });
       signal?.addEventListener("abort", abort, { once: true });
       try {
-        debugEvent("native", "request", { ...details, requested: fields, timeoutMs });
+        const carriesAgoraCredentials = type === "prepare-agora-publication" || type === "renew-agora-token";
+        debugEvent("native", "request", {
+          ...details, ...(carriesAgoraCredentials ? {} : { requested: fields }), timeoutMs,
+        });
         this.socket.send(
           JSON.stringify({
             version: NATIVE_CLIENT_PROTOCOL,
@@ -907,7 +994,7 @@ export class NativeClient {
       // A rejected observation has no control authority. Drop it without
       // retiring healthy media; its identity/state must still pass to be used.
       if (value && typeof value === "object" && "type" in value &&
-        (value.type === "edge-quality" || value.type === "publication-quality")) {
+        (value.type === "edge-quality" || value.type === "publication-quality" || value.type === "agora-publication-stats")) {
         debugError("native", "quality-sample-invalid", event.error);
         return;
       }

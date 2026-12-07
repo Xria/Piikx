@@ -61,6 +61,7 @@ type Source struct {
 	writeMu          sync.Mutex
 	edges            map[*Edge]bool
 	publications     map[*Publication]struct{}
+	agoras           map[*AgoraConsumer]struct{}
 	reservations     int
 	localReservation bool
 	closed           bool
@@ -195,6 +196,15 @@ func (source *Source) beginFrame(timestamp time.Duration, at time.Time) (OutputP
 			sharedBudget = max(sharedBudget, publication.LowestLayerBudget())
 		}
 	}
+	if len(plan.Bitrates) > 0 {
+		for consumer := range source.agoras {
+			if demand := consumer.demand(plan.Bitrates[0]); demand.lower {
+				count = max(count, 1)
+				remoteDemand = true
+				sharedBudget = max(sharedBudget, int64(demand.budget))
+			}
+		}
+	}
 	for slot := 0; slot < min(count, len(plan.Active)); slot++ {
 		plan.Active[slot] = true
 	}
@@ -270,12 +280,22 @@ func (source *Source) markLayerUnavailable(layer int, run *relayRun) (func(), er
 		source.mu.Unlock()
 		return nil, errors.New("native output layer is unavailable")
 	}
+	group := source.groups[layer]
+	var agoras []*AgoraConsumer
+	for consumer := range source.agoras {
+		slot := consumer.slot.Load()
+		budget, observed := consumer.budget()
+		wantsOriginal := consumer.prefersOriginal(budget, observed)
+		if slot == int32(layer) || group != nil && source.memberships[consumer] == group ||
+			len(source.formats) == 2 && (layer == 1 && wantsOriginal || layer == 0 && slot < 0 && !wantsOriginal) {
+			agoras = append(agoras, consumer)
+		}
+	}
 	source.outputBitrates[layer] = 0
 	if layer == 0 {
 		source.media.SetLowestLayerRateControlled(false)
 	}
 	publications := make([]*Publication, 0, len(source.publications))
-	group := source.groups[layer]
 	for publication := range source.publications {
 		if len(source.formats) == 2 && layer == 1 || group == nil && layer < len(source.formats) || group != nil &&
 			(publication.transport.CurrentSource() == group.media.Source || source.memberships[publication.transport] == group) {
@@ -324,13 +344,35 @@ func (source *Source) markLayerUnavailable(layer int, run *relayRun) (func(), er
 		for _, publication := range publications {
 			_ = publication.Close()
 		}
+		for _, consumer := range agoras {
+			if consumer.close() && consumer.callbacks.OnUnavailable != nil {
+				consumer.callbacks.OnUnavailable()
+			}
+		}
 	}, nil
 }
 
 func (source *Source) WriteVideo(layer int, frame encoded.Frame) error {
 	source.writeMu.Lock()
-	defer source.writeMu.Unlock()
-	return source.writeVideo(layer, frame)
+	if err := source.writeVideo(layer, frame); err != nil {
+		source.writeMu.Unlock()
+		return err
+	}
+	consumers, width, height := source.agoraDeliveries(layer, frame)
+	source.writeMu.Unlock()
+	for _, consumer := range consumers {
+		if consumer == nil || !consumer.isActive() {
+			continue
+		}
+		if !agoraPictureFits(width, height) {
+			if consumer.callbacks.OnExceedsCeiling != nil {
+				consumer.callbacks.OnExceedsCeiling(width, height)
+			}
+		} else if consumer.callbacks.OnVideo != nil {
+			consumer.callbacks.OnVideo(frame, width, height)
+		}
+	}
+	return nil
 }
 
 // Caller serializes capture/source generation with this output.
@@ -734,6 +776,10 @@ func (source *Source) Close() error {
 	for publication := range source.publications {
 		publications = append(publications, publication)
 	}
+	agoras := make([]*AgoraConsumer, 0, len(source.agoras))
+	for consumer := range source.agoras {
+		agoras = append(agoras, consumer)
+	}
 	edges := make([]*Edge, 0, len(source.edges))
 	for edge := range source.edges {
 		edges = append(edges, edge)
@@ -744,6 +790,9 @@ func (source *Source) Close() error {
 	closeEdges(edges)
 	for _, publication := range publications {
 		_ = publication.Close()
+	}
+	for _, consumer := range agoras {
+		_ = consumer.Close()
 	}
 	if source.relay != nil {
 		source.relay.close()

@@ -96,6 +96,7 @@ type NativeMediaCapabilities struct {
 	RemoteStopShortcut           bool                       `json:"remoteStopShortcut,omitempty"`
 	RemoteCoPlay                 bool                       `json:"remoteCoPlay,omitempty"`
 	Video                        bool                       `json:"video"`
+	AgoraPublish                 bool                       `json:"agoraPublish,omitempty"`
 	DebugSnapshot                bool                       `json:"debugSnapshot,omitempty"`
 	CaptureBorderControl         bool                       `json:"captureBorderControl,omitempty"`
 	Microphone                   bool                       `json:"microphone,omitempty"`
