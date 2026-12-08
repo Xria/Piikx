@@ -48,6 +48,9 @@ interface Received {
 
 // One authorized room plan owns these audio transports. This adapter neither
 // chooses neighbours nor creates a recovery planner beside the room controller.
+/** Opus ceiling used when the room state carries no explicit voice bitrate. */
+export const DEFAULT_ROOM_VOICE_BITRATE = 32_000;
+
 export class BrowserVoiceEndpoint {
   private connections = new Map<string, Connection>();
   private received = new Map<string, Received>();
@@ -334,7 +337,7 @@ export class BrowserVoiceEndpoint {
     return { revision, sdp: { type: local.type as "offer" | "answer", sdp: local.sdp }, tracks };
   }
   private async configureSenders(connection: Connection): Promise<void> {
-    const bitrate = this.state?.bitrate ?? 32_000;
+    const bitrate = this.state?.bitrate ?? DEFAULT_ROOM_VOICE_BITRATE;
     for (const sender of connection.senders.values()) {
       try {
         const parameters = sender.getParameters();

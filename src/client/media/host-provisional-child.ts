@@ -284,6 +284,11 @@ export class HostProvisionalChild {
     prepared?.peer.dispose();
   }
 
+  /** The live candidate edge, counted against the Host upload budget until it is promoted or retired. */
+  get preparedPeer(): HostMediaPeer | null {
+    return this.livePeer();
+  }
+
   private livePeer(): HostMediaPeer | null {
     return this.prepared && !this.prepared.failed
       ? this.prepared.peer

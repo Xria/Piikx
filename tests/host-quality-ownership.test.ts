@@ -159,6 +159,11 @@ function fixture(launchedByClient = true, nativeConnected = true) {
     setRoutePolicy: vi.fn(), setRoom: vi.fn(), activeRouteRevisionRef: ref(1),
     ensureHostSfuRoute: () => route,
     reconcileBoundedMediaChildren, activeHostChildPeerIdsRef: ref<string[]>([]),
+    // The upload budget owner has its own harness; these owners only need its unlimited result.
+    syncUploadBudget: vi.fn(async () => undefined), uploadCap: () => null, uploadReservationsRef: ref(new Set<string>()),
+    publicationUploadRef: ref(new Map()), appliedUploadCapRef: ref<number | null | undefined>(undefined),
+    uploadCappedProfile: (profile: QualitySettings) => profile, provisionalProfile: (profile: QualitySettings) => profile,
+    endpointProfile: (_peer: unknown, profile: QualitySettings) => profile,
   };
   context = createContext({ ...state,
     commitShareVolume: (settings: { level: number; muted: boolean }) => {

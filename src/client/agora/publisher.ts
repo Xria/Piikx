@@ -8,7 +8,7 @@ import type {
 import type { ClientMessage } from "../../shared/protocol";
 import { browserDebugEnabled, debugError, debugEvent } from "../lib/debug";
 import { debugRtcReport } from "../lib/debug-webrtc";
-import type { HostPublisherTransport } from "../media/host-sfu-route";
+import type { HostPublisherTransport, PublisherUploadObserver } from "../media/host-sfu-route";
 import { MIN_VIDEO_BITRATE, screenAudioBitrate, type QualityProfile, type QualityResolution } from "../media/quality";
 import type { SfuConnectionConfig, SfuPublisherFailureStage } from "../sfu/publisher";
 import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
@@ -23,6 +23,7 @@ interface AgoraPublisherEvents {
   send: (message: ClientMessage) => boolean;
   onDisconnected: () => void;
   onStats?: (metrics: ConnectionMetrics) => void;
+  onUploadState?: PublisherUploadObserver;
 }
 
 const OPTIMIZATION_MODE = {
@@ -49,10 +50,12 @@ export function clampAgoraProfile(profile: QualityProfile): QualityProfile {
 // Size and frame rate stay out of the SDK's encoder configuration: it applies
 // them as track constraints, which a received track such as the App's native
 // preview rejects. capSender enforces both on the RTCRtpSender instead.
-function encoderConfig(profile: QualityProfile): VideoEncoderConfiguration {
+function encoderConfig(profile: QualityProfile, cap: number | null): VideoEncoderConfiguration {
+  const maxBitrate = Math.min(profile.maxBitrate, cap ?? Infinity);
+  const maxKbps = cap === null ? Math.round(maxBitrate / 1000) : Math.floor(maxBitrate / 1000);
   return {
-    bitrateMin: Math.round(Math.min(MIN_VIDEO_BITRATE, profile.maxBitrate) / 1000),
-    bitrateMax: Math.round(profile.maxBitrate / 1000),
+    bitrateMin: Math.min(MIN_VIDEO_BITRATE / 1000, maxKbps),
+    bitrateMax: maxKbps,
   };
 }
 
@@ -109,6 +112,7 @@ export class AgoraPublisher implements HostPublisherTransport {
   private resolution: QualityResolution | null = null;
   private paused = false;
   private withdrawn = false;
+  private uploadLimit: number | null = null;
   private pauseTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private failureStage: SfuPublisherFailureStage | null = null;
@@ -153,13 +157,18 @@ export class AgoraPublisher implements HostPublisherTransport {
     const track = source.clone();
     track.enabled = !this.paused;
     try {
+      const cap = this.uploadLimit;
       const local = sdk.createCustomVideoTrack({
         mediaStreamTrack: track,
-        ...encoderConfig(profile),
+        ...encoderConfig(profile, cap),
         optimizationMode: OPTIMIZATION_MODE[profile.degradationPreference],
       });
       this.video = { local, track, source };
       const audio = this.createAudio(stream!.getAudioTracks()[0], profile);
+      if (this.events.onUploadState) await this.reportUploadState(1);
+      if (this.closed) return false;
+      if (cap !== this.uploadLimit) await local.setEncoderConfiguration(encoderConfig(profile, this.uploadLimit));
+      if (this.closed) return false;
       await client.publish(audio ? [local, audio] : [local]);
       if (this.closed) return false;
       this.profile = profile;
@@ -208,6 +217,8 @@ export class AgoraPublisher implements HostPublisherTransport {
         }
         if (this.closed) return false;
         const audio = this.createAudio(nextAudio, profile);
+        if (this.events.onUploadState) await this.reportUploadState(this.withdrawn ? 0 : 1);
+        if (this.closed) return false;
         if (audio && !this.withdrawn) await client.publish(audio);
       }
       return !this.closed && (!(resized || !!previousAudio !== !!this.audio) || this.sendMedia());
@@ -220,7 +231,7 @@ export class AgoraPublisher implements HostPublisherTransport {
       if (!video) return false;
       const profile = clampAgoraProfile(requested);
       const resolution = videoResolution(video.source, profile);
-      await video.local.setEncoderConfiguration(encoderConfig(profile));
+      await video.local.setEncoderConfiguration(encoderConfig(profile, this.uploadLimit));
       if (this.closed) return false;
       try {
         await video.local.setOptimizationMode(OPTIMIZATION_MODE[profile.degradationPreference]);
@@ -232,6 +243,25 @@ export class AgoraPublisher implements HostPublisherTransport {
       this.resolution = resolution;
       await this.capSender();
       return this.sendMedia();
+    }, "sender-config");
+  }
+
+  setUploadLimit(cap: number | null): void {
+    if (this.uploadLimit === cap) return;
+    this.uploadLimit = cap;
+    if (!this.profile) return;
+    void this.queue(async () => {
+      const { video, profile } = this;
+      if (!video || !profile) return false;
+      try {
+        await video.local.setEncoderConfiguration(encoderConfig(profile, this.uploadLimit));
+        if (this.closed) return false;
+        if (!this.withdrawn) await this.capSender();
+        return !this.closed;
+      } catch {
+        if (!this.closed) this.fail("sender-config");
+        return false;
+      }
     }, "sender-config");
   }
 
@@ -284,10 +314,13 @@ export class AgoraPublisher implements HostPublisherTransport {
       : 1;
     const parameters = sender.getParameters();
     const encoding = parameters.encodings?.[0];
+    const cap = this.uploadLimit === null ? undefined : Math.min(profile.maxBitrate, this.uploadLimit);
+    const maxBitrate = cap === undefined ? encoding?.maxBitrate : Math.min(encoding?.maxBitrate ?? cap, cap);
     if (!encoding || encoding.scaleResolutionDownBy === scaleResolutionDownBy &&
-      encoding.maxFramerate === profile.maxFramerate) return;
+      encoding.maxFramerate === profile.maxFramerate && encoding.maxBitrate === maxBitrate) return;
     encoding.scaleResolutionDownBy = scaleResolutionDownBy;
     encoding.maxFramerate = profile.maxFramerate;
+    if (cap !== undefined) encoding.maxBitrate = maxBitrate;
     await sender.setParameters(parameters);
   }
 
@@ -297,25 +330,48 @@ export class AgoraPublisher implements HostPublisherTransport {
     if (!this.paused || this.withdrawn || !client || !this.video) return true;
     try {
       await client.unpublish(this.publishedTracks());
-      this.withdrawn = true;
     } catch {
       // The picture stays published; a broken channel fails through the session.
+      return true;
     }
+    if (this.closed) return false;
+    this.withdrawn = true;
+    if (this.events.onUploadState) await this.reportUploadState(0);
+    if (!this.paused && !this.closed) return this.restorePublication();
     return true;
   }
 
   // Viewers would otherwise stay without a picture after resume.
   private async restorePublication(): Promise<boolean> {
     const { client } = this.session;
-    if (this.paused || !this.withdrawn || !client || !this.video) return true;
+    const { video, profile } = this;
+    if (this.paused || !this.withdrawn || !client || !video || !profile) return true;
     try {
+      if (this.events.onUploadState) await this.reportUploadState(1);
+      if (this.closed) return false;
+      if (this.uploadLimit !== null || this.events.onUploadState) {
+        await video.local.setEncoderConfiguration(encoderConfig(profile, this.uploadLimit));
+        if (this.closed) return false;
+        await this.capSender();
+      }
+      if (this.closed) return false;
+      if (this.paused) {
+        if (this.events.onUploadState) await this.reportUploadState(0);
+        return true;
+      }
       await client.publish(this.publishedTracks());
+      if (this.closed) return false;
+      this.withdrawn = false;
+      if (this.uploadLimit !== null) await this.capSender();
     } catch {
       this.fail("video-publish");
       return false;
     }
-    this.withdrawn = false;
     return true;
+  }
+
+  private reportUploadState(activeCount: number): void | Promise<void> {
+    return this.events.onUploadState?.({ activeCount, hasShareAudio: this.audio !== null });
   }
 
   private publishedTracks(): Array<ILocalVideoTrack | ILocalAudioTrack> {

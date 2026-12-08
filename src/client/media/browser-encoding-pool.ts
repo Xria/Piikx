@@ -10,7 +10,7 @@ import { codecIdentity, fits, nativeVideoBudget, negotiatedCodec, noRegression, 
 import { videoQualitySettingsEqual, type QualityProfile } from "./quality";
 
 export interface BrowserPooledSender {
-  updateProfile(profile: QualityProfile): Promise<void>;
+  updateProfile(profile: QualityProfile): void;
   carrierScale(): number | undefined;
   setPaused(paused: boolean): void;
   metrics(transport: ConnectionMetrics): ConnectionMetrics;
@@ -47,6 +47,7 @@ export class BrowserEncodingPool {
   private readonly failedSources = new WeakSet<MediaStreamTrack>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private polling = false;
+  private profileReconcileScheduled = false;
   private disposed = false;
 
   create(source: MediaStreamTrack, sender: RTCRtpSender, connection: RTCPeerConnection,
@@ -68,11 +69,22 @@ export class BrowserEncodingPool {
         const width = member.sender.track?.getSettings().width ?? member.profile.resolution.width;
         return Math.max(1, width / BROWSER_CARRIER_SIZE);
       },
-      updateProfile: async (next) => {
+      updateProfile: (next) => {
         if (member.disposed || videoQualitySettingsEqual(member.profile, next)) return;
+        const bitrateOnly = videoQualitySettingsEqual({ ...member.profile, maxBitrate: next.maxBitrate }, next);
         member.profile = { ...next };
+        if (bitrateOnly) {
+          if (member.budget !== undefined) member.budget = nativeVideoBudget(member.raw, next.maxBitrate);
+          if (!this.profileReconcileScheduled) {
+            this.profileReconcileScheduled = true;
+            queueMicrotask(() => {
+              this.profileReconcileScheduled = false;
+              if (!this.disposed) this.reconcile();
+            });
+          }
+          return;
+        }
         member.encoderStats = createStatsAccumulator(); member.previousOutput = undefined;
-        // HostPeer awaits this inside its sender queue. Handoffs run outside it.
       },
       setPaused: (paused) => {
         if (member.disposed || member.paused === paused) return;

@@ -718,11 +718,12 @@ describe("native App private wire", () => {
     })).toEqual({
       ...health, nativeMedia: {
         receiverReuse: false,
+        uploadBitrateLimit: false,
         video: true, processAudio: false, processAudioExclusion: false, systemAudio: false, microphone: false, captureBorderControl: false, hardwareH264: false, softwareVP8: false,
       },
     });
     expect(nativeHealthSchema.parse({ ...health, nativeMedia: undefined }).nativeMedia)
-      .toEqual({ receiverReuse: false, video: false, processAudio: false, processAudioExclusion: false, systemAudio: false, microphone: false, captureBorderControl: false, hardwareH264: false, softwareVP8: false });
+      .toEqual({ receiverReuse: false, uploadBitrateLimit: false, video: false, processAudio: false, processAudioExclusion: false, systemAudio: false, microphone: false, captureBorderControl: false, hardwareH264: false, softwareVP8: false });
     for (const invalid of [
       { protocol: 0 }, { protocol: 9.5 }, { protocol: Number.MAX_SAFE_INTEGER + 1 },
       { service: "other" }, { port: NATIVE_CLIENT_PORT_END + 1 }, { instanceToken: "short" },
@@ -1043,6 +1044,48 @@ describe("native App private wire", () => {
         ...(supported ? { reuseReceiver: true } : {}),
       });
       expect(result.reused).toBe(supported);
+    } finally { client.close(); }
+  });
+
+  it.each([false, true])("sends upload caps only to an App that advertises them (%s)", async (supported) => {
+    const requests: Record<string, unknown>[] = [];
+    class Socket extends EventTarget {
+      static readonly OPEN = 1;
+      static readonly CLOSING = 2;
+      readyState = Socket.OPEN;
+      protocol = `piik-client-v10.${health.instanceToken}`;
+      constructor() { super(); queueMicrotask(() => this.dispatchEvent(new Event("open"))); }
+      close() { this.readyState = Socket.CLOSING; }
+      send(payload: string) {
+        const request = JSON.parse(payload) as Record<string, unknown>;
+        requests.push(request);
+        queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({
+          version: 10, id: request.id, ...(request.type === "hello" ? { type: "ready" }
+            : request.type === "set-upload-limit" ? { type: "upload-limit-set" }
+              : { type: "edge-offer", shareId: request.shareId, connectionId: request.connectionId, sdp: "offer" }),
+        }) })));
+      }
+    }
+    vi.stubGlobal("WebSocket", Socket);
+    vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL("https://piik.example/") });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      ...health, nativeMedia: { ...health.nativeMedia, ...(supported ? { uploadBitrateLimit: true } : {}) },
+    }))));
+    const client = (await NativeClient.connect())!;
+    try {
+      await client.setUploadLimit("share_123456", 11_808_000, "connection_1234");
+      await client.setUploadLimit("share_123456", null);
+      await client.prepareEdge("share_123456", "edge_12345678", { iceServers: [] }, undefined, false, 11_808_000);
+      const sent = requests.filter(({ type }) => type !== "hello");
+      expect(sent.map(({ type }) => type)).toEqual(supported
+        ? ["set-upload-limit", "set-upload-limit", "prepare-edge"] : ["prepare-edge"]);
+      if (supported) {
+        expect(sent[0]).toEqual({ version: 10, id: expect.any(String), type: "set-upload-limit",
+          shareId: "share_123456", sourceConnectionId: "connection_1234", maxVideoBitratePerEdge: 11_808_000 });
+        expect(sent[1]).toEqual({ version: 10, id: expect.any(String), type: "set-upload-limit",
+          shareId: "share_123456", maxVideoBitratePerEdge: null });
+      }
+      expect(sent.at(-1)!.maxVideoBitratePerEdge).toBe(supported ? 11_808_000 : undefined);
     } finally { client.close(); }
   });
 

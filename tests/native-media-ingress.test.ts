@@ -5,12 +5,16 @@ import type { HostPeerEvents } from "../src/client/webrtc/host-peer";
 import { NativeMediaIngress, type NativeMediaIngressControl } from "../src/client/native/media-ingress";
 import type { NativeClientEvent } from "../src/client/native/wire";
 
-const senders = vi.hoisted(() => ({ current: null as HostPeerEvents | null }));
+const senders = vi.hoisted(() => ({ current: null as HostPeerEvents | null,
+  profiles: [] as unknown[], updates: [] as unknown[] }));
 vi.mock("../src/client/webrtc/host-peer", () => ({
   HostPeer: class {
-    constructor(readonly peerId: string, _ice: unknown, _stream: unknown, _profile: unknown, readonly events: HostPeerEvents) {
+    constructor(readonly peerId: string, _ice: unknown, _stream: unknown, profile: unknown, readonly events: HostPeerEvents) {
       senders.current = events;
+      senders.profiles.push(profile);
     }
+    async updateProfile(profile: unknown) { senders.updates.push(profile); return true; }
+    async updateCaptureProfile(profile: unknown) { senders.updates.push(profile); return true; }
     async start() {
       this.events.sendSignal(this.peerId, { kind: "candidate", connectionId: this.peerId, candidate: null });
       return this.events.sendSignal(this.peerId, {
@@ -57,6 +61,23 @@ describe("Browser capture Native ingress", () => {
     await current.ingress.start(current.stream, DEFAULT_QUALITY_SETTINGS);
     expect(current.control.receiveOffer).toHaveBeenCalledWith("share_123456", current.ingress.connectionId,
       expect.objectContaining({ type: "offer" }), { iceServers: [] }, edgeCapacity);
+    current.ingress.dispose();
+  });
+  it("keeps its encoder input at the per-edge cap and starts the App receiver with it", async () => {
+    const current = fixture();
+    senders.profiles.length = senders.updates.length = 0;
+    const profile = { ...DEFAULT_QUALITY_SETTINGS, maxBitrate: 20_000_000 };
+    expect(await current.ingress.setUploadLimit(12_000_000)).toBe(true);
+    await current.ingress.start(current.stream, profile, () => 12_000_000);
+    expect(senders.profiles).toEqual([{ ...profile, maxBitrate: 12_000_000 }]);
+    expect(current.control.receiveOffer).toHaveBeenCalledWith("share_123456", current.ingress.connectionId,
+      expect.objectContaining({ type: "offer" }), { iceServers: [] }, 3, false, 12_000_000);
+    await current.ingress.setUploadLimit(8_000_000);
+    await current.ingress.updateProfile({ ...profile, maxFramerate: 30 });
+    await current.ingress.setUploadLimit(null);
+    expect(senders.updates).toEqual([
+      { ...profile, maxBitrate: 8_000_000 }, { ...profile, maxFramerate: 30, maxBitrate: 8_000_000 }, { ...profile, maxFramerate: 30 },
+    ]);
     current.ingress.dispose();
   });
   it("queues candidates until the Native receiver exists", async () => {

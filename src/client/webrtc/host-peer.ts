@@ -376,7 +376,11 @@ export class HostPeer {
     const changed =
       !videoQualitySettingsEqual(this.desiredProfile, profile) ||
       !audioQualitySettingsEqual(this.desiredProfile, profile);
+    const bitrateOnly = changed && audioQualitySettingsEqual(this.desiredProfile, profile) &&
+      videoQualitySettingsEqual({ ...this.desiredProfile, maxBitrate: profile.maxBitrate }, profile);
     this.desiredProfile = profile;
+    // Sibling peers publish their cap intent in one turn before the pool reconciles.
+    if (bitrateOnly) this.pooledVideo?.updateProfile(profile);
     // Connection recovery replays the same intent, not a new user mutation.
     const requestedRevision = changed ? ++this.profileRevision : this.profileRevision;
     return this.enqueueSenderMutation(async () => {
@@ -392,7 +396,10 @@ export class HostPeer {
       ) {
         return false;
       }
-      if (updateCaptureConstraints && videoTrack !== this.encodedOutput?.track) {
+      const applied = this.appliedVideoProfile;
+      const updateBitrateOnly = bitrateOnly && applied !== null &&
+        videoQualitySettingsEqual({ ...applied, maxBitrate: effectiveVideoProfile.maxBitrate }, effectiveVideoProfile);
+      if (updateCaptureConstraints && !updateBitrateOnly && videoTrack !== this.encodedOutput?.track) {
         try {
           await this.waitForOperation(() => applyVideoCaptureProfile(videoTrack, profile));
         } catch (error) {
@@ -408,7 +415,7 @@ export class HostPeer {
         }
       }
       const updateVideo =
-        this.connection.connectionState === "connected" &&
+        (bitrateOnly || this.connection.connectionState === "connected") &&
         (this.appliedVideoProfile === null ||
           !videoQualitySettingsEqual(
             this.appliedVideoProfile,
@@ -425,6 +432,7 @@ export class HostPeer {
           profile: effectiveVideoProfile,
           profileRevision: requestedRevision,
           video: updateVideo,
+          bitrateOnly: updateBitrateOnly,
           audio: updateAudio,
         }))
       ) {
@@ -433,7 +441,7 @@ export class HostPeer {
       if (this.disposed || requestedRevision !== this.profileRevision) {
         return false;
       }
-      if (updateVideo) {
+      if (updateVideo && !updateBitrateOnly) {
         this.statsAccumulator = createStatsAccumulator();
       }
       this.snapshot = { ...this.snapshot, error: null };
@@ -907,6 +915,7 @@ export class HostPeer {
       profileRevision: number;
       video: boolean;
       audio: boolean;
+      bitrateOnly?: boolean;
     } = {
       profile: this.desiredProfile,
       profileRevision: this.profileRevision,
@@ -922,7 +931,9 @@ export class HostPeer {
 
     if (mutation.video) {
       try {
-        senderParameters = await this.waitForOperation(() => configureVideoSender(sender, profile, this.pooledVideo?.carrierScale()));
+        senderParameters = await this.waitForOperation(() => configureVideoSender(
+          sender, profile, this.pooledVideo?.carrierScale(), mutation.bitrateOnly ? "bitrate-only" : "profile",
+        ));
       } catch (error) {
         if (this.disposed) return false;
         videoSucceeded = false;
@@ -938,11 +949,7 @@ export class HostPeer {
       return false;
     }
 
-    const pooledVideo = this.pooledVideo;
-    if (mutation.video && videoSucceeded && pooledVideo) {
-      try { await this.waitForOperation(() => pooledVideo.updateProfile(this.desiredProfile)); }
-      catch { videoSucceeded = false; }
-    }
+    if (mutation.video && videoSucceeded) this.pooledVideo?.updateProfile(this.desiredProfile);
 
     if (mutation.audio && audioSender) {
       if (audioSender.track) {

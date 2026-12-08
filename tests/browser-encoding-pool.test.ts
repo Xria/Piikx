@@ -228,6 +228,24 @@ describe("Browser encoding pool ownership", () => {
     expect(second.select).toHaveBeenCalledTimes(1);
   });
 
+  it("lowers a same-source upload cap for every member in place without splitting the producer", async () => {
+    const first = member(), second = member();
+    await sample(4);
+    const [producer, output] = [...producers][0];
+    const capped = { ...profile, maxBitrate: Math.floor(profile.maxBitrate / 2) };
+    // The page publishes one cap to every same-source sender in one synchronous turn.
+    first.handle.updateProfile(capped);
+    second.handle.updateProfile(capped);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(producer.update).toHaveBeenCalledExactlyOnceWith(capped, expect.any(Number));
+    expect(output.budget).toBeLessThanOrEqual(capped.maxBitrate);
+    await sample(4);
+    expect(producers.size).toBe(1);
+    expect(producer.dispose).not.toHaveBeenCalled();
+    expect(first.select).toHaveBeenCalledTimes(1);
+    expect(second.select).toHaveBeenCalledTimes(1);
+  });
+
   it("gives a weaker child its own rate owner and reunites it after recovery", async () => {
     const strong = member(), weak = member();
     await sample(4);

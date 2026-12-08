@@ -2,7 +2,7 @@ import type { AgoraConfig, ClientMessage, QualityResolution, SfuMedia } from "..
 import { AGORA_RECONNECT_GRACE_MS } from "../agora/client";
 import { AGORA_PAUSE_UNPUBLISH_MS, clampAgoraProfile } from "../agora/publisher";
 import { browserDebugEnabled, debugEvent } from "../lib/debug";
-import type { HostPublisherTransport } from "../media/host-sfu-route";
+import type { HostPublisherTransport, PublisherUploadObserver } from "../media/host-sfu-route";
 import type { QualityProfile } from "../media/quality";
 import type { SfuConnectionConfig, SfuPublisherFailureStage } from "../sfu/publisher";
 import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
@@ -53,6 +53,7 @@ export class NativeAgoraPublisher implements HostPublisherTransport {
   private paused = false;
   private pauseExpired = false;
   private withdrawn = false;
+  private uploadLimit: number | null = null;
   private pauseTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private failureStage: SfuPublisherFailureStage | null = null;
@@ -64,6 +65,7 @@ export class NativeAgoraPublisher implements HostPublisherTransport {
       send: (message: ClientMessage) => boolean;
       onDisconnected: () => void;
       onStats?: (metrics: ConnectionMetrics) => void;
+      onUploadState?: PublisherUploadObserver;
     },
     private readonly options: { reconnectGraceMs?: number; pauseUnpublishMs?: number } = {},
   ) {}
@@ -102,12 +104,14 @@ export class NativeAgoraPublisher implements HostPublisherTransport {
     try {
       const media = await this.client.prepareAgoraPublication(
         ...this.identity(config), config.agora, requested.maxBitrate, pausedAtJoin,
+        ...(this.uploadLimit === null ? [] : [this.uploadLimit] as const),
       );
       if (this.closed) {
         await this.disconnect();
         return false;
       }
       this.prepared = true;
+      if (this.events.onUploadState) await this.events.onUploadState({ activeCount: 1, hasShareAudio: media.audio });
       await this.renewToken();
       if (this.closed) return false;
       if (this.paused !== pausedAtJoin || this.pauseExpired) await this.applyPause();
@@ -143,6 +147,9 @@ export class NativeAgoraPublisher implements HostPublisherTransport {
       return false;
     });
   }
+
+  // Preparation carries the cap. Live changes use the shared source command and send no room media signal.
+  setUploadLimit(cap: number | null): void { this.uploadLimit = cap; }
 
   setPaused(paused: boolean): void {
     if (this.closed || paused === this.paused) return;
@@ -212,8 +219,20 @@ export class NativeAgoraPublisher implements HostPublisherTransport {
     if (!config) return;
     const paused = this.paused;
     const published = !paused || (!this.withdrawn && !this.pauseExpired);
+    const changed = published === this.withdrawn;
+    if (changed && published && this.events.onUploadState) {
+      await this.events.onUploadState({ activeCount: 1, hasShareAudio: this.media?.audio });
+      if (this.closed) return;
+      if (this.paused) {
+        await this.events.onUploadState({ activeCount: 0, hasShareAudio: this.media?.audio });
+        return;
+      }
+    }
     await this.client.updateAgoraPublication(...this.identity(config), { paused, published });
     this.withdrawn = !published;
+    if (changed && !published && !this.closed && this.events.onUploadState) {
+      await this.events.onUploadState({ activeCount: 0, hasShareAudio: this.media?.audio });
+    }
   }
 
   private clearPauseTimer(): void {

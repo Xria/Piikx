@@ -21,7 +21,7 @@ import type { RemoteControlMode } from "../remote-control/protocol";
 import { LauncherForm, type AppMode } from "../components/living/LauncherForm";
 import { useTheaterMode } from "../components/living/use-theater-mode";
 
-import { AudioBitrateControl, PicturePreferenceControl, PictureSettingsSummary, QualityPresets, ResolutionControl, VideoRateControls } from "../components/living/QualityPresets";
+import { AudioBitrateControl, PicturePreferenceControl, PictureSettingsSummary, QualityPresets, ResolutionControl, UploadLimitControl, VideoRateControls } from "../components/living/QualityPresets";
 import { RoomCodeInput } from "../components/living/RoomCodeInput";
 import { MAX_AUDIO_SEND_BITRATE, VIDEO_CAPTURE_LIMITS, QUALITY_PROFILES, captureFramerateCeiling, matchingQualityProfileId, type QualityProfile } from "../media/quality";
 import type { loadCameraPreviews } from "../media/camera-previews";
@@ -57,6 +57,7 @@ export function ControlsPreview() {
   const en = lang === "en";
   const displayPreview = new URLSearchParams(window.location.search).get("source") === "display";
   const [sound, setSound] = useState(true);
+  const [uploadLimit, setUploadLimit] = useState<number | null>(24_000_000);
   const [operationNotice, setOperationNotice] = useState(true);
   const [commentary, setCommentary] = useState(false);
   const [commentaryInput, setCommentaryInput] = useState({ deviceId: "", volume: 1, voiceProcessing: true });
@@ -179,6 +180,9 @@ export function ControlsPreview() {
             }))} />
             <VideoRateControls value={quality} limits={VIDEO_CAPTURE_LIMITS} disabled={false}
               onChange={change => setQuality(current => ({ ...current, ...change }))} />
+            <UploadLimitControl value={uploadLimit} suggested={24_000_000} disabled={false} onChange={setUploadLimit}
+              status={uploadLimit === null ? null : <p className="lr-upload-limit-status" role="status">
+                {t("host.upload.status.limited", { edges: "2", perEdge: "11.8", audio: "0.4" })}</p>} />
             <PicturePreferenceControl value={quality.degradationPreference} disabled={false}
               onChange={degradationPreference => setQuality(current => ({ ...current, degradationPreference }))} />
             <div className="lr-door-group">

@@ -914,6 +914,30 @@ describe("embedded SFU browser transport", () => {
     expect(replacement.clones[0]!.stop).toHaveBeenCalledOnce();
   });
 
+  it("fits both active layers inside the per-edge upload cap and gives one active layer the whole cap", async () => {
+    const onUploadState = vi.fn();
+    const send = vi.fn((_message: SfuSignalMessage) => true);
+    const host = new SfuPublisher({ send, onUploadState });
+    cleanups.push(() => host.disconnect());
+    await host.connect(config);
+    await host.activate(stream(new FakeTrack("video")), { ...QUALITY_PROFILES["1080p30"], maxBitrate: 20_000_000 }, "h264");
+    const sender = FakePc.instances[0]!.transceivers[0]!.sender;
+    const bitrates = () => sender.parameters.encodings.map(({ active, maxBitrate }) => ({ active, maxBitrate }));
+    host.setUploadLimit(12_000_000);
+    await vi.waitFor(() => expect(bitrates()).toEqual([
+      { active: true, maxBitrate: 2_400_000 }, { active: true, maxBitrate: 9_600_000 },
+    ]));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "media", media: expect.objectContaining({
+      layers: [expect.objectContaining({ bitrate: 2_400_000 }), expect.objectContaining({ bitrate: 9_600_000 })],
+    }) }));
+    await host.acceptSignal(signal({ kind: "layers", activeCount: 1 }));
+    expect(bitrates()).toEqual([{ active: true, maxBitrate: 5_000_000 }, { active: false, maxBitrate: 12_000_000 }]);
+    await host.acceptSignal(signal({ kind: "layers", activeCount: 0 }));
+    expect(onUploadState).toHaveBeenLastCalledWith({ activeCount: 0, hasShareAudio: false });
+    host.setUploadLimit(null);
+    await vi.waitFor(() => expect(bitrates()[1]!.maxBitrate).toBe(20_000_000));
+  });
+
   it("uses the fenced SFU demand prefix without live profiles reactivating upper layers", async () => {
     const { publisher: host, pc } = await publisher();
     await host.acceptSignal(signal({ kind: "layers", activeCount: 1 }));

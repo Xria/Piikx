@@ -36,11 +36,19 @@ export interface HostPublisherTransport {
   deactivate(): Promise<boolean>;
   replaceStream(stream: MediaStream | null): Promise<boolean>;
   updateProfile(profile: QualityProfile): Promise<boolean>;
+  setUploadLimit?(cap: number | null): void;
   setPaused(paused: boolean): void;
   getQualityWarning?(): MediaFailure[] | null;
   getFailureStage?(): SfuPublisherFailureStage | null;
   disconnect(): Promise<void>;
 }
+
+export interface PublisherUploadState {
+  activeCount: number;
+  hasShareAudio?: boolean;
+}
+
+export type PublisherUploadObserver = (state: PublisherUploadState) => void | Promise<void>;
 
 interface HostPublisherSlot {
   revision: number;
@@ -52,6 +60,7 @@ interface HostPublisherSlot {
   connected: boolean;
   active: boolean;
   failed: boolean;
+  uploadStateReported: boolean;
 }
 
 interface HostSfuRouteEvents {
@@ -65,10 +74,15 @@ interface HostSfuRouteEvents {
     revision: number,
     publicationGeneration: string,
   ) => void;
+  onPublicationUploadState?: (
+    publication: Pick<HostPublisherSlot, "connectionId" | "publicationGeneration" | "carrier">,
+    state: PublisherUploadState | null,
+  ) => void | Promise<void>;
   createPublisher?: (
     onDisconnected: () => void,
     onStats: (metrics: ConnectionMetrics | null) => void,
     config: SfuConnectionConfig,
+    onUploadState: PublisherUploadObserver,
   ) => HostPublisherTransport;
 }
 
@@ -83,6 +97,7 @@ export class HostSfuRoute {
   private resyncGeneration = 0;
   private resyncing = false;
   private paused = false;
+  private uploadLimit: number | null = null;
   private closed = false;
 
   constructor(private readonly events: HostSfuRouteEvents) {}
@@ -245,16 +260,19 @@ export class HostSfuRoute {
 
     this.clearPending();
     let slot: HostPublisherSlot;
+    const onUploadState: PublisherUploadObserver = state => this.reportPublisherUpload(slot, state);
     const publisher =
       this.events.createPublisher?.(
         () => this.failPublisherSlot(slot),
         (metrics) => this.handlePublisherStats(slot, metrics),
         message,
+        onUploadState,
       ) ??
       new SfuPublisher({
         send: this.events.send,
         onDisconnected: () => this.failPublisherSlot(slot),
         onStats: (metrics) => this.handlePublisherStats(slot, metrics),
+        onUploadState,
       });
     slot = {
       revision: message.revision,
@@ -266,9 +284,22 @@ export class HostSfuRoute {
       connected: false,
       active: false,
       failed: false,
+      uploadStateReported: false,
     };
     this.pending = slot;
     try {
+      publisher.setUploadLimit?.(this.uploadLimit);
+      if (this.events.onPublicationUploadState) {
+        const stream = this.events.getStream();
+        await this.reportPublisherUpload(slot, {
+          activeCount: slot.carrier === "agora" ? 1 : 2,
+          hasShareAudio: stream ? stream.getAudioTracks().length > 0 : undefined,
+        });
+        if (this.pending !== slot || !this.ownsPublisherSlot(slot)) {
+          await this.disconnectPublisher(slot);
+          return;
+        }
+      }
       const connected = await publisher.connect(message);
       if (!connected) {
         if (this.pending === slot && this.ownsPublisherSlot(slot)) {
@@ -322,6 +353,14 @@ export class HostSfuRoute {
     }
     if (paused) {
       this.clearPending();
+    }
+  }
+
+  /** Store the cap synchronously so admission callbacks can apply it before publication. */
+  setUploadLimit(cap: number | null): void {
+    this.uploadLimit = cap;
+    for (const slot of new Set([this.pending, this.active])) {
+      if (slot && !slot.failed) slot.publisher.setUploadLimit?.(cap);
     }
   }
 
@@ -770,6 +809,13 @@ export class HostSfuRoute {
   }
 
   private retirePublisherEvidence(slot: HostPublisherSlot): void {
+    if (slot.uploadStateReported) {
+      slot.uploadStateReported = false;
+      if (![this.active, this.pending].some(current => current && current !== slot &&
+        current.uploadStateReported && current.connectionId === slot.connectionId)) {
+        void Promise.resolve(this.events.onPublicationUploadState?.(this.publicationIdentity(slot), null)).catch(() => undefined);
+      }
+    }
     const generation = slot.publicationGeneration;
     if (![this.active, this.pending].some((current) =>
       current && current !== slot && !current.failed &&
@@ -777,6 +823,17 @@ export class HostSfuRoute {
     )) {
       retireSfuPublisherQualityEvidence(generation);
     }
+  }
+
+  private publicationIdentity({ carrier, connectionId, publicationGeneration }: HostPublisherSlot) {
+    return { carrier, connectionId, publicationGeneration };
+  }
+
+  private reportPublisherUpload(slot: HostPublisherSlot, state: PublisherUploadState): void | Promise<void> {
+    const report = this.events.onPublicationUploadState;
+    if (!report || this.closed || slot.failed || (this.pending !== slot && this.active !== slot)) return;
+    slot.uploadStateReported = true;
+    return report(this.publicationIdentity(slot), state);
   }
 
   private handlePublisherStats(

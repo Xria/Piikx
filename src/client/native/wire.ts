@@ -45,6 +45,7 @@ export const nativeHealthSchema = nativeDiscoveryIdentitySchema.extend({
       maxVideoFramerate: z.number().positive().max(Number.MAX_SAFE_INTEGER).optional(),
       maxVideoBitrate: positiveUint32Schema.optional(),
       receiverReuse: z.boolean().default(false),
+      uploadBitrateLimit: z.boolean().default(false),
       maxRelayChildren: positiveUint32Schema.optional(),
       remoteInput: z.boolean().optional(),
       remoteStopShortcut: z.boolean().optional(),
@@ -220,6 +221,18 @@ export const shareUpdatedResponseSchema = z
     shareId: opaqueIdentifierSchema,
   })
   .strict();
+export const maxVideoBitratePerEdgeSchema = positiveUint32Schema.min(1_000);
+export const setUploadLimitRequestSchema = z.object({
+  ...responseBase,
+  type: z.literal("set-upload-limit"),
+  shareId: opaqueIdentifierSchema,
+  sourceConnectionId: opaqueIdentifierSchema.optional(),
+  maxVideoBitratePerEdge: maxVideoBitratePerEdgeSchema.nullable().optional(),
+}).strict();
+export const uploadLimitSetResponseSchema = z.object({
+  ...responseBase,
+  type: z.literal("upload-limit-set"),
+}).strict();
 export const shareSourceReplacedResponseSchema = z
   .object({
     ...responseBase,

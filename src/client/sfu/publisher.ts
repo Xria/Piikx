@@ -1,5 +1,7 @@
 import type { SfuMedia, SfuSignalMessage } from "../../shared/protocol";
 import type { MediaFailure } from "../ui/media-failure";
+import type { PublisherUploadObserver } from "../media/host-sfu-route";
+import { splitDualLayerBudget } from "../media/host-upload-budget";
 import { debugError } from "../lib/debug";
 import { debugRtcFailure, debugRtcStats } from "../lib/debug-webrtc";
 import {
@@ -41,6 +43,7 @@ interface PublisherEvents {
   send: (message: SfuSignalMessage) => boolean;
   onDisconnected?: () => void;
   onStats?: (metrics: ConnectionMetrics | null) => void;
+  onUploadState?: PublisherUploadObserver;
 }
 
 export type SfuPublisherFailureStage =
@@ -62,6 +65,7 @@ export class SfuPublisher {
   private codec: BrowserVideoCodec = "vp8";
   private layerCount = 2;
   private activeCount = 2;
+  private uploadLimit: number | null = null;
   private paused = false;
   private closed = false;
   private readonly ownedTracks = new Set<MediaStreamTrack>();
@@ -122,15 +126,22 @@ export class SfuPublisher {
         async (activeCount) => {
           await this.enqueue(async () => {
             const sender = this.videoSender;
-            if (this.peer !== peer || !sender) return false;
+            const profile = this.profile;
+            if (this.peer !== peer || !sender || !profile) return false;
             if (activeCount > this.layerCount)
               throw new Error("SFU requested an unavailable encoding");
+            if (activeCount === this.activeCount) return true;
+            const previousTargets = this.encodings(profile);
             this.activeCount = activeCount;
-            const parameters = sender.getParameters();
-            parameters.encodings.forEach((encoding, index) => {
-              encoding.active = index < activeCount;
-            });
-            await peer.waitForOperation(() => sender.setParameters(parameters));
+            if (activeCount > 0 && this.events.onUploadState) await this.reportUploadState();
+            if (this.peer !== peer) return false;
+            const targets = this.encodings(profile);
+            await this.applyVideoEncodings(peer, sender, targets);
+            if (this.peer !== peer) return false;
+            if (activeCount === 0 && this.events.onUploadState) await this.reportUploadState();
+            if (this.peer === peer && targets.some((target, index) => target.maxBitrate !== previousTargets[index].maxBitrate)) {
+              if (!peer.send({ kind: "media", media: this.media(profile) })) throw new Error("SFU signaling is unavailable");
+            }
             return this.peer === peer;
           });
         },
@@ -173,6 +184,9 @@ export class SfuPublisher {
           Math.max(dimensions.width ?? 0, dimensions.height ?? 0) >= 480
             ? 2
             : 1;
+        this.activeCount = this.layerCount;
+        if (this.events.onUploadState) await this.reportUploadState();
+        if (this.peer !== peer) return false;
         const videoTransceiver = peer.pc.addTransceiver(video, {
           direction: "sendonly",
           streams: [stream],
@@ -278,6 +292,7 @@ export class SfuPublisher {
         if (videoChanged) this.releaseTrack(previousVideo);
         this.releaseTrack(previousAudio);
         this.setPaused(this.paused);
+        if (this.events.onUploadState) await this.reportUploadState();
         return true;
       } catch (error) {
         if (this.peer !== peer) return false;
@@ -310,6 +325,29 @@ export class SfuPublisher {
 
   updateProfile(profile: QualityProfile): Promise<boolean> {
     return this.enqueue(() => this.applyProfile(profile));
+  }
+
+  setUploadLimit(cap: number | null): void {
+    if (this.uploadLimit === cap) return;
+    this.uploadLimit = cap;
+    if (!this.videoSender) return;
+    void this.enqueue(async () => {
+      const { peer, profile, videoSender } = this;
+      if (!peer || !profile || !videoSender) return false;
+      try {
+        await this.applyVideoEncodings(peer, videoSender, this.encodings(profile));
+        if (this.peer !== peer) return false;
+        if (!peer.send({ kind: "media", media: this.media(profile) })) throw new Error("SFU signaling is unavailable");
+        return true;
+      } catch {
+        if (this.peer === peer) this.fail("sender-config");
+        return false;
+      }
+    });
+  }
+
+  private reportUploadState(): void | Promise<void> {
+    return this.events.onUploadState?.({ activeCount: this.activeCount, hasShareAudio: this.audio !== null });
   }
 
   private async applyProfile(profile: QualityProfile): Promise<boolean> {
@@ -443,11 +481,17 @@ export class SfuPublisher {
     // LiveKit 2.22.1 publishUtils: screen share uses half size, same FPS,
     // and quarter bitrate with a 150 kbps floor, bounded by the source ceiling.
     // WebRTC budgets the entire PC.
+    const cap = this.uploadLimit ?? Infinity;
+    const origHigh = profile.maxBitrate;
+    const origLow = Math.min(origHigh, Math.max(150_000, Math.floor(origHigh / 4)));
+    const budget = this.layerCount === 2 && this.activeCount === 2 && this.uploadLimit !== null
+      ? splitDualLayerBudget(origHigh, origLow, cap)
+      : { high: Math.min(origHigh, cap), low: Math.min(origLow, cap) };
     const high = {
       rid: this.layerCount === 2 ? "h" : "q",
       active: this.activeCount >= this.layerCount,
       scaleResolutionDownBy: scale,
-      maxBitrate: profile.maxBitrate,
+      maxBitrate: budget.high,
       maxFramerate: profile.maxFramerate,
     };
     return this.layerCount === 2
@@ -456,12 +500,28 @@ export class SfuPublisher {
             rid: "q",
             active: this.activeCount > 0,
             scaleResolutionDownBy: 2 * scale,
-            maxBitrate: Math.min(profile.maxBitrate, Math.max(150_000, Math.floor(profile.maxBitrate / 4))),
+            maxBitrate: budget.low,
             maxFramerate: profile.maxFramerate,
           },
           high,
         ]
       : [high];
+  }
+
+  private applyVideoEncodings(
+    peer: SfuPeer, sender: RTCRtpSender, encodings: RTCRtpEncodingParameters[], fullProfile = false,
+  ): Promise<void> {
+    const parameters = sender.getParameters();
+    parameters.encodings.forEach((encoding, index) => {
+      const next = encodings[index];
+      encoding.active = next.active;
+      encoding.maxBitrate = next.maxBitrate;
+      if (fullProfile) {
+        encoding.scaleResolutionDownBy = next.scaleResolutionDownBy;
+        encoding.maxFramerate = next.maxFramerate;
+      }
+    });
+    return peer.waitForOperation(() => sender.setParameters(parameters));
   }
 
   private media(profile: QualityProfile): SfuMedia {
@@ -493,20 +553,13 @@ export class SfuPublisher {
     const sender = this.videoSender;
     if (!peer || !sender) return false;
     if (configureVideo) {
-      const parameters = sender.getParameters();
       const encodings = this.encodings(profile);
-      parameters.encodings.forEach((encoding, index) => {
-        const next = encodings[index];
-        encoding.active = next.active;
-        encoding.scaleResolutionDownBy = next.scaleResolutionDownBy;
-        encoding.maxBitrate = next.maxBitrate;
-        encoding.maxFramerate = next.maxFramerate;
-      });
-      await peer.waitForOperation(() => sender.setParameters(parameters));
+      await this.applyVideoEncodings(peer, sender, encodings, true);
       if (this.peer !== peer) return false;
+      const bounded = { ...profile, maxBitrate: encodings.at(-1)!.maxBitrate! };
       const readback = await peer.waitForOperation(() => configureVideoSender(
         sender,
-        this.startupPending ? startupVideoProfile(profile) : profile,
+        this.startupPending ? startupVideoProfile(bounded) : bounded,
       ));
       if (this.peer !== peer) return false;
       this.senderParameters = readback;

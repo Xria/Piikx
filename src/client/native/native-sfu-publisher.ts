@@ -1,5 +1,5 @@
 import type { IceConfig, SfuSignalMessage } from "../../shared/protocol";
-import type { HostPublisherTransport } from "../media/host-sfu-route";
+import type { HostPublisherTransport, PublisherUploadObserver } from "../media/host-sfu-route";
 import type {
   SfuConnectionConfig,
   SfuPublisherFailureStage,
@@ -28,6 +28,10 @@ export class NativeSfuPublisher implements HostPublisherTransport {
   private closed = false;
   private closing: Promise<void> | null = null;
   private failure: SfuPublisherFailureStage | null = null;
+  private uploadLimit: number | null = null;
+  private activeCount = 2;
+  private hasShareAudio?: boolean;
+  private layerTail: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly client: PublicationControl,
@@ -37,6 +41,7 @@ export class NativeSfuPublisher implements HostPublisherTransport {
       send: (message: SfuSignalMessage) => boolean;
       onDisconnected: () => void;
       onStats?: (metrics: ConnectionMetrics | null) => void;
+      onUploadState?: PublisherUploadObserver;
     },
   ) {}
 
@@ -71,6 +76,7 @@ export class NativeSfuPublisher implements HostPublisherTransport {
         config.publicationGeneration,
         config.connectionId,
         this.iceConfig,
+        ...(this.uploadLimit === null ? [] : [this.uploadLimit] as const),
       );
       if (this.closed) {
         await this.disconnect();
@@ -78,6 +84,9 @@ export class NativeSfuPublisher implements HostPublisherTransport {
       }
       this.pending.unshift({ kind: "description", ...result });
       this.prepared = true;
+      this.activeCount = result.media.layers.length;
+      this.hasShareAudio = result.media.audio;
+      if (this.events.onUploadState) await this.reportUploadState();
       this.flush();
       return !this.closed;
     } catch {
@@ -93,8 +102,34 @@ export class NativeSfuPublisher implements HostPublisherTransport {
       message.publicationGeneration !== this.config.publicationGeneration
     )
       return;
+    if (message.kind === "layers" && message.activeCount !== undefined) {
+      const activeCount = message.activeCount;
+      const next = this.layerTail.then(() => this.applyLayerDemand(message, activeCount));
+      this.layerTail = next.catch(() => undefined);
+      await next;
+      return;
+    }
     try {
       await this.client.acceptPublicationSignal(this.shareId, message);
+    } catch {
+      await this.fail("transport");
+    }
+  }
+
+  private async applyLayerDemand(message: SfuSignalMessage, activeCount: number): Promise<void> {
+    if (this.closed) return;
+    const changed = activeCount !== this.activeCount;
+    try {
+      if (changed && activeCount > 0 && this.events.onUploadState) {
+        this.activeCount = activeCount;
+        await this.reportUploadState();
+      }
+      if (this.closed) return;
+      await this.client.acceptPublicationSignal(this.shareId, message);
+      if (changed && !this.closed && (activeCount === 0 || !this.events.onUploadState)) {
+        this.activeCount = activeCount;
+        if (this.events.onUploadState) await this.reportUploadState();
+      }
     } catch {
       await this.fail("transport");
     }
@@ -117,6 +152,8 @@ export class NativeSfuPublisher implements HostPublisherTransport {
         return false;
       }
       this.pending = this.pending.filter(({ kind }) => kind !== "media");
+      this.hasShareAudio = media.audio;
+      if (this.events.onUploadState) await this.reportUploadState();
       this.pending.push({ kind: "media", media });
       this.flush();
       return !this.closed;
@@ -128,6 +165,12 @@ export class NativeSfuPublisher implements HostPublisherTransport {
 
   replaceStream(): Promise<boolean> {
     return this.updateProfile();
+  }
+  // The live cap is owned by the shared native source via NativeClient.setUploadLimit.
+  setUploadLimit(cap: number | null): void { this.uploadLimit = cap; }
+
+  private reportUploadState(): void | Promise<void> {
+    return this.events.onUploadState?.({ activeCount: this.activeCount, hasShareAudio: this.hasShareAudio });
   }
   setPaused(): void {} // The shared Native capture owner applies pause to every path.
   getFailureStage(): SfuPublisherFailureStage | null {
@@ -224,7 +267,10 @@ export class NativeSfuPublisher implements HostPublisherTransport {
       return;
     }
     this.failure = stage;
-    await this.disconnect().catch(() => undefined);
+    this.activeCount = 0;
+    const closing = this.disconnect().catch(() => undefined);
+    void Promise.resolve(this.reportUploadState()).catch(() => undefined);
+    await closing;
     this.events.onDisconnected();
   }
 }

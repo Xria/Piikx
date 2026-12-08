@@ -1196,6 +1196,22 @@ describe("HostPeer source replacement", () => {
     expect(sourceVideo.stop).not.toHaveBeenCalled();
   });
 
+  it("applies an upload cap to the sender bitrate without touching capture constraints", async () => {
+    const peer = createPeer(createStream(createConfiguredVideoTrack("capture-video", 1920, 1080, 30), null));
+    await expect(peer.start()).resolves.toBe(true);
+    const sender = FakePeerConnection.latest!.senders[0]!;
+    const encoding = () => sender.getParameters().encodings[0]!;
+    const scale = encoding().scaleResolutionDownBy;
+    const constraints = vi.mocked(sender.track!.applyConstraints).mock.calls.length;
+    await expect(peer.updateCaptureProfile({ ...QUALITY_PROFILES["720p30"], maxBitrate: 1_000_000 })).resolves.toBe(true);
+    expect(sender.track!.applyConstraints).toHaveBeenCalledTimes(constraints);
+    expect(encoding()).toMatchObject({ maxBitrate: 1_000_000, scaleResolutionDownBy: scale });
+    await expect(peer.updateCaptureProfile(QUALITY_PROFILES["720p30"])).resolves.toBe(true);
+    expect(sender.track!.applyConstraints).toHaveBeenCalledTimes(constraints);
+    expect(encoding().maxBitrate).toBe(QUALITY_PROFILES["720p30"].maxBitrate);
+    peer.dispose();
+  });
+
   it("applies pause authority to a source replacement while it is in flight", async () => {
     const peer = createPeer(
       createStream(

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { MIN_AUDIO_BITRATE } from "../../../shared/protocol";
 import {
   QUALITY_PROFILES, QUALITY_PROFILE_KEYS, QUALITY_RESOLUTIONS, DEGRADATION_PREFERENCE_KEYS, qualityResolutionEqual,
@@ -224,6 +224,48 @@ export function VideoRateControls({ value, limits, disabled, onChange }: {
         </>}
       </NumberControl>;
     })}
+  </div>;
+}
+
+/** Host-local total upload ceiling; null means unlimited. The per-edge split is shown by the owner. */
+export function UploadLimitControl({ value, suggested, disabled, status, onChange }: {
+  value: number | null;
+  suggested: number;
+  disabled: boolean;
+  status?: ReactNode;
+  onChange: (value: number | null) => void;
+}) {
+  const { t, vis } = useCopy();
+  const label = t("host.upload.limit");
+  const heading = <span className="lr-door-glyph"><Glyph name="network" size={19} /><Cap k="host.upload.limit" /></span>;
+  return <div className="lr-upload-limit">
+    {value === null ? <div className="lr-quality-heading">
+      {heading}
+      <span className="lr-upload-limit-actions">
+        <span className="lr-upload-limit-value">{t("host.upload.unlimited")}</span>
+        <button type="button" className="lr-btn is-dense" disabled={disabled}
+          aria-label={`${label}
+${t("host.upload.set")}`} onClick={() => onChange(suggested)}>
+          <Glyph name="sliders" size={17} /><Cap k="host.upload.set" />
+        </button>
+      </span>
+    </div> : <NumberControl name="maxTotalUploadBitrate" className="lr-quality-rate" label={label}
+      value={value / 1_000_000} min={MIN_VIDEO_BITRATE / 1_000_000} max={VIDEO_CAPTURE_LIMITS.maxVideoBitrate / 1_000_000}
+      step={0.1} unit="Mbps" disabled={disabled} onChange={mbps => onChange(Math.round(mbps * 1_000_000))}>
+      {input => <div className="lr-quality-heading">
+        {heading}
+        <span className="lr-upload-limit-actions">
+          {input}
+          <button type="button" className="lr-btn is-dense" disabled={disabled}
+            aria-label={`${label}
+${t("host.upload.clear")}`} onClick={() => onChange(null)}>
+            <Glyph name="x" size={17} /><Cap k="host.upload.clear" />
+          </button>
+        </span>
+      </div>}
+    </NumberControl>}
+    {vis ? null : <p className="lr-upload-limit-note">{t("host.upload.hint")}</p>}
+    {status}
   </div>;
 }
 

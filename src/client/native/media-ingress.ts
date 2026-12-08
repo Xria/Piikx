@@ -20,6 +20,8 @@ export interface NativeMediaIngressControl {
     offer: RTCSessionDescriptionInit,
     iceConfig: IceConfig,
     edgeCapacity: number,
+    punched?: boolean,
+    maxVideoBitratePerEdge?: number,
   ): Promise<{ answer: { type: "answer"; sdp: string }; audio: boolean }>;
   addReceiveCandidate(
     shareId: string,
@@ -48,6 +50,9 @@ export class NativeMediaIngress {
   private ready = false;
   private disposed = false;
   private audio = false;
+  private profile: QualityProfile | null = null;
+  private uploadLimit: number | null = null;
+  private getNativeUploadLimit?: () => number | null;
   private startTimer: number | null = null;
   private settleStart: ((error?: Error) => void) | null = null;
   private readonly pendingCandidates: Array<NativeIceCandidate | null> = [];
@@ -62,8 +67,10 @@ export class NativeMediaIngress {
 
   get hasAudio(): boolean { return this.audio; }
 
-  async start(stream: MediaStream, profile: QualityProfile): Promise<void> {
+  async start(stream: MediaStream, profile: QualityProfile, getNativeUploadLimit?: () => number | null): Promise<void> {
     if (this.disposed || this.sender) throw new Error("Native media ingress is unavailable");
+    this.profile = profile;
+    this.getNativeUploadLimit = getNativeUploadLimit;
     this.audio = stream.getAudioTracks().length > 0;
     const started = new Promise<void>((resolve, reject) => {
       this.settleStart = (error) => {
@@ -76,7 +83,7 @@ export class NativeMediaIngress {
     try {
       this.unsubscribe = this.client.onEvent((event) => this.onEvent(event));
       this.sender = new HostPeer(
-        this.connectionId, LOCAL_ICE_CONFIG, stream, profile,
+        this.connectionId, LOCAL_ICE_CONFIG, stream, this.senderProfile(profile),
         {
           sendSignal: (_peerId, payload) => {
             if (this.disposed) return false;
@@ -102,7 +109,20 @@ export class NativeMediaIngress {
   }
 
   updateProfile(profile: QualityProfile): Promise<boolean> {
-    return this.sender?.updateCaptureProfile(profile) ?? Promise.resolve(false);
+    this.profile = profile;
+    return this.sender?.updateCaptureProfile(this.senderProfile(profile)) ?? Promise.resolve(false);
+  }
+
+  setUploadLimit(cap: number | null): Promise<boolean> {
+    if (this.disposed) return Promise.resolve(false);
+    this.uploadLimit = cap;
+    return this.sender && this.profile
+      ? this.sender.updateProfile(this.senderProfile(this.profile)) : Promise.resolve(true);
+  }
+
+  private senderProfile(profile: QualityProfile): QualityProfile {
+    return this.uploadLimit !== null && this.uploadLimit < profile.maxBitrate
+      ? { ...profile, maxBitrate: this.uploadLimit } : profile;
   }
 
   setPaused(paused: boolean): void { this.sender?.setPaused(paused); }
@@ -135,9 +155,12 @@ export class NativeMediaIngress {
       }
       return;
     }
+    const cap = this.getNativeUploadLimit?.() ?? undefined;
+    const capArgs: [punched?: boolean, maxVideoBitratePerEdge?: number] = cap === undefined ? [] : [false, cap];
     const result = await this.client.receiveOffer(
       this.shareId, this.connectionId, payload.description,
       LOCAL_ICE_CONFIG, this.edgeCapacity,
+      ...capArgs,
     );
     if (this.disposed) {
       await this.client.closeReceiver(this.shareId, this.connectionId);

@@ -19,6 +19,7 @@ export interface NativeEdgeControl extends NativePunchControl {
     iceConfig: IceConfig,
     sourceConnectionId?: string,
     punched?: boolean,
+    maxVideoBitratePerEdge?: number,
   ): Promise<RTCSessionDescriptionInit>;
   acceptSignal(
     shareId: string,
@@ -62,6 +63,7 @@ export class NativeSenderEdge {
     private readonly events: NativeSenderEdgeEvents,
     private readonly sourceConnectionId?: string,
     private readonly retry = false,
+    private readonly getUploadLimit?: () => number | null,
   ) {
     const predictionEnabled =
       natPredictionEnabled &&
@@ -96,12 +98,14 @@ export class NativeSenderEdge {
         punched = await this.punch.start();
         if (this.disposed) return false;
       }
+      const cap = this.getUploadLimit?.() ?? undefined;
       const offer = await this.control.prepareEdge(
         this.shareId,
         this.connectionId,
         this.iceConfig,
         this.sourceConnectionId,
         punched,
+        ...(cap === undefined ? [] : [cap] as const),
       );
       this.punch?.dispose();
       this.punch = null;

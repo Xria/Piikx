@@ -46,6 +46,7 @@ export class NativeSenderPeer implements HostMediaPeer {
     codec: NativeVideoCodec,
     private readonly source?: NativeSenderSource,
     retry = false,
+    getUploadLimit?: () => number | null,
   ) {
     this.connectionId = connectionId;
     this.snapshot = {
@@ -141,6 +142,7 @@ export class NativeSenderPeer implements HostMediaPeer {
       },
       this.source?.connectionId,
       retry,
+      getUploadLimit,
     );
     this.events = events;
   }

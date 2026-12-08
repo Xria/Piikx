@@ -465,6 +465,36 @@ describe("Agora publisher", () => {
 });
 
 describe("Agora publisher pause", () => {
+  it("holds the SDK and its sender to the per-edge upload cap and leaves N while withdrawn", async () => {
+    const { loadSdk, client, localVideo } = mockSdk();
+    const onUploadState = vi.fn(async () => undefined);
+    const publisher = new AgoraPublisher({ ...publisherEvents(), onUploadState }, { loadSdk });
+    expect(await publisher.connect(sfuConfig)).toBe(true);
+    expect(await publisher.activate(stream(new Track("video"), new Track("audio")), profile)).toBe(true);
+    expect(onUploadState).toHaveBeenCalledBefore(client.publish);
+    expect(onUploadState).toHaveBeenLastCalledWith({ activeCount: 1, hasShareAudio: true });
+
+    publisher.setUploadLimit(4_000_000);
+    await vi.waitFor(() => expect(localVideo.setEncoderConfiguration).toHaveBeenLastCalledWith({ bitrateMin: 100, bitrateMax: 4000 }));
+    expect(localVideo.sender.parameters.encodings[0]!.maxBitrate).toBe(4_000_000);
+    // An SDK reconnection or strategy change cannot lift the sender above the cap.
+    localVideo.sender.parameters.encodings[0]!.maxBitrate = 8_000_000;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(localVideo.sender.parameters.encodings[0]!.maxBitrate).toBe(4_000_000);
+
+    publisher.setPaused(true);
+    await vi.advanceTimersByTimeAsync(AGORA_PAUSE_UNPUBLISH_MS);
+    expect(client.unpublish).toHaveBeenCalledOnce();
+    expect(onUploadState).toHaveBeenLastCalledWith({ activeCount: 0, hasShareAudio: true });
+    const publishes = client.publish.mock.calls.length;
+    publisher.setPaused(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onUploadState).toHaveBeenLastCalledWith({ activeCount: 1, hasShareAudio: true });
+    expect(client.publish).toHaveBeenCalledTimes(publishes + 1);
+    expect(localVideo.setEncoderConfiguration).toHaveBeenLastCalledWith({ bitrateMin: 100, bitrateMax: 4000 });
+    expect(localVideo.sender.parameters.encodings[0]!.maxBitrate).toBe(4_000_000);
+  });
+
   it("withdraws the publication after a three-minute pause and republishes the same tracks on resume", async () => {
     const { loadSdk, sdk, client, localVideo } = mockSdk();
     const events = publisherEvents();
@@ -609,7 +639,7 @@ describe("Agora SFU routes", () => {
     });
     await hostRoute.acceptAndWait({ phase: "active", revision: 1, assignment: { ...hostAssignment, childPeerIds: [] } });
     await hostRoute.acceptConfig(config);
-    expect(hostFactory).toHaveBeenCalledExactlyOnceWith(expect.any(Function), expect.any(Function), config);
+    expect(hostFactory).toHaveBeenCalledExactlyOnceWith(expect.any(Function), expect.any(Function), config, expect.any(Function));
     expect(hostFactory.mock.results[0]!.value).toBeInstanceOf("agora" in config ? AgoraPublisher : SfuPublisher);
     await hostRoute.disconnect();
 

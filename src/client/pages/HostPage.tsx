@@ -70,7 +70,7 @@ import type { ComicKind } from "../components/living/Comic";
 import type { HintKind } from "../ui/visual-kinds";
 import type { ComicTone } from "../components/living/comic-presentation";
 import { Tooltip } from "../components/living/Tooltip";
-import { AudioBitrateControl, PicturePreferenceControl, PictureSettingsSummary, QualityPresets, ResolutionControl, VideoRateControls } from "../components/living/QualityPresets";
+import { AudioBitrateControl, PicturePreferenceControl, PictureSettingsSummary, QualityPresets, ResolutionControl, UploadLimitControl, VideoRateControls } from "../components/living/QualityPresets";
 import { RoomCodeInput, RoomCodeError } from "../components/living/RoomCodeInput";
 import { CaptureMetricCells } from "../components/living/Metrics";
 import { ConnectionDetails } from "../components/living/ConnectionDetails";
@@ -156,11 +156,21 @@ import {
   qualitySettingsLabel,
   screenAudioBitrate,
   MAX_AUDIO_SEND_BITRATE,
+  MIN_VIDEO_BITRATE,
+  VIDEO_CAPTURE_LIMITS,
   setMediaPaused,
   videoQualitySettingsEqual,
   type QualitySettings,
 } from "../media/quality";
 import { HostSfuRoute } from "../media/host-sfu-route";
+import {
+  computeHostUploadBudget,
+  OutboundEdgeRegistry,
+  type HostUploadBudget,
+  type OutboundEdge,
+  type OutboundEdgeCounts,
+} from "../media/host-upload-budget";
+import { DEFAULT_ROOM_VOICE_BITRATE } from "../room-voice/browser-endpoint";
 import { relayPhysicalCapacity } from "../media/relay-capability";
 import { BrowserEncodingPool } from "../media/browser-encoding-pool";
 import {
@@ -682,6 +692,23 @@ export function HostPage({
   const nativeMediaBridgeRef = useRef<NativeMediaBridge | null>(null);
   const nativeInputRoute = useMemo(() => new InputRoute(() => {}), []);
   const nativeMediaIngressRef = useRef<NativeMediaIngress | null>(null);
+  // Host-local upload budget: the page is the only owner of N and the per-edge cap.
+  const uploadLimitRef = useRef<number | null>(readRoomPreferences().hostMaxTotalUploadBitrate);
+  const [uploadLimit, setUploadLimitValue] = useState(uploadLimitRef.current);
+  const uploadReservationsRef = useRef(new Set<string>());
+  const publicationUploadRef = useRef(new Map<string, OutboundEdge>());
+  const voiceUploadRef = useRef({ tracks: 0, bitrate: DEFAULT_ROOM_VOICE_BITRATE });
+  const appliedUploadCapRef = useRef<number | null | undefined>(undefined);
+  const uploadBudgetKeyRef = useRef("");
+  const [uploadStatus, setUploadStatus] = useState<{ budget: HostUploadBudget; activeEdges: number } | null>(null);
+  useEffect(() => {
+    // Each listed send id is one Opus track this page uploads on that voice connection.
+    const tracks = roomVoice?.connections.reduce((sum, connection) => sum + connection.send.length, 0) ?? 0;
+    const bitrate = roomVoice?.bitrate ?? DEFAULT_ROOM_VOICE_BITRATE;
+    if (voiceUploadRef.current.tracks === tracks && voiceUploadRef.current.bitrate === bitrate) return;
+    voiceUploadRef.current = { tracks, bitrate };
+    void syncUploadBudget();
+  }, [roomVoice]);
   const nativeEventCleanupRef = useRef<(() => void) | null>(null);
   const nativeModeRef = useRef(false);
   const nativeSingleOutputRef = useRef(false);
@@ -916,11 +943,11 @@ export function HostPage({
       getStream: () => streamRef.current,
       getProfile: () => qualitySettingsRef.current,
       getVideoCodec: () => videoCodecRef.current.primary,
-      createPublisher: (onDisconnected, onStats, config) => {
+      createPublisher: (onDisconnected, onStats, config, onUploadState) => {
         const events = {
           send: (message: ClientMessage) => isCurrentGeneration(generation) && hostSfuRouteRef.current === route
             ? signalRef.current?.send(message) === true : false,
-          onDisconnected, onStats,
+          onDisconnected, onStats, onUploadState,
         };
         if (config.agora) {
           const client = nativeConnection.current;
@@ -972,13 +999,29 @@ export function HostPage({
           metrics,
           revision,
           publicationGeneration,
+          uploadBudgetLimited(),
         );
         if (evidence) {
           signalRef.current?.send(evidence);
         }
       },
+      // Publishers await this before sending, so their siblings are lowered first.
+      onPublicationUploadState: (publication, state) => {
+        if (!isCurrentGeneration(generation) || hostSfuRouteRef.current !== route) return;
+        const key = `publication:${publication.connectionId}`;
+        if (state === null) publicationUploadRef.current.delete(key);
+        else {
+          const hasShareAudio = state.hasShareAudio ?? shareCarriesAudio();
+          publicationUploadRef.current.set(key, publication.carrier === "agora"
+            ? { kind: "agora", state: state.activeCount > 0 ? "publishing" : "withdrawn", hasShareAudio }
+            : { kind: "sfu", state: "active", activeCount: state.activeCount, hasShareAudio });
+        }
+        return syncUploadBudget();
+      },
     });
     hostSfuRouteRef.current = route;
+    void syncUploadBudget();
+    route.setUploadLimit(uploadCap());
     return route;
   }
 
@@ -1058,6 +1101,10 @@ export function HostPage({
     serverShareGenerationRef.current = null;
     void hostSfuRouteRef.current?.disconnect();
     hostSfuRouteRef.current = null;
+    uploadReservationsRef.current.clear();
+    publicationUploadRef.current.clear();
+    appliedUploadCapRef.current = undefined;
+    void syncUploadBudget();
     hostAudioRef.current?.dispose();
     hostAudioRef.current = null;
     audioAvailableRef.current = false;
@@ -1529,6 +1576,7 @@ export function HostPage({
         edgeCapacity: nativeRelayCapacity(MAX_VIEWERS_PER_ROOM_LIMIT, client.health),
         profile: qualitySettingsRef.current,
         codec: nativeCaptureCodec(client),
+        maxVideoBitratePerEdge: uploadCap() ?? undefined,
       }, target.kind === "picker" ? () => activateNativePicker(client.health.activationURL) : undefined);
       shareStarted = true;
       if (!isCurrentShare(generation, shareGeneration)) {
@@ -1772,8 +1820,9 @@ export function HostPage({
     }, () => qualitySettingsRef.current, nativeRelayCapacity(MAX_VIEWERS_PER_ROOM_LIMIT, client.health));
     nativeMediaIngressRef.current = ingress;
     nativeShareGenerationRef.current = shareGeneration;
+    void ingress.setUploadLimit(uploadCap());
     try {
-      await ingress.start(captured, qualitySettingsRef.current);
+      await ingress.start(captured, qualitySettingsRef.current, uploadCap);
       if (!isCurrentShare(generation, shareGeneration)) {
         ingress.dispose();
         return;
@@ -2087,6 +2136,7 @@ export function HostPage({
 
       commitQuality(appliedProfile);
       rememberQuality(appliedProfile);
+      void syncUploadBudget();
       debugEvent("quality", "committed", { generation, applied: appliedProfile });
       outcome = "applied";
       if (nativeUpdate) {
@@ -2114,12 +2164,12 @@ export function HostPage({
         Promise.all(
           [
             ...[...peersRef.current.values()].map((peer) =>
-              peer.updateCaptureProfile(appliedProfile),
+              peer.updateCaptureProfile(endpointProfile(peer, appliedProfile)),
             ),
             ...(hostProvisionalChildRef.current
               ? [
                   hostProvisionalChildRef.current.updateProfile(
-                    appliedProfile,
+                    provisionalProfile(appliedProfile),
                   ),
                 ]
               : []),
@@ -2334,6 +2384,7 @@ export function HostPage({
       next.delete(peerId);
       return next;
     });
+    void syncUploadBudget();
   }
 
   function hostChildIsAssigned(peerId: string): boolean {
@@ -2344,6 +2395,7 @@ export function HostPage({
     const provisional = hostProvisionalChildRef.current;
     hostProvisionalChildRef.current = null;
     provisional?.discard();
+    void syncUploadBudget();
   }
 
   function reportSenderQuality(
@@ -2356,7 +2408,7 @@ export function HostPage({
     ) {
       return;
     }
-    const evidence = senderQualityEvidenceFromSnapshot(snapshot, revision);
+    const evidence = senderQualityEvidenceFromSnapshot(snapshot, revision, uploadBudgetLimited());
     if (evidence) {
       signalRef.current?.send(evidence);
     }
@@ -2370,6 +2422,7 @@ export function HostPage({
       return;
     }
     updatePeerSnapshot(snapshot);
+    void syncUploadBudget();
     reportSenderQuality(snapshot, activeRouteRevisionRef.current);
   }
 
@@ -2417,10 +2470,12 @@ export function HostPage({
       },
       onPreparedUpdate: (_peer, snapshot, revision) => {
         if (isCurrentGeneration(generation)) {
+          void syncUploadBudget();
           reportSenderQuality(snapshot, revision);
         }
       },
       onPreparedChildFailed: (revision, connectionId) => {
+        void syncUploadBudget();
         reportPreparedHostChildFailure(revision, connectionId, generation);
       },
       onPreparedChildConnected: (revision, connectionId) =>
@@ -2458,11 +2513,15 @@ export function HostPage({
                 videoCodecRef.current.primary,
                 nativeMediaIngressRef.current?.source,
                 (candidate.connectionAttempt?.current ?? 1) > 1,
+                uploadCap,
               );
             }
           : undefined,
     });
-    return hostProvisionalChildRef.current.prepare({
+    // A candidate overlaps the edge it may replace, so it is budgeted from preparation.
+    uploadReservationsRef.current.add(candidate.connectionId);
+    void syncUploadBudget();
+    const prepared = hostProvisionalChildRef.current.prepare({
       revision,
       assignment,
       candidate,
@@ -2470,11 +2529,14 @@ export function HostPage({
       maxMediaEdges: endpointMediaCopyCapacityRef.current,
       iceConfig,
       stream,
-      profile: qualitySettingsRef.current,
+      profile: uploadCappedProfile(qualitySettingsRef.current),
       videoCodec: videoCodecRef.current,
       natPredictionEnabled: routePolicyRef.current.natPrediction,
       videoPool: nativeClient && nativeShareGeneration && (nativeModeRef.current || nativeMediaIngressRef.current) ? undefined : browserVideoPool(),
     });
+    uploadReservationsRef.current.delete(candidate.connectionId);
+    void syncUploadBudget();
+    return prepared;
   }
 
   function activatePreparedHostChild(
@@ -2495,9 +2557,101 @@ export function HostPage({
       peersRef.current.set(activation.peerId, activation.peer);
       previous?.dispose();
       updatePeerSnapshot(activation.peer.getSnapshot());
+      void syncUploadBudget();
     } else {
       discardPreparedHostChild();
     }
+  }
+
+  function shareCarriesAudio(): boolean {
+    return (streamRef.current?.getAudioTracks().length ?? 0) > 0;
+  }
+
+  // Counts are derived from the live edges on every change, so a retired edge
+  // cannot stay counted. Reservations cover an edge between budgeting and creation.
+  function hostUploadCounts(): OutboundEdgeCounts {
+    const edges = new OutboundEdgeRegistry();
+    const hasShareAudio = shareCarriesAudio();
+    for (const connectionId of uploadReservationsRef.current) {
+      edges.update(connectionId, { kind: "p2p", state: "preparing", hasShareAudio });
+    }
+    const prepared = hostProvisionalChildRef.current?.preparedPeer;
+    for (const peer of [...peersRef.current.values(), ...(prepared ? [prepared] : [])]) {
+      edges.update(peer.connectionId, { kind: "p2p", state: peer.getSnapshot().connectionState, hasShareAudio });
+    }
+    for (const [id, edge] of publicationUploadRef.current) edges.update(id, edge);
+    return edges.counts;
+  }
+
+  /** The applied per-edge video cap; null leaves every path at the profile bitrate. */
+  function uploadCap(): number | null {
+    return appliedUploadCapRef.current ?? null;
+  }
+
+  function uploadCappedProfile(profile: QualitySettings): QualitySettings {
+    const cap = uploadCap();
+    return cap !== null && cap < profile.maxBitrate ? { ...profile, maxBitrate: cap } : profile;
+  }
+
+  // Native senders receive the share profile as their relay ceiling; the App owns their cap.
+  function endpointProfile(peer: HostMediaPeer, profile: QualitySettings): QualitySettings {
+    return peer instanceof HostPeer ? uploadCappedProfile(profile) : profile;
+  }
+
+  function provisionalProfile(profile: QualitySettings): QualitySettings {
+    const prepared = hostProvisionalChildRef.current?.preparedPeer;
+    return prepared ? endpointProfile(prepared, profile) : profile;
+  }
+
+  function uploadBudgetLimited(): boolean {
+    const cap = uploadCap();
+    return cap !== null && cap < qualitySettingsRef.current.maxBitrate;
+  }
+
+  function syncUploadBudget(): Promise<void> {
+    const profile = qualitySettingsRef.current;
+    const totalUploadBitrate = uploadLimitRef.current;
+    const counts = hostUploadCounts();
+    const voice = voiceUploadRef.current;
+    const budget = computeHostUploadBudget({
+      totalUploadBitrate, profileMaxBitrate: profile.maxBitrate, ...counts, hasShareAudio: shareCarriesAudio(),
+      screenAudioBitrate: screenAudioBitrate(profile.maxAudioBitrate),
+      voiceSendTracks: voice.tracks, roomVoiceBitrate: voice.bitrate,
+    });
+    const key = [totalUploadBitrate, counts.activeEdges, counts.shareAudioEdges, voice.tracks,
+      budget.audioReserve, budget.perEdgeCap, profile.maxBitrate].join(":");
+    if (key !== uploadBudgetKeyRef.current) {
+      uploadBudgetKeyRef.current = key;
+      debugEvent("upload-budget", "updated", {
+        totalUploadBitrate, activeEdges: counts.activeEdges, shareAudioEdges: counts.shareAudioEdges,
+        voiceSendTracks: voice.tracks, audioReserve: budget.audioReserve, perEdgeCap: budget.perEdgeCap,
+        profileMaxBitrate: profile.maxBitrate, clampedToFloor: budget.clampedToFloor,
+      });
+      setUploadStatus({ budget, activeEdges: counts.activeEdges });
+    }
+    const cap = totalUploadBitrate === null ? null : budget.perEdgeCap;
+    if (cap === appliedUploadCapRef.current) return Promise.resolve();
+    appliedUploadCapRef.current = cap;
+    // Same-source pooled senders must all publish the new ceiling in this turn.
+    const prepared = hostProvisionalChildRef.current?.preparedPeer;
+    for (const peer of [...peersRef.current.values(), ...(prepared ? [prepared] : [])]) {
+      if (peer instanceof HostPeer) void peer.updateProfile(uploadCappedProfile(profile)).catch(() => false);
+    }
+    hostSfuRouteRef.current?.setUploadLimit(cap);
+    const ingress = nativeMediaIngressRef.current;
+    if (ingress) void ingress.setUploadLimit(cap).catch(() => false);
+    const client = nativeConnection.current;
+    const shareId = nativeModeRef.current ? nativeShareGenerationRef.current : ingress?.shareId;
+    if (!client || !shareId) return Promise.resolve();
+    return client.setUploadLimit(shareId, cap, nativeModeRef.current ? undefined : ingress?.connectionId)
+      .catch((error: unknown) => debugError("upload-budget", "native-limit-failed", error));
+  }
+
+  function changeUploadLimit(value: number | null): void {
+    uploadLimitRef.current = value;
+    setUploadLimitValue(value);
+    saveRoomPreferences({ hostMaxTotalUploadBitrate: value });
+    void syncUploadBudget();
   }
 
   // The shared encoding pool carries H.264/VP8. AV1 shares start each direct
@@ -2549,10 +2703,14 @@ export function HostPage({
         acceptHostPeerUpdate(peer, snapshot, generation);
       },
     };
+    // Count the edge and lower its siblings before it sends its first packet.
+    const connectionId = createOpaqueId();
+    uploadReservationsRef.current.add(connectionId);
+    void syncUploadBudget();
     peer = useNative
       ? new NativeSenderPeer(
           peerId,
-          createOpaqueId(),
+          connectionId,
           nativeShareGeneration!,
           iceConfig,
           routePolicyRef.current.natPrediction,
@@ -2560,19 +2718,22 @@ export function HostPage({
           peerEvents,
           videoCodecRef.current.primary,
           nativeMediaIngressRef.current?.source,
+          false,
+          uploadCap,
         )
       : new HostPeer(
           peerId,
           iceConfig,
           activeStream!,
-          qualitySettingsRef.current,
+          uploadCappedProfile(qualitySettingsRef.current),
           peerEvents,
           videoCodecRef.current,
-          undefined,
+          connectionId,
           routePolicyRef.current.natPrediction,
           browserVideoPool(),
         );
     peersRef.current.set(peerId, peer);
+    uploadReservationsRef.current.delete(connectionId);
     let started: boolean;
     try {
       started = await peer.start();
@@ -2588,7 +2749,6 @@ export function HostPage({
       return;
     }
 
-    const connectionId = peer.connectionId;
     reportHostChildFailure(peerId, connectionId, generation);
     removePeer(peerId);
   }
@@ -2709,18 +2869,19 @@ export function HostPage({
         }
         const draft = qualityChangeRef.current ? advancedQualityRef.current : null;
         commitQuality(currentQualitySettings);
+        void syncUploadBudget();
         if (draft) {
           advancedQualityRef.current = draft;
           setAdvancedQuality(draft);
         }
         const endpointUpdates = [
           ...[...peersRef.current.values()].map((peer) =>
-            peer.updateProfile(currentQualitySettings),
+            peer.updateProfile(endpointProfile(peer, currentQualitySettings)),
           ),
           ...(hostProvisionalChildRef.current
             ? [
                 hostProvisionalChildRef.current.updateProfile(
-                  currentQualitySettings,
+                  provisionalProfile(currentQualitySettings),
                 ),
               ]
             : []),
@@ -3671,7 +3832,8 @@ export function HostPage({
               recoverBrowserFanout(replacement);
             }, () => qualitySettingsRef.current, nativeRelayCapacity(MAX_VIEWERS_PER_ROOM_LIMIT, client.health));
             try {
-              await replacement.start(captured, qualitySettingsRef.current);
+              void replacement.setUploadLimit(uploadCap());
+              await replacement.start(captured, qualitySettingsRef.current, uploadCap);
               if (!isCurrentGeneration(generation) || nativeMediaIngressRef.current !== ingress) {
                 replacement.dispose();
                 return;
@@ -4162,6 +4324,20 @@ export function HostPage({
     if (intent && activeGenerationRef.current !== null) window.location.assign(intent);
   }
 
+  const mbps = (bps: number) => (bps / 1_000_000).toFixed(1);
+  const uploadLimitStatus = uploadLimit === null || phase !== "live" ? null : <>
+    {uploadStatus && uploadStatus.activeEdges > 0 ? <p className={`lr-upload-limit-status${uploadStatus.budget.clampedToFloor ? " is-warn" : ""}`}
+      role="status">
+      {uploadStatus.budget.clampedToFloor ? t("host.upload.status.floor") : t(uploadStatus.budget.limited
+        ? "host.upload.status.limited" : "host.upload.status.unlimited", {
+        edges: String(uploadStatus.activeEdges), perEdge: mbps(uploadStatus.budget.perEdgeCap),
+        audio: mbps(uploadStatus.budget.audioReserve),
+      })}
+    </p> : null}
+    {nativeActive && nativeConnection.current?.health.nativeMedia.uploadBitrateLimit === false
+      ? <p className="lr-upload-limit-status is-warn">{t("host.upload.status.appOutdated")}</p> : null}
+  </>;
+
   return (
     <div className="lr-app">
       <AppHeader
@@ -4476,6 +4652,10 @@ export function HostPage({
                 })} />
               <VideoRateControls value={advancedQuality} limits={videoLimits}
                 disabled={phase === "starting" || switchingSource} onChange={changeAdvancedQuality} />
+              <UploadLimitControl value={uploadLimit} disabled={phase === "starting" || switchingSource}
+                suggested={Math.min(VIDEO_CAPTURE_LIMITS.maxVideoBitrate,
+                  Math.max(MIN_VIDEO_BITRATE, Math.round(advancedQuality.maxBitrate * 1.2 / 100_000) * 100_000))}
+                status={uploadLimitStatus} onChange={changeUploadLimit} />
               <PicturePreferenceControl value={advancedQuality.degradationPreference}
                 disabled={phase === "starting" || switchingSource}
                 onChange={degradationPreference => changeAdvancedQuality({ degradationPreference })} />

@@ -409,6 +409,7 @@ export async function configureVideoSender(
   sender: RTCRtpSender,
   profile: QualityProfile,
   carrierScale?: number,
+  mode: "profile" | "bitrate-only" = "profile",
 ): Promise<VideoSenderParameterReadback> {
   const parameters = sender.getParameters();
   if (parameters.encodings.length === 0) {
@@ -418,17 +419,20 @@ export async function configureVideoSender(
   const encodingIndex = parameters.encodings.length - 1;
   const encoding = parameters.encodings[encodingIndex]!;
   encoding.maxBitrate = profile.maxBitrate;
-  // The producer owns picture cadence. A second limit on its synthetic clock
-  // can discard ticks and strand already-encoded frames when delivery is uneven.
-  if (carrierScale === undefined) encoding.maxFramerate = profile.maxFramerate;
-  else delete encoding.maxFramerate;
-  if (parameters.encodings.length === 1) {
-    encoding.scaleResolutionDownBy = carrierScale ?? requestedScaleResolutionDownBy(sender, profile);
+  // A bitrate-only update (the Host upload cap) leaves picture shape and cadence as configured.
+  if (mode === "profile") {
+    // The producer owns picture cadence. A second limit on its synthetic clock
+    // can discard ticks and strand already-encoded frames when delivery is uneven.
+    if (carrierScale === undefined) encoding.maxFramerate = profile.maxFramerate;
+    else delete encoding.maxFramerate;
+    if (parameters.encodings.length === 1) {
+      encoding.scaleResolutionDownBy = carrierScale ?? requestedScaleResolutionDownBy(sender, profile);
+    }
+    // The carrier transports already-adapted frames. Native FPS adaptation on
+    // that clock would discard them a second time and repeatedly break the queue.
+    parameters.degradationPreference = carrierScale === undefined
+      ? profile.degradationPreference : "maintain-framerate";
   }
-  // The carrier transports already-adapted frames. Native FPS adaptation on
-  // that clock would discard them a second time and repeatedly break the queue.
-  parameters.degradationPreference = carrierScale === undefined
-    ? profile.degradationPreference : "maintain-framerate";
 
   const requested = readVideoSenderParameters(parameters, false, encodingIndex);
   await sender.setParameters(parameters);

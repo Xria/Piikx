@@ -41,6 +41,9 @@ import {
   shareUpdatedResponseSchema,
   sourceListResponseSchema,
   microphoneListResponseSchema,
+  maxVideoBitratePerEdgeSchema,
+  setUploadLimitRequestSchema,
+  uploadLimitSetResponseSchema,
   sourcePreviewResponseSchema,
   punchPreparedResponseSchema,
   punchCompleteResponseSchema,
@@ -54,6 +57,7 @@ import {
 } from "./wire";
 
 const REQUEST_TIMEOUT_MS = 8_000;
+const setUploadLimitFieldsSchema = setUploadLimitRequestSchema.omit({ version: true, id: true, type: true });
 
 interface NativeDiscoveryOptions {
   waitForPermission?: boolean;
@@ -100,6 +104,7 @@ export interface NativeShareInput {
   codec: NativeVideoCodec | "auto";
   preferEncodingQuality?: boolean;
   singleOutput?: boolean;
+  maxVideoBitratePerEdge?: number;
 }
 
 export class NativeCompatibilityError extends Error {
@@ -368,12 +373,14 @@ export class NativeClient {
     onRequested?: () => void,
   ): Promise<{ audio: boolean; codec: NativeVideoCodec; sourceAudio?: boolean }> {
     // Older Apps reject unknown command fields.
-    const { showCaptureBorder = false, excludeAudio, preferEncodingQuality, singleOutput, ...shareInput } = input;
+    const { showCaptureBorder = false, excludeAudio, preferEncodingQuality, singleOutput,
+      maxVideoBitratePerEdge, ...shareInput } = input;
     this.validateAudioExclusion(excludeAudio);
     const response = await this.request(
       "start-share",
       {
         ...shareInput,
+        ...this.initialUploadLimit(maxVideoBitratePerEdge),
         ...(preferEncodingQuality && this.health.nativeMedia.encoderQualityPreference ? { preferEncodingQuality } : {}),
         ...(singleOutput && this.health.nativeMedia.singleOutput ? { singleOutput } : {}),
         ...(excludeAudio ? { excludeAudio } : {}),
@@ -404,6 +411,19 @@ export class NativeClient {
     if (response.shareId !== shareId) {
       throw new Error("Native share identity changed");
     }
+  }
+
+  async setUploadLimit(shareId: string, cap: number | null, sourceConnectionId?: string): Promise<void> {
+    if (!this.health.nativeMedia.uploadBitrateLimit) return;
+    const fields = setUploadLimitFieldsSchema.parse({
+      shareId, sourceConnectionId, maxVideoBitratePerEdge: cap,
+    });
+    await this.request("set-upload-limit", fields, uploadLimitSetResponseSchema);
+  }
+
+  private initialUploadLimit(cap?: number): { maxVideoBitratePerEdge?: number } {
+    return cap === undefined || !this.health.nativeMedia.uploadBitrateLimit
+      ? {} : { maxVideoBitratePerEdge: maxVideoBitratePerEdgeSchema.parse(cap) };
   }
 
   get supportsMixedAudio(): boolean {
@@ -451,6 +471,7 @@ export class NativeClient {
     iceConfig: IceConfig,
     sourceConnectionId?: string,
     punched = false,
+    maxVideoBitratePerEdge?: number,
   ): Promise<RTCSessionDescriptionInit> {
     const response = await this.request(
       "prepare-edge",
@@ -459,6 +480,7 @@ export class NativeClient {
         connectionId,
         ...(punched ? { punched: true } : {}),
         ...(sourceConnectionId ? { sourceConnectionId } : {}),
+        ...this.initialUploadLimit(maxVideoBitratePerEdge),
         iceServers: iceConfig.iceServers.map((server) => ({
           urls: Array.isArray(server.urls) ? server.urls : [server.urls],
         })),
@@ -498,6 +520,7 @@ export class NativeClient {
     publicationGeneration: string,
     connectionId: string,
     iceConfig: IceConfig,
+    maxVideoBitratePerEdge?: number,
   ) {
     const response = await this.request(
       "prepare-publication",
@@ -505,6 +528,7 @@ export class NativeClient {
         shareId,
         publicationGeneration,
         connectionId,
+        ...this.initialUploadLimit(maxVideoBitratePerEdge),
         iceServers: iceConfig.iceServers.map((server) => ({
           urls: Array.isArray(server.urls) ? server.urls : [server.urls],
         })),
@@ -603,6 +627,7 @@ export class NativeClient {
     agora: AgoraConfig,
     maxBitrate: number,
     paused: boolean,
+    maxVideoBitratePerEdge?: number,
   ): Promise<SfuMedia> {
     const response = await this.request(
       "prepare-agora-publication",
@@ -610,6 +635,7 @@ export class NativeClient {
         shareId, publicationGeneration, connectionId,
         agora: { ...agora, encryption: { ...agora.encryption, mode: "aes-128-gcm2" } },
         maxBitrate, paused,
+        ...this.initialUploadLimit(maxVideoBitratePerEdge),
       },
       publicationResponseSchema,
       20_000,
@@ -710,6 +736,7 @@ export class NativeClient {
     iceConfig: IceConfig,
     edgeCapacity: number,
     punched = false,
+    maxVideoBitratePerEdge?: number,
   ): Promise<{
     answer: { type: "answer"; sdp: string };
     audio: boolean;
@@ -725,6 +752,7 @@ export class NativeClient {
         shareId,
         connectionId,
         ...(this.health.nativeMedia.receiverReuse ? { reuseReceiver: true } : {}),
+        ...this.initialUploadLimit(maxVideoBitratePerEdge),
         edgeCapacity,
         ...(punched ? { punched: true } : {}),
         iceServers: iceConfig.iceServers.map((server) => ({
