@@ -297,8 +297,16 @@ The Browser chooses the concrete encoder implementation. A reported H.264 codec
 does not by itself prove hardware acceleration, and Web content cannot select a
 specific MFT, NVENC, AMF, or QSV implementation.
 
-Windows native capture uses the same VP8/Auto/H264 controls and treats the
-AV1 choice as Auto. H264 selects the
+Windows native capture uses the same controls. Its AV1 choice, under
+[private ADR-P0004](../private/adr/p0004-native-av1-full-chain.zh-CN.md), sends
+hardware AV1 Main only (direct NVENC on NVIDIA, otherwise a Media Foundation
+encoder) when the App reports an AV1 encoder and an existing SFU advertises
+`sfuAv1`; otherwise it keeps native Auto. Native Auto never selects AV1, and
+native AV1 never changes codec on failure. It has no compatible output: a Viewer
+that cannot decode AV1 sees the codec rejection message. App receivers prefer
+the compatible codec of a mixed Browser offer and forward an AV1-only offer
+unchanged, without deriving lower outputs. Agora re-encodes H.264 from the Host
+page's preview, as for native VP8. H264 selects the
 hardware path and VP8 the bundled libvpx encoder. Before the first Native Auto
 capture, the selecting page requests VP8 if Native advertises VP8 and its Browser
 receiver does not advertise H264. Manual selection and an active source's actual

@@ -33,7 +33,7 @@ const BUILD_ROOT = join(ROOT, "build", "go-check");
 export const SOURCE_TITLE = "Piik Native Gate Source";
 
 type GateMode = "local" | "one-link";
-type VideoCodec = "h264" | "vp8";
+type VideoCodec = "h264" | "vp8" | "av1";
 
 const CODEC_PROBE = `(() => {
   const fitSize = ${fittedCaptureSize.toString()}, matchesSize = ${matchesCaptureSize.toString()};
@@ -64,7 +64,7 @@ const CODEC_PROBE = `(() => {
         if (row.type !== 'inbound-rtp' || row.kind !== 'video' ||
             row.trackIdentifier !== trackId || !(row.framesDecoded > 0)) continue;
         const mime = report.get(row.codecId)?.mimeType?.toLowerCase();
-        if (mime === 'video/h264' || mime === 'video/vp8') return mime.slice(6);
+        if (mime === 'video/h264' || mime === 'video/vp8' || mime === 'video/av1') return mime.slice(6);
       }
     }
     return null;
@@ -231,6 +231,22 @@ async function selectNativeSource(
     `([...document.querySelectorAll(${JSON.stringify(selector)})].find(${predicate}))?.click()`,
     Date.now() + 5_000,
   );
+  // Selecting a source no longer starts it; the picker footer confirms the choice.
+  await waitForValue(
+    (deadline) => evaluate<boolean>(
+      cdp,
+      page,
+      `(() => {
+        const start = document.querySelector('.lr-source-picker-footer button');
+        if (!start || start.disabled) return false;
+        start.click();
+        return true;
+      })()`,
+      deadline,
+    ),
+    Boolean,
+    15_000,
+  );
 }
 
 async function clickHostControl(
@@ -264,7 +280,7 @@ async function clickHostControl(
 async function readVideoCodec(cdp: CdpConnection, page: PageHandle): Promise<VideoCodec> {
   const codec = await waitForValue(
     (deadline) => evaluate<VideoCodec | null>(cdp, page, "window.__piikGateVideoCodec()", deadline),
-    (value) => value === "vp8" || value === "h264",
+    (value) => value === "vp8" || value === "h264" || value === "av1",
     5_000,
   );
   if (codec === null) throw new Error("No decoded video codec was observed");
@@ -590,8 +606,9 @@ async function main(): Promise<void> {
       ? "display"
       : "window";
   const requestedCodec = process.env.PIIK_CLIENT_NATIVE_HOST_CODEC?.trim() || "auto";
-  if (requestedCodec !== "auto" && requestedCodec !== "h264" && requestedCodec !== "vp8") {
-    throw new Error("PIIK_CLIENT_NATIVE_HOST_CODEC must be auto, h264, or vp8");
+  // Without an AV1 hardware encoder, set PIIK_WINDOWS_AV1_BACKEND=software for av1.
+  if (requestedCodec !== "auto" && requestedCodec !== "h264" && requestedCodec !== "vp8" && requestedCodec !== "av1") {
+    throw new Error("PIIK_CLIENT_NATIVE_HOST_CODEC must be auto, h264, vp8, or av1");
   }
   const remote = mode === "one-link" &&
     Boolean(process.env.PIIK_REMOTE_HOST?.trim() || process.env.PIIK_REMOTE_SSH_KEY?.trim())

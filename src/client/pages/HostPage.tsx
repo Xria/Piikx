@@ -225,8 +225,10 @@ import {
 import {
   automaticVideoCodecPreference,
   manualVideoCodecPreference,
+  nativeVideoCodecPreference,
   supportsAv1Send,
   supportsH264Receive,
+  supportsNativeCodecReceive,
   videoCodecLabel,
   type BrowserVideoCodecLabel,
   type BrowserVideoCodecMode,
@@ -371,6 +373,7 @@ interface HostPageProps {
   roomReactionIds?: readonly string[];
   hostRoomSessionAvailable?: boolean;
   sfuAvailable?: boolean;
+  sfuAv1Available?: boolean;
   agoraRelayAvailable?: boolean;
   sfuOnly?: boolean;
   natPredictionAvailable?: boolean;
@@ -397,6 +400,7 @@ export function HostPage({
   roomReactionIds,
   hostRoomSessionAvailable = false,
   sfuAvailable = false,
+  sfuAv1Available = false,
   agoraRelayAvailable = false,
   sfuOnly = false,
   natPredictionAvailable = false,
@@ -955,7 +959,7 @@ export function HostPage({
           if (client && shareId && shouldUseNativeAgoraPublisher({
             nativeMode: nativeModeRef.current,
             agora: config.agora,
-            nativeCodec: videoCodecRef.current.primary,
+            nativeCodec: videoCodecLabel(videoCodecRef.current),
             agoraPublish: client.health.nativeMedia.agoraPublish,
             hasShareId: !!shareId,
             singleOutput: nativeSingleOutputRef.current,
@@ -1441,10 +1445,15 @@ export function HostPage({
     );
   }
 
-  // Native capture encodes H.264 or VP8 only; the AV1 mode keeps its Auto rule.
+  // Native AV1 sends AV1 only; an SFU must be able to forward it. Without a
+  // hardware AV1 encoder the AV1 mode keeps native capture's Auto rule.
+  function nativeAv1Available(client: NativeClient | null | undefined): boolean {
+    return client?.health.nativeMedia.hardwareAV1 === true && (!sfuAvailable || sfuAv1Available);
+  }
+
   function nativeCaptureCodec(client: NativeClient): NativeVideoCodec | "auto" {
-    if (nativeModeRef.current) return videoCodecRef.current.primary;
-    const mode = videoCodecModeRef.current === "av1" ? "auto" : videoCodecModeRef.current;
+    if (nativeModeRef.current) return videoCodecLabel(videoCodecRef.current);
+    const mode = videoCodecModeRef.current === "av1" && !nativeAv1Available(client) ? "auto" : videoCodecModeRef.current;
     return mode === "auto" && client.health.nativeMedia.softwareVP8 && !supportsH264Receive() ? "vp8" : mode;
   }
 
@@ -1483,7 +1492,7 @@ export function HostPage({
       nativeShareGenerationRef.current === nativeShareId && nativeMediaBridgeRef.current === bridge && !sourceSwitchRef.current;
     setStatusNotice({ key: "host.nativePreviewRecovering" }, "recovering", "warn");
     try {
-      if (videoCodecRef.current.primary === "h264" && !supportsH264Receive()) throw new NativeMediaBridgeError("Native preview codec is unavailable");
+      if (!supportsNativeCodecReceive(videoCodecLabel(videoCodecRef.current))) throw new NativeMediaBridgeError("Native preview codec is unavailable");
       bridge = createNativePreview(client, nativeShareId, generation, shareGeneration);
       const preview = await bridge.start(audioAvailableRef.current);
       if (!current()) {
@@ -1586,7 +1595,7 @@ export function HostPage({
       if (nativeConnection.current !== client || nativeSourceSelectionRef.current !== selection) throw new NativeRequestError("unavailable", "start-share");
       nativeSourceAudioRef.current ??= started.sourceAudio ?? started.audio;
       if (!replacement) audioAvailableRef.current = nativeSourceAudioRef.current || audioAvailableRef.current;
-      if (!replacement) videoCodecRef.current = manualVideoCodecPreference(started.codec);
+      if (!replacement) videoCodecRef.current = nativeVideoCodecPreference(started.codec);
       // Register ownership before waiting for the local bridge. A native edge
       // may fail immediately after becoming ready.
       nativeConnection.adopt(client);
@@ -1601,7 +1610,7 @@ export function HostPage({
       let stream: MediaStream | null = null;
       // The App owns capture. This Browser may be unable to receive its codec.
       try {
-        if (started.codec === "h264" && !supportsH264Receive()) throw new NativeMediaBridgeError("Native preview codec is unavailable");
+        if (!supportsNativeCodecReceive(started.codec)) throw new NativeMediaBridgeError("Native preview codec is unavailable");
         bridge = createNativePreview(client, nativeShareId, generation, shareGeneration);
         stream = await bridge.start(started.audio);
         if (!stream.getVideoTracks().some(track => track.readyState === "live")) throw new NativeMediaBridgeError("Native preview ended during startup");
@@ -1626,7 +1635,7 @@ export function HostPage({
       if (nativeConnection.current !== client || nativeSourceSelectionRef.current !== selection) throw new NativeRequestError("unavailable", "start-share");
       if (replacement) {
         audioAvailableRef.current = !!nativeSourceAudioRef.current;
-        videoCodecRef.current = manualVideoCodecPreference(started.codec);
+        videoCodecRef.current = nativeVideoCodecPreference(started.codec);
         nativeModeRef.current = true;
         setNativeActive(true);
         if (pendingRemoteControl) applyRemoteControl(pendingRemoteControl);
@@ -2510,7 +2519,7 @@ export function HostPage({
                 input.natPredictionEnabled,
                 nativeClient,
                 events,
-                videoCodecRef.current.primary,
+                videoCodecLabel(videoCodecRef.current),
                 nativeMediaIngressRef.current?.source,
                 (candidate.connectionAttempt?.current ?? 1) > 1,
                 uploadCap,
@@ -2716,7 +2725,7 @@ export function HostPage({
           routePolicyRef.current.natPrediction,
           nativeClient,
           peerEvents,
-          videoCodecRef.current.primary,
+          videoCodecLabel(videoCodecRef.current),
           nativeMediaIngressRef.current?.source,
           false,
           uploadCap,
@@ -4314,6 +4323,8 @@ export function HostPage({
     ? nativeConnection.current?.health.nativeMedia.maxAudioBitrate ?? MAX_AUDIO_SEND_BITRATE
     : MAX_AUDIO_SEND_BITRATE);
   const videoLimits = videoCaptureLimits(nativeActive ? nativeConnection.current?.health.nativeMedia : undefined);
+  // AV1 is available through this Browser's sender or the App's hardware encoder.
+  const av1Available = av1Sendable || nativeAv1Available(nativeConnection.current);
   const nativePermissionIntent = androidAppIntent(nativeConnection.current?.health.activationURL);
   const confirmNativeCapture = Boolean(nativePermissionIntent && (
     (phase === "starting" && !nativeActive && nativeSourceSelectionRef.current) ||
@@ -4664,14 +4675,14 @@ export function HostPage({
                 <div className="lr-row-group" role="group" aria-label={t("host.advanced.codec")}>
                   {(["vp8", "auto", "h264", "av1"] as const).map(mode => (
                     <Chip key={mode} name="videoCodec" value={mode} selected={displayedVideoCodecMode === mode}
-                      disabled={phase === "starting" || phase === "live" || (mode === "av1" && !av1Sendable)}
+                      disabled={phase === "starting" || phase === "live" || (mode === "av1" && !av1Available)}
                       title={mode === "auto"
                         ? resolvedVideoCodec
                           ? `${t("host.advanced.codec.auto")} (${resolvedVideoCodec.toUpperCase()})`
                           : `${t("host.advanced.codec.auto")}\n${t("host.advanced.codec.autoHint")}`
                         : `${mode.toUpperCase()}\n${t(mode === "vp8" ? "host.advanced.codec.vp8Hint"
                           : mode === "h264" ? "host.advanced.codec.h264Hint"
-                            : av1Sendable ? "host.advanced.codec.av1Hint" : "host.advanced.codec.av1Unavailable")}`}
+                            : av1Available ? "host.advanced.codec.av1Hint" : "host.advanced.codec.av1Unavailable")}`}
                       hint="hint-codec" onClick={() => changeVideoCodecMode(mode)}>
                       {mode === "auto" && !vis ? t("host.advanced.codec.auto") : mode.toUpperCase()}
                     </Chip>

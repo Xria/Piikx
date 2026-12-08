@@ -297,6 +297,9 @@ Chrome 的首选显卡设置用于浏览器采集，Piik App 会单独选择原�
 
 如果房主用 Windows App 原生分享并开启了 Clash TUN，先按[原生 P2P 网卡设置](./network.zh-CN.md#windows-app-与-clash-tun)重试。
 
+观众看到「当前浏览器无法解码这路画面」，通常是房主选了 AV1 而这台设备解不了 AV1（多见于较旧的 iPhone、iPad 和 Mac）。
+观众换用最新版 Chrome、Edge 或 Firefox；或者房主在 **分享设置 → 画面 → 画面细调** 把视频编码改回「自动」或 H264 后重新分享。
+
 <span id="playback-stalls"></span>
 
 ### 画面模糊、卡顿或中断

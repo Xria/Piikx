@@ -407,6 +407,7 @@ function SiteAccessGate({
         hostRoomSessionAvailable={capabilities?.hostRoomSession === true}
         launchedByClient={launchedByClient}
         sfuAvailable={capabilities?.sfu === true}
+        sfuAv1Available={capabilities?.sfuAv1 === true}
         agoraRelayAvailable={capabilities?.agoraRelay === true}
         sfuOnly={capabilities?.sfuOnly === true}
         natPredictionAvailable={capabilities?.natPrediction === true}

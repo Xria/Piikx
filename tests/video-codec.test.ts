@@ -1,7 +1,8 @@
 import { expect, it, vi } from "vitest";
 import {
   applyProbeCodec, applyVideoCodecPreference, automaticVideoCodecPreference, manualVideoCodecPreference,
-  normalizeVideoOfferSdp, requireReceivingVideo, supportsAv1Send, supportsH264Receive, videoCodecLabel,
+  nativeVideoCodecPreference, normalizeVideoOfferSdp, requireReceivingVideo, supportsAv1Receive, supportsAv1Send,
+  supportsH264Receive, supportsNativeCodecReceive, videoCodecLabel,
   VideoReceiveRejectedError,
 } from "../src/client/webrtc/video-codec";
 
@@ -90,6 +91,26 @@ it("offers H264 High before Main and the Baseline family, keeping VP8 fallback a
       /profile-level-id=(\w+)/.exec(sdpFmtpLine ?? "")?.[1] ?? mimeType);
     expect(profiles(applied[0]!)).toEqual(["640c1f", "64001f", "4d001f", "42001f", "42e01f", "video/VP8", "video/rtx"]);
     expect(profiles(applied[1]!)).toEqual(["640c1f", "64001f", "4d001f", "42001f", "42e01f", "video/rtx"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("describes the App's native codec and checks this Browser can display it", () => {
+  expect(videoCodecLabel(nativeVideoCodecPreference("av1"))).toBe("av1");
+  expect(nativeVideoCodecPreference("h264")).toEqual(manualVideoCodecPreference("h264"));
+  vi.stubGlobal("RTCRtpReceiver", { getCapabilities: () => ({ codecs: [
+    { mimeType: "video/AV1", clockRate: 90_000, sdpFmtpLine: "level-idx=5;profile=1;tier=0" },
+    { mimeType: "video/H264", clockRate: 90_000, sdpFmtpLine: "packetization-mode=1;profile-level-id=42e01f" },
+  ] }) });
+  try {
+    expect(supportsAv1Receive()).toBe(false);
+    expect(supportsNativeCodecReceive("av1")).toBe(false);
+    expect(supportsNativeCodecReceive("h264")).toBe(true);
+    expect(supportsNativeCodecReceive("vp8")).toBe(true);
+    vi.stubGlobal("RTCRtpReceiver", { getCapabilities: () => ({ codecs: [{ mimeType: "video/AV1", clockRate: 90_000 }] }) });
+    expect(supportsNativeCodecReceive("av1")).toBe(true);
+    expect(supportsNativeCodecReceive("h264")).toBe(false);
   } finally {
     vi.unstubAllGlobals();
   }

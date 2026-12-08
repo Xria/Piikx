@@ -719,15 +719,16 @@ describe("native App private wire", () => {
       ...health, nativeMedia: {
         receiverReuse: false,
         uploadBitrateLimit: false,
-        video: true, processAudio: false, processAudioExclusion: false, systemAudio: false, microphone: false, captureBorderControl: false, hardwareH264: false, softwareVP8: false,
+        video: true, processAudio: false, processAudioExclusion: false, systemAudio: false, microphone: false, captureBorderControl: false, hardwareH264: false,
+        hardwareAV1: false, av1Receive: false, softwareVP8: false,
       },
     });
     expect(nativeHealthSchema.parse({ ...health, nativeMedia: undefined }).nativeMedia)
-      .toEqual({ receiverReuse: false, uploadBitrateLimit: false, video: false, processAudio: false, processAudioExclusion: false, systemAudio: false, microphone: false, captureBorderControl: false, hardwareH264: false, softwareVP8: false });
+      .toEqual({ receiverReuse: false, uploadBitrateLimit: false, video: false, processAudio: false, processAudioExclusion: false, systemAudio: false, microphone: false, captureBorderControl: false, hardwareH264: false, hardwareAV1: false, av1Receive: false, softwareVP8: false });
     for (const invalid of [
       { protocol: 0 }, { protocol: 9.5 }, { protocol: Number.MAX_SAFE_INTEGER + 1 },
       { service: "other" }, { port: NATIVE_CLIENT_PORT_END + 1 }, { instanceToken: "short" },
-      { nativeMedia: { softwareVP8: "true" } }, { nativeMedia: { captureBorderControl: "true" } }, { nativeMedia: null },
+      { nativeMedia: { softwareVP8: "true" } }, { nativeMedia: { hardwareAV1: "true" } }, { nativeMedia: { captureBorderControl: "true" } }, { nativeMedia: null },
     ]) expect(nativeHealthSchema.safeParse({ ...health, ...invalid }).success).toBe(false);
   });
 

@@ -14,7 +14,7 @@ import { NativeCompatibilityError, NativeRequestError, type NativeClient } from 
 import { NativeClientConnection } from "../src/client/native/client-connection";
 import { androidAppIntent } from "../src/client/native/activation";
 import { defaultNativeCapturePath, nativeCaptureTargetKey } from "../src/client/native/capture-selection";
-import { manualVideoCodecPreference, videoCodecLabel } from "../src/client/webrtc/video-codec";
+import { manualVideoCodecPreference, nativeVideoCodecPreference, videoCodecLabel } from "../src/client/webrtc/video-codec";
 import { nativeAppDetected, type NativeSourceList } from "../src/client/components/living/CaptureSourcePicker";
 import { NativeMediaBridgeError } from "../src/client/native/media-bridge";
 import { InputRoute } from "../src/client/remote-control/input-route";
@@ -33,7 +33,7 @@ const source = ts.createSourceFile("HostPage.tsx", readFileSync(
 ), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const owners = new Set(["changeQuality", "commitQuality", "rememberQuality", "loadAppQualityPreference", "handleSignalMessage",
   "switchSource", "watchCaptureEnd", "switchNativeSource", "switchToNativeSource", "startBrowserAudio", "createBrowserAudio", "changeCommentary", "retireNativeSenderPeers", "finishSourceSwitch", "replaceBrowserStream", "recoverBrowserFanout", "disposeNativeShare",
-  "acquireNativeClient", "requestSharing", "nativeCaptureCodec", "startNativeShare", "startBrowserNativeIngress",
+  "acquireNativeClient", "requestSharing", "nativeAv1Available", "nativeCaptureCodec", "startNativeShare", "startBrowserNativeIngress",
   "createNativePreview", "failNativePreview", "reconnectNativePreview", "reportHostChildFailure", "hostChildIsAssigned", "prepareHostChild",
   "connectNativeClient", "handleNativeClientClosed", "releaseUnusedNativeClient", "closeCaptureSourcePicker",
   "openCaptureSourcePicker", "startBrowserShareFromPicker", "startNativeShareFromPicker",
@@ -104,6 +104,8 @@ function fixture(launchedByClient = true, nativeConnected = true) {
     ordinaryRelayCapacityRef: ref(2), requestedRelayCapacityRef: ref<number | null>(null), hostRelayAvailableRef: ref(false),
     setHostRelaySupported: vi.fn(), setHostRelayPending: vi.fn(), setHostRelayCapacity: vi.fn(),
     supportsH264Receive: vi.fn(() => true),
+    // Preview decode follows the injected H264 capability; AV1 previews are absent here.
+    supportsNativeCodecReceive: vi.fn((codec: string) => codec === "vp8" || (codec === "h264" && state.supportsH264Receive())),
     sourcePickerReturnRef: ref<{ id: string; restore: boolean } | null>(null),
     nativeSourceRequestRef: ref<object | null>(null), nativeSourcePathRef: ref<unknown>(null),
     setNativeSources: vi.fn(), setShowCaptureBorder: vi.fn(), defaultNativeCapturePath: () => ({ adapterIndex: 0, encoderIndex: 0 }),
@@ -114,7 +116,7 @@ function fixture(launchedByClient = true, nativeConnected = true) {
 
     createRoom: vi.fn(async () => { throw new Error("must not create an empty room"); }),
     readPreferredRoomId: () => null, disposeResources: vi.fn(), ApiError,
-    NativeMediaBridge: vi.fn(function (_shareId: string, _client: unknown, _onFailed: () => void) { return bridge; }), manualVideoCodecPreference: vi.fn(manualVideoCodecPreference), videoCodecLabel,
+    NativeMediaBridge: vi.fn(function (_shareId: string, _client: unknown, _onFailed: () => void) { return bridge; }), manualVideoCodecPreference: vi.fn(manualVideoCodecPreference), nativeVideoCodecPreference: vi.fn(nativeVideoCodecPreference), videoCodecLabel,
     phase: "live", qualitySettingsRef: ref<QualitySettings>(original), advancedQualityRef: ref<QualitySettings>(original),
     nativeActive: false, switchingSource: false, sourceSwitchState: null, shareVolume: { level: 1, muted: false },
     androidAppIntent: (action: unknown) => androidAppIntent(action, "Android"),
@@ -151,7 +153,7 @@ function fixture(launchedByClient = true, nativeConnected = true) {
     nativePreviewTailRef: ref(Promise.resolve()), setSourceSwitch: vi.fn(),
     invalidateSenderQualityEvidence: vi.fn(), routePolicyRef: ref({ peerOnly: false, topologyOptimization: false, natPrediction: false }),
     routePolicyDraftRef: ref<RoutePolicy | null>(null),
-    agoraRelayAvailable: false, sfuAvailable: true, sfuOnly: false, hostRelayRef: ref("server"),
+    agoraRelayAvailable: false, sfuAvailable: true, sfuAv1Available: false, sfuOnly: false, hostRelayRef: ref("server"),
     setHostRelay: vi.fn(), setAgoraQuotaExhausted: vi.fn(), setHostSfuQualityWarning: vi.fn(),
     sourceSwitchNotice: () => "source-switch-result", hostPeerIdRef: ref(null), endpointMediaCopyCapacityRef: ref(2),
     creationProfileRef: ref({ roomPassword: null }), saveCreationProfile: vi.fn(), setCreationProfile: vi.fn(),
@@ -1981,6 +1983,26 @@ describe("Host quality ownership", () => {
     expect(current.client.startShare).toHaveBeenCalledWith(expect.objectContaining({ codec: expected }), undefined);
   });
 
+  it.each([
+    [true, true, true, "av1"],
+    [true, false, false, "av1"],
+    [true, true, false, "auto"],
+    [false, true, true, "auto"],
+  ] as const)("requests Native AV1 only with an AV1 encoder and an AV1-capable SFU: encoder=%s, sfu=%s, sfuAv1=%s",
+    async (encoder, sfu, sfuAv1, expected) => {
+      const current = fixture();
+      current.videoCodecModeRef.current = "av1";
+      Object.assign(current.client.health.nativeMedia, { hardwareAV1: encoder });
+      current.context.sfuAvailable = sfu;
+      current.context.sfuAv1Available = sfuAv1;
+      const path = vi.fn(() => ({ adapterIndex: 0, encoderIndex: 0 }));
+      current.context.defaultNativeCapturePath = path;
+      await current.openPicker();
+      expect(path).toHaveBeenCalledWith([], expected, true);
+      await current.startNative();
+      expect(current.client.startShare).toHaveBeenCalledWith(expect.objectContaining({ codec: expected }), undefined);
+    });
+
   it("starts an H264-only Native source and room without a Browser preview, and keeps source controls and termination", async () => {
     const current = fixture();
     current.context.phase = "idle";
@@ -2213,7 +2235,7 @@ describe("Host quality ownership", () => {
     await expect(starting).resolves.toBeNull();
     expect(current.client.stopShare).toHaveBeenCalledWith("share");
     expect(current.nativeSourceAudioRef.current).toBeUndefined();
-    expect(current.manualVideoCodecPreference).not.toHaveBeenCalled();
+    expect(current.nativeVideoCodecPreference).not.toHaveBeenCalled();
     expect(current.NativeMediaBridge).not.toHaveBeenCalled();
     expect(current.bridge.start).not.toHaveBeenCalled();
     expect(current.bridge.dispose).not.toHaveBeenCalled();

@@ -347,6 +347,12 @@ If the room opens but the Viewer sees no picture, check what the Host sees in th
 If the Host uses native Windows App sharing with Clash TUN enabled, retry with
 the [native P2P interface setting](./network.md#windows-app-and-clash-tun).
 
+If the Viewer sees "This browser can't decode the video", the Host usually chose
+AV1 and this device cannot decode it (common on older iPhones, iPads and Macs).
+The Viewer can switch to a current Chrome, Edge or Firefox, or the Host can set
+the video codec back to Auto or H264 under **Sharing settings → Picture →
+Fine-tune picture** and share again.
+
 <span id="playback-stalls"></span>
 
 <a id="picture-blurs-stutters-or-stops"></a>

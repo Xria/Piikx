@@ -244,6 +244,8 @@ export const runtimeCapabilitiesSchema = z.object({
   sfu: z.boolean().default(false),
   agoraRelay: z.boolean().default(false),
   sfuOnly: z.boolean().optional(),
+  // The SFU admits AV1 publications; native AV1 shares require it when an SFU exists.
+  sfuAv1: z.boolean().default(false),
   natPrediction: z.boolean().default(false),
   roomInteractions: z.boolean().default(false),
   roomVoice: z.boolean().default(false),
@@ -431,7 +433,7 @@ export const signalPayloadSchema = z.discriminatedUnion("kind", [
 export type SignalPayload = z.infer<typeof signalPayloadSchema>;
 
 export const sfuMediaSchema = z.object({
-  codec: z.enum(["h264", "vp8"]),
+  codec: z.enum(["h264", "vp8", "av1"]),
   layers: z.array(z.object({
     rid: z.string().max(16),
     width: positiveUint32Schema,

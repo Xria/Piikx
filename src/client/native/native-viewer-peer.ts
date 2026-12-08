@@ -26,6 +26,7 @@ import {
   natPredictionSurveyUrls,
   type SignalCandidate,
 } from "../webrtc/nat-prediction";
+import { supportsAv1Receive } from "../webrtc/video-codec";
 import { NativeClient } from "./client";
 import { NativeMediaBridge } from "./media-bridge";
 import { nativeRelayCapacity, type NativeClientEvent, type NativeVideoCodec } from "./wire";
@@ -143,9 +144,13 @@ export class NativeCapableViewerPeer implements ViewerMediaPeer {
           }
         }
         if (!this.backend) {
-          const client = offerHasNativeVideoCodec(payload.description.sdp)
+          // The App forwards an AV1-only offer as AV1, which this page must
+          // also decode for display; a compatible codec keeps the App path.
+          const codec = nativeOfferVideoCodec(payload.description.sdp);
+          const candidate = codec === "compatible" || (codec === "av1" && supportsAv1Receive())
             ? await this.acquireNativeClient().catch(() => null)
             : null;
+          const client = codec === "compatible" || candidate?.health.nativeMedia.av1Receive ? candidate : null;
           if (this.disposed) return;
           this.backend = client
             ? new NativeViewerPeer(
@@ -856,7 +861,9 @@ class NativeViewerPeer implements ViewerMediaPeer {
 
 }
 
-export function offerHasNativeVideoCodec(sdp: string): boolean {
+/** "compatible" when the App can receive the offer's H.264 or VP8, "av1" when
+ * it offers only AV1 Main, otherwise null. */
+export function nativeOfferVideoCodec(sdp: string): "compatible" | "av1" | null {
   try {
     const session = parse(sdp);
     const video = session.media.filter((media) => {
@@ -866,17 +873,18 @@ export function offerHasNativeVideoCodec(sdp: string): boolean {
       return media.type === "video" && (media.port > 0 || bundled) &&
         (direction === "sendonly" || direction === "sendrecv");
     });
-    if (video.length !== 1) return false;
+    if (video.length !== 1) return null;
     const media = video[0]!;
     const payloads = new Set(parsePayloads(media.payloads ?? ""));
-    return media.rtp.some((codec) => {
-      if (!payloads.has(codec.payload) || codec.rate !== 90_000) return false;
-      if (codec.codec.toLowerCase() === "vp8") return true;
-      if (codec.codec.toLowerCase() !== "h264") return false;
-      return nativeH264Format(media.fmtp?.find(fmtp => fmtp.payload === codec.payload)?.config ?? "");
-    });
+    const offered = media.rtp.filter(codec => payloads.has(codec.payload) && codec.rate === 90_000);
+    const fmtp = (payload: number) => media.fmtp?.find(entry => entry.payload === payload)?.config ?? "";
+    if (offered.some(codec => codec.codec.toLowerCase() === "vp8" ||
+      (codec.codec.toLowerCase() === "h264" && nativeH264Format(fmtp(codec.payload))))) return "compatible";
+    // An absent AV1 profile parameter means Main (profile 0).
+    return offered.some(codec => codec.codec.toLowerCase() === "av1" &&
+      (/(?:^|;)\s*profile=([0-9]+)/i.exec(fmtp(codec.payload))?.[1] ?? "0") === "0") ? "av1" : null;
   } catch {
-    return false;
+    return null;
   }
 }
 

@@ -61,6 +61,10 @@ export const nativeHealthSchema = nativeDiscoveryIdentitySchema.extend({
       // API availability, not Windows approval or observed border visibility.
       captureBorderControl: z.boolean().default(false),
       hardwareH264: z.boolean().default(false),
+      // Native capture can encode AV1 in hardware.
+      hardwareAV1: z.boolean().default(false),
+      // Native viewing can receive and forward an AV1-only offer.
+      av1Receive: z.boolean().default(false),
       softwareVP8: z.boolean().default(false),
       encoderQualityPreference: z.boolean().optional(),
       singleOutput: z.boolean().optional(),
@@ -149,7 +153,7 @@ export const punchCompleteResponseSchema = z.object({
   ...responseBase, type: z.literal("punch-complete"), connected: z.boolean(),
 }).strict();
 
-const nativeVideoCodecSchema = z.enum(["h264", "vp8"]);
+const nativeVideoCodecSchema = z.enum(["h264", "vp8", "av1"]);
 export type NativeVideoCodec = z.infer<typeof nativeVideoCodecSchema>;
 
 export const readyResponseSchema = z

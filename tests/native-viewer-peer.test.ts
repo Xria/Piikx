@@ -7,7 +7,7 @@ import { EMPTY_METRICS, type PeerSnapshot } from "../src/client/types";
 import type { NativeClientEvent } from "../src/client/native/wire";
 import {
   NativeCapableViewerPeer,
-  offerHasNativeVideoCodec,
+  nativeOfferVideoCodec,
 } from "../src/client/native/native-viewer-peer";
 
 afterEach(() => {
@@ -402,20 +402,29 @@ it("admits one active sending H264 or VP8 video section, not unrelated SDP codec
     "a=fmtp:96 profile-level-id=42e01f;packetization-mode=1",
     "",
   ].join("\r\n");
-  expect(offerHasNativeVideoCodec(video("H264"))).toBe(true);
-  expect(offerHasNativeVideoCodec(video("VP8"))).toBe(true);
-  expect(offerHasNativeVideoCodec(video("VP8", "sendrecv"))).toBe(true);
-  expect(offerHasNativeVideoCodec("a=group:BUNDLE 0\r\n" +
-    video("VP8", "sendonly", 0) + "a=bundle-only\r\na=mid:0\r\n")).toBe(true);
-  expect(offerHasNativeVideoCodec("m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\n" +
-    "a=sendonly\r\na=rtpmap:96 H264/90000\r\na=rtpmap:97 VP8/90000\r\n")).toBe(true);
+  expect(nativeOfferVideoCodec(video("H264"))).toBe("compatible");
+  expect(nativeOfferVideoCodec(video("VP8"))).toBe("compatible");
+  expect(nativeOfferVideoCodec(video("VP8", "sendrecv"))).toBe("compatible");
+  expect(nativeOfferVideoCodec("a=group:BUNDLE 0\r\n" +
+    video("VP8", "sendonly", 0) + "a=bundle-only\r\na=mid:0\r\n")).toBe("compatible");
+  expect(nativeOfferVideoCodec("m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\n" +
+    "a=sendonly\r\na=rtpmap:96 H264/90000\r\na=rtpmap:97 VP8/90000\r\n")).toBe("compatible");
   for (const offer of [
     video("VP8", "recvonly"), video("VP8", "inactive"),
     video("VP8", "sendonly", 0), video("VP8", "sendonly", 9, 97),
     video("VP8", "sendonly", 0) + "a=bundle-only\r\na=mid:0\r\n",
     video("VP9"), video("H264") + video("VP8"),
     "m=audio 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\n",
-  ]) expect(offerHasNativeVideoCodec(offer)).toBe(false);
+  ]) expect(nativeOfferVideoCodec(offer)).toBeNull();
+});
+
+it("distinguishes an AV1-only Main offer from one that keeps a compatible codec", () => {
+  const av1 = (fmtp: string, extra = "") => "m=video 9 UDP/TLS/RTP/SAVPF 45" + extra + "\r\na=sendonly\r\n" +
+    "a=rtpmap:45 AV1/90000\r\n" + (fmtp ? `a=fmtp:45 ${fmtp}\r\n` : "");
+  expect(nativeOfferVideoCodec(av1("level-idx=5;profile=0;tier=0"))).toBe("av1");
+  expect(nativeOfferVideoCodec(av1(""))).toBe("av1");
+  expect(nativeOfferVideoCodec(av1("level-idx=5;profile=1;tier=0"))).toBeNull();
+  expect(nativeOfferVideoCodec(av1("profile=0", " 96") + "a=rtpmap:96 VP8/90000\r\n")).toBe("compatible");
 });
 
 it.each([
@@ -432,7 +441,7 @@ it.each([
   const offer = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\n" +
     "a=rtpmap:96 H264/90000\r\n" +
     `a=fmtp:96 profile-level-id=${profile};packetization-mode=${mode}\r\n`;
-  expect(offerHasNativeVideoCodec(offer)).toBe(supported);
+  expect(nativeOfferVideoCodec(offer) === "compatible").toBe(supported);
 });
 
 it("sends an unsupported Native format straight to the Browser without failing the App", async () => {
@@ -456,6 +465,43 @@ it("sends an unsupported Native format straight to the Browser without failing t
     expect(unavailable).not.toHaveBeenCalled();
     expect(restart).not.toHaveBeenCalled();
   } finally { peer.dispose(); }
+});
+
+it.each([
+  { browserAv1: true, appAv1: true, native: true },
+  { browserAv1: true, appAv1: false, native: false },
+  { browserAv1: false, appAv1: true, native: false },
+])("uses the App for an AV1-only offer only when both decode paths exist: %o", async ({ browserAv1, appAv1, native }) => {
+  vi.stubGlobal("window", globalThis);
+  vi.stubGlobal("MediaStream", class { getTracks() { return []; } });
+  vi.stubGlobal("RTCPeerConnection", class { close() {} });
+  vi.stubGlobal("RTCRtpReceiver", { getCapabilities: () => ({ codecs: browserAv1
+    ? [{ mimeType: "video/AV1", clockRate: 90_000, sdpFmtpLine: "level-idx=5;profile=0;tier=0" }] : [] }) });
+  vi.spyOn(NativeMediaBridge.prototype, "start").mockResolvedValue({} as MediaStream);
+  const browserSignal = vi.spyOn(ViewerPeer.prototype, "acceptSignal").mockResolvedValue();
+  const receiveOffer = vi.fn(async () => ({ answer: { type: "answer" as const, sdp: "answer" }, audio: false, codec: "av1" as const }));
+  const client = {
+    health: { nativeMedia: { av1Receive: appAv1 } }, receiveOffer,
+    onEvent: () => () => {}, onClose: () => () => {},
+    closeReceiver: vi.fn(async () => {}), closeEdge: vi.fn(async () => {}),
+  } as unknown as NativeClient;
+  const acquire = vi.fn(async () => client);
+  const peer = new NativeCapableViewerPeer({ iceServers: [] }, {
+    sendSignal: () => true, sendRestartRequest: () => true,
+    onStream: () => undefined, onUpdate: () => undefined,
+  }, {}, acquire, () => undefined, "session", 2);
+  const offer: SignalPayload = { kind: "description", connectionId: "current", description: {
+    type: "offer", sdp: "m=video 9 UDP/TLS/RTP/SAVPF 45\r\na=sendonly\r\n" +
+      "a=rtpmap:45 AV1/90000\r\na=fmtp:45 level-idx=5;profile=0;tier=0\r\n",
+  }};
+  try {
+    await peer.acceptSignal("parent", offer);
+    expect(acquire).toHaveBeenCalledTimes(browserAv1 ? 1 : 0);
+    expect(receiveOffer).toHaveBeenCalledTimes(native ? 1 : 0);
+    expect(browserSignal).toHaveBeenCalledTimes(native ? 0 : 1);
+  } finally {
+    peer.dispose();
+  }
 });
 
 it("does not create a browser backend after deferred native discovery is disposed", async () => {

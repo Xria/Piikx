@@ -37,6 +37,16 @@ export function videoCodecLabel(
   return preference.av1 ? "av1" : preference.primary;
 }
 
+/** Describes the App's actual native codec. Native AV1 has no compatible
+ * Browser codec; its primary is never offered by a Browser sender. */
+export function nativeVideoCodecPreference(
+  codec: BrowserVideoCodecLabel,
+): BrowserVideoCodecPreference {
+  return codec === "av1"
+    ? { primary: "h264", vp8Fallback: false, av1: true }
+    : manualVideoCodecPreference(codec);
+}
+
 const REPAIR_CODEC_MIME_TYPES = new Set([
   "video/rtx",
   "video/red",
@@ -84,6 +94,16 @@ function av1MainCodecs(codecs: readonly RTCRtpCodec[]): RTCRtpCodec[] {
 
 export function supportsAv1Send(): boolean {
   return typeof RTCRtpSender !== "undefined" && av1MainCodecs(videoCapabilities()).length > 0;
+}
+
+export function supportsAv1Receive(): boolean {
+  return typeof RTCRtpReceiver !== "undefined" &&
+    av1MainCodecs(RTCRtpReceiver.getCapabilities?.("video")?.codecs ?? []).length > 0;
+}
+
+/** Whether this Browser can decode a local App preview or relay of this codec. */
+export function supportsNativeCodecReceive(codec: BrowserVideoCodecLabel): boolean {
+  return codec === "vp8" || (codec === "h264" ? supportsH264Receive() : supportsAv1Receive());
 }
 
 export function supportsH264Receive(): boolean {
