@@ -600,6 +600,7 @@ export const zh = {
   "host.sourcePicker.outputMode": "画面输出",
   "host.sourcePicker.outputLayered": "多人分层",
   "host.sourcePicker.outputSingle": "一对一画质",
+  "host.sourcePicker.showCursor": "显示鼠标指针",
   "host.sourcePicker.showCaptureBorder": "显示采集边框",
   "host.sourcePicker.showCaptureBorderHint": "关闭后尝试隐藏黄框；Windows 或其他采集程序可能仍要求显示。",
   "host.sourcePicker.empty": "暂无可用来源，请刷新列表",

@@ -31,6 +31,8 @@ const (
 	maxControlSessions = 2
 )
 
+type NativeRuntime func(context.Context) (NativeMediaCapabilities, func() ControlSession, bool)
+
 type Options struct {
 	PortStart int
 	PortEnd   int
@@ -39,6 +41,7 @@ type Options struct {
 	AllowedOrigins     []string
 	ActivationURL      string
 	NativeMedia        NativeMediaCapabilities
+	NativeReady        NativeRuntime
 	NewControl         func() ControlSession
 	Presentation       func(language string)
 	QualityPreference  *appconfig.QualityPreference
@@ -99,6 +102,7 @@ type NativeMediaCapabilities struct {
 	Video                        bool                       `json:"video"`
 	AgoraPublish                 bool                       `json:"agoraPublish,omitempty"`
 	DebugSnapshot                bool                       `json:"debugSnapshot,omitempty"`
+	CaptureCursorControl         bool                       `json:"captureCursorControl,omitempty"`
 	CaptureBorderControl         bool                       `json:"captureBorderControl,omitempty"`
 	Microphone                   bool                       `json:"microphone,omitempty"`
 	SourceCancellation           bool                       `json:"sourceCancellation,omitempty"`
@@ -123,6 +127,7 @@ type Server struct {
 	endpoint          Endpoint
 	allowedOrigins    []string
 	nativeMedia       NativeMediaCapabilities
+	nativeReady       NativeRuntime
 	activationURL     string
 	newControl        func() ControlSession
 	maxSessions       int
@@ -187,6 +192,7 @@ func Start(parent context.Context, options Options) (*Server, error) {
 		},
 		allowedOrigins:    normalizedOrigins(options.AllowedOrigins),
 		nativeMedia:       options.NativeMedia,
+		nativeReady:       options.NativeReady,
 		activationURL:     options.ActivationURL,
 		newControl:        options.NewControl,
 		maxSessions:       sessionLimit,
@@ -433,6 +439,15 @@ func (server *Server) handleHealth(response http.ResponseWriter, request *http.R
 		http.Error(response, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	media := server.nativeMedia
+	if server.nativeReady != nil {
+		var available bool
+		media, _, available = server.nativeReady(request.Context())
+		if !available {
+			http.Error(response, "native discovery cancelled", http.StatusServiceUnavailable)
+			return
+		}
+	}
 	response.Header().Set("Cache-Control", "no-store")
 	writeJSON(response, http.StatusOK, Health{
 		Version:           buildinfo.Version(),
@@ -442,7 +457,7 @@ func (server *Server) handleHealth(response http.ResponseWriter, request *http.R
 		Service:           ServiceName,
 		Port:              server.endpoint.Port,
 		InstanceToken:     server.endpoint.InstanceToken,
-		NativeMedia:       server.nativeMedia,
+		NativeMedia:       media,
 		QualityPreference: server.qualityPreference != nil,
 		ActivationURL:     server.activationURL,
 	})
@@ -530,17 +545,41 @@ func (server *Server) handleControl(response http.ResponseWriter, request *http.
 		return
 	}
 	controlContext := claim.ctx
-	if server.nativeMedia.DebugSnapshot && claim.origin != "" {
-		controlContext = context.WithValue(controlContext, debugSnapshotStoreKey{}, server.debugSnapshotStore(claim))
-	}
 	cancelControl := func() {
 		server.mu.Lock()
 		claim.retireLocked()
 		server.mu.Unlock()
 	}
+	reads := make(chan []byte, controlQueueSize)
+	go func() {
+		for {
+			messageType, payload, readErr := connection.Read(claim.ctx)
+			if readErr != nil || messageType != websocket.MessageText {
+				cancelControl()
+				return
+			}
+			select {
+			case reads <- payload:
+			case <-claim.ctx.Done():
+				return
+			}
+		}
+	}()
 	var extension ControlSession
-	if server.newControl != nil {
-		extension = server.newControl()
+	media, newControl := server.nativeMedia, server.newControl
+	if server.nativeReady != nil {
+		var available bool
+		media, newControl, available = server.nativeReady(controlContext)
+		if !available {
+			return
+		}
+	}
+	// Discovery owns whether this App can take debug snapshots.
+	if media.DebugSnapshot && claim.origin != "" {
+		controlContext = context.WithValue(controlContext, debugSnapshotStoreKey{}, server.debugSnapshotStore(claim))
+	}
+	if newControl != nil {
+		extension = newControl()
 	}
 	if extension != nil {
 		defer extension.Close()
@@ -562,21 +601,6 @@ func (server *Server) handleControl(response http.ResponseWriter, request *http.
 			}
 		}()
 	}
-	reads := make(chan []byte, controlQueueSize)
-	go func() {
-		for {
-			messageType, payload, readErr := connection.Read(controlContext)
-			if readErr != nil || messageType != websocket.MessageText {
-				cancelControl()
-				return
-			}
-			select {
-			case reads <- payload:
-			case <-controlContext.Done():
-				return
-			}
-		}
-	}()
 	for {
 		if controlContext.Err() != nil {
 			return

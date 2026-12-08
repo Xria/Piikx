@@ -4,12 +4,13 @@
 
 - Do all private Piik development and local commits on the private branch in
   `D:\Code\Piik-custom`, named `my-piik-<latest merged upstream tag>` (currently
-  `my-piik-v2.8.1`). Rename it in the same task that merges a newer upstream
-  release. Check the active branch before editing or committing.
+  `my-piik-v2.9.0`). Merging a newer upstream release moves the work to
+  `my-piik-<that tag>`: rename this branch, or merge on a new branch from its tip
+  and fold it back after acceptance. Check the active branch before editing or committing.
   This branch rule takes precedence over the upstream integration workflow.
 - This private customization branch starts at upstream v2.5.3, revision
-  `f2f9d27db66565f9234c16d46ddd10f4d143cc16`, and has merged upstream v2.8.1,
-  revision `74acb0492606344b28336e8fb80ee072f00a5781`.
+  `f2f9d27db66565f9234c16d46ddd10f4d143cc16`, and has merged upstream v2.9.0,
+  revision `87b06f2f2d2b706ad214c1645eb4a72f425de768`.
 - Follow the [documentation owner map](./docs/standards/documentation.md#owners)
   for private additions. Use the [Chinese private index](./docs/private/README.md)
   to find private notes and the original upstream documents edited on this branch.

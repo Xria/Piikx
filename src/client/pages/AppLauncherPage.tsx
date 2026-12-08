@@ -96,6 +96,7 @@ export function AppLauncherPage() {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let restoredSettings = false;
+    let pollingStartup = false;
     let enterOnReady = new URLSearchParams(window.location.search).get("start") === "1";
     const readState = () => {
       if (stateRead.current && !stateRead.current.signal.aborted) return;
@@ -124,7 +125,8 @@ export function AppLauncherPage() {
           ? `${state.version} (${state.revision.slice(0, 7)})` : state.version);
         setControlPort(state.controlPort);
         setTarget(state.target);
-        setStarting(state.starting === true);
+        pollingStartup = state.starting === true;
+        setStarting(pollingStartup);
         setSites(state.sites);
         setStartupSite(state.startupSite);
         setPeerNetwork(state.peerInterface === undefined ? undefined : {
@@ -142,10 +144,11 @@ export function AppLauncherPage() {
           enterOnReady = false;
           if (state.target) window.location.replace(launchURL(state.target, { debug: state.debug === true, controlPort: state.controlPort }));
         }
-        if (state.starting) timer = setTimeout(() => void readState(), 750);
+        if (pollingStartup) timer = setTimeout(readState, 750);
       })
       .catch(() => {
         if (read.signal.aborted) return;
+        if (pollingStartup) timer = setTimeout(readState, 750);
         setError({ kind: "load" });
         setStarting(false);
         setLoading(false);

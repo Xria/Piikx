@@ -60,6 +60,7 @@ export const nativeHealthSchema = nativeDiscoveryIdentitySchema.extend({
       captureFailureDetails: z.boolean().optional(),
       // API availability, not Windows approval or observed border visibility.
       captureBorderControl: z.boolean().default(false),
+      captureCursorControl: z.boolean().optional(),
       hardwareH264: z.boolean().default(false),
       // Native capture can encode AV1 in hardware.
       hardwareAV1: z.boolean().default(false),

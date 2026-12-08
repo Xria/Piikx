@@ -600,6 +600,7 @@ export const en: Record<CopyKey, string> = {
   "host.sourcePicker.outputMode": "Picture output",
   "host.sourcePicker.outputLayered": "Layered",
   "host.sourcePicker.outputSingle": "One-to-one quality",
+  "host.sourcePicker.showCursor": "Show mouse pointer",
   "host.sourcePicker.showCaptureBorder": "Show capture border",
   "host.sourcePicker.showCaptureBorderHint": "Turn off to hide the border when Windows allows it. Other captures may keep it visible.",
   "host.sourcePicker.empty": "No sources available; refresh the list",

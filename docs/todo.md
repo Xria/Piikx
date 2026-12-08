@@ -19,14 +19,6 @@ Private-branch work is tracked in the [Chinese private TODO](./private/todo.zh-C
 - [ ] **Release mirror platform integration.** Verify a supported way to create
   the platform's Release tag or trigger its immediate synchronization during
   publication. [Mirror operations](./operations/github.md#atomgit-download-mirror) owns setup.
-- [ ] **Public invitation timeout feedback (#557).** Verify the App timeout
-  title and fixed public address guide link in the maintenance candidate, then
-  confirm both in the published build.
-  [#557](https://github.com/TNTcraftHIM/Piik/issues/557)
-- [ ] **Windows H.264 output negotiation (#452).** Verify the format-change
-  handling on the reporter's Intel device, including startup and bitrate changes.
-  The App diagnostic identifies `MF_E_TRANSFORM_STREAM_CHANGE`; preserve the
-  configured output and SPS requirements when accepting an updated media type.
 - [ ] **Windows sound only works with exclusion (#534).** Compare the affected
   application's playback endpoint with Piik's default-endpoint capture. The
   [audio scope control](./research/native-client-media.md#windows-audio-exclusion)
@@ -70,10 +62,6 @@ Private-branch work is tracked in the [Chinese private TODO](./private/todo.zh-C
   [#499](https://github.com/TNTcraftHIM/Piik/issues/499) on niri/Wayland with
   GStreamer NVENC. The Browser report records capture ending before connection
   cleanup; obtain the native capture failure to distinguish the encoder and Portal.
-- [ ] **Linux Cinnamon/X11 capture without a ScreenCast portal backend (#552).**
-  Verify the App source picker and Browser sharing on the affected setup before
-  deciding the native capture support scope.
-  [#552](https://github.com/TNTcraftHIM/Piik/issues/552)
 - [ ] **Mouse input stops when Host Chrome is minimized (#502).** Follow
   [#502](https://github.com/TNTcraftHIM/Piik/issues/502) on the original Windows
   host. The supplied v2.5.2 reports retain the grant and receive authorized mouse
@@ -97,6 +85,9 @@ Private-branch work is tracked in the [Chinese private TODO](./private/todo.zh-C
 
 ## Next
 
+- [ ] **Windows H.264 on Intel hardware.** If the reporting setup is available,
+  check startup and live bitrate changes after an output format change.
+  [#452](https://github.com/TNTcraftHIM/Piik/issues/452)
 - [ ] **2.x optional SFU provider.** Implement and verify the
   [deployment-owned Cloudflare SFU adapter](./research/embedded-media.md#cloudflare-realtime-sfu).
 

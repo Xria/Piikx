@@ -45,6 +45,7 @@ export type NativeSourceList =
       captureBorderControl?: boolean;
       encoderQualityPreference?: boolean;
       singleOutput?: boolean;
+      captureCursorControl?: boolean;
     };
 
 export function nativeAppDetected(sources: NativeSourceList | null): boolean {
@@ -68,6 +69,7 @@ export function CaptureSourcePicker({
   loadCameras,
   initialAudio = true,
   initialShowCaptureBorder = false,
+  initialShowCursor = true,
   initialExcludeAudio,
   audioLocked = false,
   startingNativeCapture = false,
@@ -85,6 +87,7 @@ export function CaptureSourcePicker({
     audio: boolean,
     showCaptureBorder: boolean,
     excludeAudio?: NativeCaptureTarget,
+    showCursor?: boolean,
     encoding?: NativeEncodingChoice,
   ) => void;
   onPreview: (
@@ -98,6 +101,7 @@ export function CaptureSourcePicker({
   initialTab?: SourceTab;
   initialAudio?: boolean;
   initialShowCaptureBorder?: boolean;
+  initialShowCursor?: boolean;
   initialExcludeAudio?: NativeCaptureTarget;
   audioLocked?: boolean;
   startingNativeCapture?: boolean;
@@ -114,6 +118,7 @@ export function CaptureSourcePicker({
   const [preferEncodingQuality, setPreferEncodingQuality] = useState(false);
   const [singleOutput, setSingleOutput] = useState(false);
   const [showCaptureBorder, setShowCaptureBorder] = useState(initialShowCaptureBorder);
+  const [showCursor, setShowCursor] = useState(initialShowCursor);
   const [excludeAudio, setExcludeAudio] = useState(initialExcludeAudio);
   const appDetected = nativeAppDetected(nativeSources);
   // Retained targets classify tabs during refresh; only ready targets are selectable.
@@ -136,6 +141,7 @@ export function CaptureSourcePicker({
     nativeSources.encoderQualityPreference === true;
   const supportsSingleOutput = startingNativeCapture && nativeTab && nativeSources.kind === "ready" &&
     nativeSources.singleOutput === true;
+  const supportsCaptureCursor = nativeTab && nativeSources.kind === "ready" && nativeSources.captureCursorControl === true;
   const supportsCaptureBorder = nativeTab && nativeSources.kind === "ready" && nativeSources.captureBorderControl === true;
   const issueKey = !nativeTab ? null : nativeSources.kind === "incompatible" ? "native.incompatible"
     : (nativeSources.kind === "unsupported" || nativeSources.kind === "failed")
@@ -228,6 +234,7 @@ export function CaptureSourcePicker({
     const audio = shareAudio && supportsAudio(target);
     onNative(target, audio, supportsCaptureBorder && showCaptureBorder,
       audio && target.kind === "display" ? excludeAudio : undefined,
+      supportsCaptureCursor ? showCursor : undefined,
       { preferEncodingQuality: supportsEncoderPreference && preferEncodingQuality,
         singleOutput: supportsSingleOutput && singleOutput });
   }
@@ -328,8 +335,15 @@ export function CaptureSourcePicker({
         >
           {nativeTab &&
           nativeSources.kind === "ready" &&
-          (supportsCaptureBorder || sources.length > 0) ? (
+          (supportsCaptureBorder || supportsCaptureCursor || sources.length > 0) ? (
             <div className="lr-source-picker-options" data-tooltip-controls>
+              {supportsCaptureCursor && <div className="lr-source-picker-option">
+                <span aria-hidden="true"><Glyph name="mouse" size={19} /></span>
+                {vis ? null : <span>{t("host.sourcePicker.showCursor")}</span>}
+                <button type="button" className="lr-switch" role="switch" aria-checked={showCursor}
+                  aria-label={t("host.sourcePicker.showCursor")} title={t("host.sourcePicker.showCursor")} disabled={selectionDisabled}
+                  onClick={() => setShowCursor(current => !current)} />
+              </div>}
               {supportsCaptureBorder ? (
                 <div className="lr-source-picker-option">
                   <span aria-hidden="true"><Glyph name="window" size={19} /></span>

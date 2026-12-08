@@ -507,6 +507,8 @@ RunEvidence RunEncoder(const Adapter& adapter, const DeviceContext& device,
           SetU32(selected.codec.Get(), CODECAPI_AVEncCommonMeanBitRate,
                  kRateProbeBitRate, "codec-runtime-bitrate-low");
           profile.bit_rate = kRateProbeBitRate;
+          ValidateMediaTypes(selected.transform.Get(), profile, h264_profile);
+          ValidateCodecReadback(selected.codec.Get(), profile);
         } else if (frame == kRateProbeFrames * 2) {
           SetU32(selected.codec.Get(), CODECAPI_AVEncCommonMeanBitRate,
                  kBitRate, "codec-runtime-bitrate-high");
@@ -1001,6 +1003,7 @@ struct ProductArguments final {
   // Capture output whose failure stops the share and whose output reports activity.
   size_t original_output = 0;
   bool show_capture_border = false;
+  bool hide_capture_cursor = false;
   bool exclude_audio = false;
 };
 
@@ -1048,13 +1051,17 @@ void ParseOutputProfiles(ProductArguments& arguments, int first, int count, wcha
 ProductArguments ParseProductArguments(int count, wchar_t** values) {
   ProductArguments arguments;
   if (count > 2 && std::wstring(values[1]) == L"--capture-video") {
-    if (std::wstring(values[count - 1]) == L"--show-capture-border") {
-      arguments.show_capture_border = true;
-      --count;
-    }
-    if (std::wstring(values[count - 1]) == L"--prefer-encoding-quality") {
-      arguments.profile.prefer_encoding_quality = true;
-      --count;
+    // Optional switches follow the fixed video arguments in any order, once each.
+    for (; count > 2; --count) {
+      const std::wstring option(values[count - 1]);
+      bool* const enabled =
+          option == L"--show-capture-border" ? &arguments.show_capture_border
+          : option == L"--prefer-encoding-quality" ? &arguments.profile.prefer_encoding_quality
+          : option == L"--hide-capture-cursor" ? &arguments.hide_capture_cursor
+          : nullptr;
+      if (enabled == nullptr) break;
+      if (*enabled) Fail("arguments", "repeated capture switch");
+      *enabled = true;
     }
   }
   if (count == 2 && std::wstring(values[1]) == L"--list") return arguments;
@@ -1344,6 +1351,9 @@ void WriteCapabilityProbe(AudioCapabilityProbe audio = AudioCapabilityProbe()) {
   output << "{\"protocol\":7,\"platform\":\"windows\",\"platformBuild\":"
          << JSONString(std::to_string(build))
          << ",\"videoCapture\":" << (window_capture ? "true" : "false")
+         << ",\"captureCursorControl\":"
+         << (window_capture && winrt::Windows::Foundation::Metadata::ApiInformation::IsPropertyPresent(
+             L"Windows.Graphics.Capture.GraphicsCaptureSession", L"IsCursorCaptureEnabled") ? "true" : "false")
          << ",\"captureBorderControl\":"
          << (window_capture && piik::capture::CaptureBorder::Supported() ? "true" : "false")
          << ",\"microphone\":true,\"softwareVP8\":true,\"encoderQualityPreference\":true"
@@ -2219,6 +2229,7 @@ void RunVideoCapture(ProductArguments arguments) {
         refresh_requested.store(true);
         SetEvent(frame_ready->get());
       });
+    if (arguments.hide_capture_cursor) capture_session.IsCursorCaptureEnabled(false);
     if (!arguments.show_capture_border) border.Start(capture_session);
     capture_session.StartCapture();
 

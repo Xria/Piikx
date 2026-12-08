@@ -1428,11 +1428,11 @@ describe("Host quality ownership", () => {
     await current.openPicker();
     current.context.nativeSources = current.setNativeSources.mock.calls.at(-1)![0];
     const target = { kind: "display", sourceId: "2", title: "Display 1" };
-    current.context.startNativeShareFromPicker(target, false, true, undefined, { preferEncodingQuality: true, singleOutput: true });
+    current.context.startNativeShareFromPicker(target, false, true, undefined, undefined, { preferEncodingQuality: true, singleOutput: true });
     expect(current.setShowCaptureBorder).toHaveBeenCalledWith(true);
     if (replacing) {
       await vi.waitFor(() => expect(current.client.replaceShareSource).toHaveBeenCalledWith(
-        "share", target, false, { adapterIndex: 0, encoderIndex: 0 }, true, undefined,
+        "share", target, false, { adapterIndex: 0, encoderIndex: 0 }, true, undefined, undefined,
       ));
     } else {
       const selection = current.startSharing.mock.calls[0]![0];
@@ -1454,7 +1454,7 @@ describe("Host quality ownership", () => {
     for (const enabled of [true, false, true]) {
       await current.context.switchNativeSource(current.client, target, enabled, path, false, excluded);
       expect(current.nativeSourceSelectionRef.current).toMatchObject({ target, audio: enabled, excludeAudio: excluded });
-      expect(current.client.replaceShareSource).toHaveBeenLastCalledWith("share", target, enabled, path, false, enabled ? excluded : undefined);
+      expect(current.client.replaceShareSource).toHaveBeenLastCalledWith("share", target, enabled, path, false, enabled ? excluded : undefined, undefined);
     }
     const next = { ...excluded, pid: 321, creationTime: "654" };
     current.client.replaceShareSource.mockRejectedValueOnce(new Error("audio unavailable"));

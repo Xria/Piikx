@@ -392,6 +392,7 @@ type ShareSourceSelection =
       showCaptureBorder: boolean;
       preferEncodingQuality?: boolean;
       singleOutput?: boolean;
+      showCursor?: boolean;
       path: NativeCapturePath;
     };
 
@@ -463,6 +464,7 @@ export function HostPage({
   }, []);
   const remoteInputPeersRef = useRef<Extract<ServerMessage, { type: "remote-input-peers" }>["peers"]>([]);
   const [showCaptureBorder, setShowCaptureBorder] = useState(false);
+  const [showCursor, setShowCursor] = useState(true);
   const [nativeSources, setNativeSources] =
     useState<NativeSourceList | null>(null);
   const sourcePickerReturnRef = useRef<{ id: string; restore: boolean } | null>(null);
@@ -1523,7 +1525,7 @@ export function HostPage({
     selection: Extract<ShareSourceSelection, { kind: "native" }>,
     replacement?: SourceSwitch,
   ): Promise<MediaStream | null> {
-    const { client, target, audio, excludeAudio, showCaptureBorder, preferEncodingQuality, singleOutput, path } = selection;
+    const { client, target, audio, excludeAudio, showCaptureBorder, showCursor, preferEncodingQuality, singleOutput, path } = selection;
     // App capture lifetime is separate from the room's unchanged publication.
     const nativeShareId = replacement ? createOpaqueId() : shareGeneration;
     nativeSourceSelectionRef.current = selection;
@@ -1578,6 +1580,7 @@ export function HostPage({
         audio,
         excludeAudio: audio ? excludeAudio : undefined,
         showCaptureBorder,
+        showCursor,
         preferEncodingQuality,
         singleOutput,
         adapterIndex: path.adapterIndex,
@@ -1799,6 +1802,7 @@ export function HostPage({
         captureBorderControl: client.health.nativeMedia.captureBorderControl,
         encoderQualityPreference: client.health.nativeMedia.encoderQualityPreference,
         singleOutput: client.health.nativeMedia.singleOutput,
+        captureCursorControl: client.health.nativeMedia.captureCursorControl,
       });
     } catch (error) {
       if (nativeSourceRequestRef.current !== request || nativeConnection.current !== client) return;
@@ -1904,6 +1908,7 @@ export function HostPage({
     audio: boolean,
     showCaptureBorder: boolean,
     excludeAudio?: NativeCaptureTarget,
+    showCursor?: boolean,
     encoding?: NativeEncodingChoice,
   ): void {
     if (nativeSources?.kind !== "ready") return;
@@ -1911,12 +1916,13 @@ export function HostPage({
     const path = nativeSourcePathRef.current;
     if (!client || !path) return;
     setShowCaptureBorder(showCaptureBorder);
+    if (showCursor !== undefined) setShowCursor(showCursor);
     if (phase === "live") {
-      if (nativeModeRef.current) void switchNativeSource(client, target, audio, path, showCaptureBorder, excludeAudio);
-      else void switchToNativeSource({ kind: "native", client, target, audio, path, showCaptureBorder, excludeAudio, ...encoding });
+      if (nativeModeRef.current) void switchNativeSource(client, target, audio, path, showCaptureBorder, excludeAudio, showCursor);
+      else void switchToNativeSource({ kind: "native", client, target, audio, path, showCaptureBorder, excludeAudio, showCursor, ...encoding });
       return;
     }
-    void startSharing({ kind: "native", client, target, audio, excludeAudio, showCaptureBorder, ...encoding, path });
+    void startSharing({ kind: "native", client, target, audio, excludeAudio, showCaptureBorder, showCursor, ...encoding, path });
   }
 
   function disposeNativeShare(expectedShare = nativeShareGenerationRef.current): void {
@@ -3485,6 +3491,7 @@ export function HostPage({
     path: NativeCapturePath,
     showCaptureBorder: boolean,
     excludeAudio?: NativeCaptureTarget,
+    showCursor?: boolean,
   ): Promise<void> {
     const generation = activeGenerationRef.current;
     const shareGeneration = nativeShareGenerationRef.current;
@@ -3502,7 +3509,8 @@ export function HostPage({
     const previous = nativeSourceSelectionRef.current;
     const token = { nativePending: true, audioOnly: target.kind !== "picker" && !!previous &&
       nativeCaptureTargetKey(previous.target) === nativeCaptureTargetKey(target) &&
-      previous.showCaptureBorder === showCaptureBorder };
+      previous.showCaptureBorder === showCaptureBorder &&
+      (previous.showCursor ?? true) === (showCursor ?? true) };
     sourceSwitchRef.current = token;
     closeCaptureSourcePicker();
     setSourceSwitch(token);
@@ -3524,6 +3532,7 @@ export function HostPage({
         path,
         showCaptureBorder,
         audio ? excludeAudio : undefined,
+        showCursor,
       );
       if (
         !isCurrentGeneration(generation) ||
@@ -3534,7 +3543,7 @@ export function HostPage({
       }
       token.nativePending = false;
       setSourceSwitch({ ...token });
-      nativeSourceSelectionRef.current = { kind: "native", client, target, audio, path, showCaptureBorder, excludeAudio };
+      nativeSourceSelectionRef.current = { kind: "native", client, target, audio, path, showCaptureBorder, excludeAudio, showCursor };
       const activeStream = streamRef.current;
       if (activeStream) {
         setDetails(
@@ -3669,7 +3678,7 @@ export function HostPage({
   function changeNativeSourceAudio(audio: boolean, excludeAudio?: NativeCaptureTarget): void {
     const selection = nativeSourceSelectionRef.current;
     if (!selection || selection.target.kind !== "display") return;
-    void switchNativeSource(selection.client, selection.target, audio, selection.path, selection.showCaptureBorder, excludeAudio);
+    void switchNativeSource(selection.client, selection.target, audio, selection.path, selection.showCaptureBorder, excludeAudio, selection.showCursor);
   }
 
   async function switchSource(source?: BrowserCaptureSource, deviceId = ""): Promise<void> {
@@ -4448,6 +4457,7 @@ export function HostPage({
                 audioLocked={false}
                 startingNativeCapture={!nativeActive}
                 initialShowCaptureBorder={showCaptureBorder}
+                initialShowCursor={showCursor}
                 initialExcludeAudio={nativeSourceSelectionRef.current?.excludeAudio}
               />
             ) : !stream &&
