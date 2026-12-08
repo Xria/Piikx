@@ -251,6 +251,52 @@ func TestAgoraPublicationLifecycle(t *testing.T) {
 	}
 }
 
+func TestAgoraPublicationRepeatsKeyframes(t *testing.T) {
+	previous := agoraKeyframeInterval
+	agoraKeyframeInterval = 20 * time.Millisecond
+	t.Cleanup(func() { agoraKeyframeInterval = previous })
+	fake := &agoraFake{video: make(chan agoraMediaFrame, 8), audio: make(chan agoraPCMFrame, 8)}
+	session, capture, _ := agoraTestHost(t, func(_ context.Context, _ string, _ nativeagora.StartConfig, h nativeagora.Handlers) (nativeagora.Session, error) {
+		h.OnState(nativeagora.StateEvent{State: "joined"})
+		h.OnState(nativeagora.StateEvent{State: "connected", Stage: "connection"})
+		return fake, nil
+	})
+	const generation, connection = "agora_generation", "agora_keyframes"
+	if _, err := session.PrepareAgoraPublication(t.Context(), generation, connection, agoraTestConfig()); err != nil {
+		t.Fatal(err)
+	}
+	// The join request, then repeats without any Agora intra request.
+	for range 3 {
+		waitAgoraValue(t, capture.video.idr)
+	}
+	quiet := func() bool {
+		time.Sleep(3 * agoraKeyframeInterval)
+		for len(capture.video.idr) > 0 {
+			<-capture.video.idr
+		}
+		time.Sleep(5 * agoraKeyframeInterval)
+		return len(capture.video.idr) == 0
+	}
+	paused := true
+	if _, err := session.UpdateAgoraPublication(generation, connection, nil, &paused, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !quiet() {
+		t.Fatal("a paused publication kept requesting key frames")
+	}
+	paused = false
+	if _, err := session.UpdateAgoraPublication(generation, connection, nil, &paused, nil); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		waitAgoraValue(t, capture.video.idr)
+	}
+	session.CloseAgoraPublication(generation, connection)
+	if !quiet() {
+		t.Fatal("a closed publication kept requesting key frames")
+	}
+}
+
 func TestAgoraResizeAndJoinCancellation(t *testing.T) {
 	active := &agoraFake{video: make(chan agoraMediaFrame, 2)}
 	joined := make(chan struct{}, 2)
