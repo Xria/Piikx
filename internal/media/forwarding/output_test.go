@@ -15,7 +15,7 @@ import (
 
 // This fixture supplies allocation metadata, not simulated network evidence.
 type allocationReceiver struct {
-	*sfu.ReceiverBase
+	sfu.TrackReceiver
 	rates      sfu.Bitrates
 	available  []int32
 	controlled bool
@@ -53,7 +53,7 @@ func TestOutputUsesLibraryAllocationAndExactLifetime(t *testing.T) {
 			{SpatialLayer: 2, Bitrate: 900_000},
 		}}, sfu.ReceiverCodecStateNormal)
 	defer base.Close("test complete", true)
-	receiver := &allocationReceiver{ReceiverBase: base}
+	receiver := &allocationReceiver{TrackReceiver: base}
 	packetPacer := pacer.NewPassThrough(log, nil)
 	defer packetPacer.Stop()
 	track, err := sfu.NewDownTrack(sfu.DownTrackParams{
@@ -337,5 +337,57 @@ func TestOutputUsesLibraryAllocationAndExactLifetime(t *testing.T) {
 	output.SetBudget(1_000_000)
 	if state := output.State(); state != (Snapshot{Prepare: -1, Target: -1, Requested: -1, Current: -1, Paused: true}) {
 		t.Fatalf("closed output revived: %+v", state)
+	}
+}
+
+func TestOutputKeepsOriginalLayerDuringCapReduction(t *testing.T) {
+	source := newBitrateTestSource(t,
+		LayerFormat{Width: 960, Height: 540, Bitrate: 5_000_000},
+		LayerFormat{Width: 1920, Height: 1080, Bitrate: 20_000_000})
+	receiver := &allocationReceiver{TrackReceiver: source, controlled: true,
+		available: []int32{0, 1}, rates: sfu.Bitrates{{4_000_000}, {18_000_000}}}
+	log := logger.GetDiscardLogger()
+	packetPacer := pacer.NewPassThrough(log, nil)
+	defer packetPacer.Stop()
+	track, err := sfu.NewDownTrack(sfu.DownTrackParams{
+		Codecs: []webrtc.RTPCodecParameters{source.Codec()}, Receiver: receiver,
+		BufferFactory: buffer.NewFactoryOfBufferFactory(64, 16).CreateBufferFactory(),
+		SubID:         "child", StreamID: "screen", MaxTrack: 64, Pacer: packetPacer, Logger: log, Listener: &outputListener{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := NewOutput(track, 20_000_000)
+	defer output.Close()
+	congestion := bwe.CongestionStateNone
+	output.congestionState = func() bwe.CongestionState { return congestion }
+	output.SetMaxSpatialLayer(1)
+	output.SetMaxTemporalLayer(0)
+	output.UpTrackMaxTemporalLayerSeenChange(0)
+	if state := output.State(); state.Target != 1 {
+		t.Fatalf("fixture did not select the original layer: %+v", state)
+	}
+	if err = source.UpdateLayerBitrates([]uint32{3_000_000, 12_000_000}); err != nil {
+		t.Fatal(err)
+	}
+	assertOriginal := func() {
+		t.Helper()
+		if state := output.State(); state.Target != 1 || state.Prepare != 1 || state.VideoBudget != 12_000_000 {
+			t.Fatalf("cap reduction disrupted the original layer: %+v", state)
+		}
+	}
+	output.setCap(12_000_000)
+	assertOriginal()
+	output.UpTrackBitrateAvailabilityChange()
+	assertOriginal()
+	output.UpTrackBitrateReport(receiver.available, receiver.rates)
+	assertOriginal()
+	if rate := output.BandwidthRequested(); rate != 18_000_000 {
+		t.Fatalf("fixture lost the old measured window: %d", rate)
+	}
+	congestion = bwe.CongestionStateCongested
+	output.SetBudget(2_500_000)
+	if state := output.State(); state.Target != 0 || state.VideoBudget != 2_500_000 || !output.BandwidthLimited() {
+		t.Fatalf("manual cap masked real congestion: %+v", state)
 	}
 }

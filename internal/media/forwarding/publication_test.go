@@ -78,11 +78,11 @@ func TestPublicationEncoderDemandFollowsCurrentSourceAndLifetime(t *testing.T) {
 	}
 	source.SetLowestLayerRateControlled(false)
 	checkDemand(600_000) // Retirement of the old encoder cannot erase new demand.
-	publication.bandwidth.target.Store(600_000)
+	publication.bandwidth.rawTarget.Store(600_000)
 	if got := publication.encoderProbeDemand(); got != 0 {
 		t.Fatalf("satisfied encoder kept probing: %d", got)
 	}
-	publication.bandwidth.target.Store(100_000)
+	publication.bandwidth.rawTarget.Store(100_000)
 	checkDemand(600_000)
 	next.SetLowestLayerRateControlled(false)
 	checkDemand(0)
@@ -93,13 +93,51 @@ func TestPublicationEncoderDemandFollowsCurrentSourceAndLifetime(t *testing.T) {
 	checkDemand(0)
 }
 
+func TestPublicationCapBoundsEncoderBudgetAndProbing(t *testing.T) {
+	source := newBitrateTestSource(t, LayerFormat{Bitrate: 20_000_000})
+	source.SetLowestLayerRateControlled(true)
+	publication, err := NewPublication(TransportOptions{Source: source, ConnectionID: "capped",
+		InitialBitrate: 20_000_000, MaxBitrateCap: 12_000_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer publication.Close()
+	assertBudget := func(raw, usable int64) {
+		t.Helper()
+		if stats := publication.Counters(); stats.TargetBitrate != raw ||
+			publication.LowestLayerBudget() != usable || publication.pacer.bitrate.Load() != usable {
+			t.Fatalf("raw=%d lowest=%d pacer=%d, want raw=%d usable=%d",
+				stats.TargetBitrate, publication.LowestLayerBudget(), publication.pacer.bitrate.Load(), raw, usable)
+		}
+	}
+	assertBudget(20_000_000, 12_000_000)
+	if err = publication.SetConnected(); err != nil {
+		t.Fatal(err)
+	}
+	if demand := publication.encoderProbeDemand(); demand != 0 || publication.bandwidth.CanProbe() || publication.Counters().Limited {
+		t.Fatalf("manual cap was treated as an unmet encoder budget: demand=%d", demand)
+	}
+	publication.SetCap(16_000_000)
+	assertBudget(20_000_000, 16_000_000)
+	publication.SetCap(0)
+	assertBudget(20_000_000, 20_000_000)
+	publication.SetCap(12_000_000)
+	publication.bandwidth.OnCongestionStateChange(bwe.CongestionStateEarlyWarning, bwe.CongestionStateCongested, 8_000_000)
+	assertBudget(8_000_000, 8_000_000)
+	if demand := publication.encoderProbeDemand(); demand != 12_000_000 || !publication.Counters().Limited {
+		t.Fatalf("real network limit did not allow recovery up to the cap: demand=%d", demand)
+	}
+	publication.SetCap(0)
+	assertBudget(8_000_000, 8_000_000)
+}
+
 func TestPublicationEmptyProbeCannotIncreaseCapacity(t *testing.T) {
 	const target = int64(1_000_000)
 	log := logger.GetDiscardLogger()
 	bandwidth := &publicationBWE{SendSideBWE: sendsidebwe.NewSendSideBWE(sendsidebwe.SendSideBWEParams{
 		Config: sendsidebwe.DefaultSendSideBWEConfig, Logger: log,
 	})}
-	bandwidth.target.Store(target)
+	bandwidth.rawTarget.Store(target)
 	queue := &publicationPacer{boundedPacer: newBoundedPacer(
 		packetpacer.NewNoQueue(log), log, 500, nil,
 	)}
@@ -121,8 +159,8 @@ func TestPublicationEmptyProbeCannotIncreaseCapacity(t *testing.T) {
 	for {
 		signal, capacity, done := bandwidth.ProbeClusterFinalize()
 		if done {
-			if signal != ccutils.ProbeSignalInconclusive || capacity > target || bandwidth.target.Load() != target {
-				t.Fatalf("empty probe raised publication capacity: signal=%v capacity=%d target=%d", signal, capacity, bandwidth.target.Load())
+			if signal != ccutils.ProbeSignalInconclusive || capacity > target || bandwidth.rawTarget.Load() != target {
+				t.Fatalf("empty probe raised publication capacity: signal=%v capacity=%d target=%d", signal, capacity, bandwidth.rawTarget.Load())
 			}
 			break
 		}
@@ -134,21 +172,21 @@ func TestPublicationEmptyProbeCannotIncreaseCapacity(t *testing.T) {
 }
 
 func TestPublicationProbeUsesAcknowledgedCapacity(t *testing.T) {
-	for _, received := range []bool{true, false} {
-		t.Run(map[bool]string{true: "received", false: "no-feedback"}[received], func(t *testing.T) {
-			checkPublicationProbeCapacity(t, received)
-		})
-	}
+	t.Run("received", func(t *testing.T) { checkPublicationProbeCapacity(t, true, 0) })
+	t.Run("received-capped", func(t *testing.T) { checkPublicationProbeCapacity(t, true, 500_000) })
+	t.Run("no-feedback", func(t *testing.T) { checkPublicationProbeCapacity(t, false, 0) })
 }
 
-func checkPublicationProbeCapacity(t *testing.T, received bool) {
+func checkPublicationProbeCapacity(t *testing.T, received bool, cap int64) {
 	t.Helper()
 	const target = int64(100_000)
 	bandwidth := &publicationBWE{SendSideBWE: sendsidebwe.NewSendSideBWE(sendsidebwe.SendSideBWEParams{
 		Config: sendsidebwe.DefaultSendSideBWEConfig, Logger: logger.GetDiscardLogger(),
 	})}
-	bandwidth.target.Store(target)
-	bandwidth.SetBWEListener(&publicationCapacityRecorder{})
+	bandwidth.rawTarget.Store(target)
+	bandwidth.cap.Store(cap)
+	listener := &publicationCapacityRecorder{}
+	bandwidth.SetBWEListener(listener)
 	// A real non-congesting probe after reset still carries the library's
 	// initial capacity. A successful 800 kbps probe cannot prove 100 Mbps.
 	start := time.Now().Add(-time.Second)
@@ -196,6 +234,13 @@ func checkPublicationProbeCapacity(t *testing.T, received bool) {
 				if signal != ccutils.ProbeSignalNotCongesting || capacity <= target || capacity > 1_000_000 {
 					t.Fatalf("unexpected acknowledged probe capacity: signal=%v committed=%d sent=%.0f", signal, capacity, info.Result.Bitrate())
 				}
+				if cap > 0 {
+					raw := bandwidth.rawTarget.Load()
+					bandwidth.OnCongestionStateChange(bwe.CongestionStateNone, bwe.CongestionStateEarlyWarning, raw)
+					if capacity != cap || raw <= cap || listener.capacity != cap {
+						t.Fatalf("allocator capacity exceeded the cap or replaced the raw estimate: finalized=%d listener=%d raw=%d", capacity, listener.capacity, raw)
+					}
+				}
 			} else if signal != ccutils.ProbeSignalInconclusive || capacity != target {
 				t.Fatalf("unacknowledged probe changed capacity: signal=%v committed=%d", signal, capacity)
 			}
@@ -203,7 +248,7 @@ func checkPublicationProbeCapacity(t *testing.T, received bool) {
 				t.Fatalf("unacknowledged probe did not back off: duration=%v ready=%v", bandwidth.ProbeDuration(), bandwidth.CanProbe())
 			}
 			bandwidth.OnCongestionStateChange(bwe.CongestionStateNone, bwe.CongestionStateCongested, target/2)
-			if bandwidth.target.Load() != target/2 {
+			if bandwidth.rawTarget.Load() != target/2 {
 				t.Fatal("finalized probe suppressed ordinary media congestion")
 			}
 			return
@@ -226,16 +271,16 @@ func TestPublicationCongestionUsesCommittedCapacity(t *testing.T) {
 	bandwidth := &publicationBWE{listener: recorder, SendSideBWE: sendsidebwe.NewSendSideBWE(sendsidebwe.SendSideBWEParams{
 		Config: sendsidebwe.DefaultSendSideBWEConfig, Logger: logger.GetDiscardLogger(),
 	})}
-	bandwidth.target.Store(1_200_000)
+	bandwidth.rawTarget.Store(1_200_000)
 	bandwidth.OnCongestionStateChange(bwe.CongestionStateNone, bwe.CongestionStateEarlyWarning, 100_000_000)
 	bandwidth.OnCongestionStateChange(bwe.CongestionStateEarlyWarning, bwe.CongestionStateCongested, 100_000_000)
-	if bandwidth.target.Load() != 1_200_000 || recorder.capacity != 1_200_000 {
-		t.Fatalf("publication promoted an unverified capacity: target=%d allocation=%d", bandwidth.target.Load(), recorder.capacity)
+	if bandwidth.rawTarget.Load() != 1_200_000 || recorder.capacity != 1_200_000 {
+		t.Fatalf("publication promoted an unverified capacity: target=%d allocation=%d", bandwidth.rawTarget.Load(), recorder.capacity)
 	}
 	bandwidth.OnCongestionStateChange(bwe.CongestionStateCongested, bwe.CongestionStateCongested, 500_000)
 	bandwidth.OnCongestionStateChange(bwe.CongestionStateCongested, bwe.CongestionStateNone, 800_000)
-	if bandwidth.target.Load() != 500_000 || recorder.capacity != 500_000 {
-		t.Fatalf("publication disagrees with its committed video budget: target=%d allocation=%d", bandwidth.target.Load(), recorder.capacity)
+	if bandwidth.rawTarget.Load() != 500_000 || recorder.capacity != 500_000 {
+		t.Fatalf("publication disagrees with its committed video budget: target=%d allocation=%d", bandwidth.rawTarget.Load(), recorder.capacity)
 	}
 	info := ccutils.ProbeClusterInfo{Id: 1, CreatedAt: time.Now()}
 	bandwidth.ProbeClusterStarting(info)
@@ -245,14 +290,14 @@ func TestPublicationCongestionUsesCommittedCapacity(t *testing.T) {
 			bandwidth.ProbeClusterDone(info)
 		}
 		bandwidth.OnCongestionStateChange(bwe.CongestionStateNone, bwe.CongestionStateCongested, 250_000)
-		if bandwidth.target.Load() != 500_000 || recorder.capacity != 500_000 {
+		if bandwidth.rawTarget.Load() != 500_000 || recorder.capacity != 500_000 {
 			t.Fatalf("probe congestion reached encoder/allocation budget (settling=%v): target=%d allocation=%d",
-				ended, bandwidth.target.Load(), recorder.capacity)
+				ended, bandwidth.rawTarget.Load(), recorder.capacity)
 		}
 	}
 	bandwidth.Reset()
 	bandwidth.OnCongestionStateChange(bwe.CongestionStateCongested, bwe.CongestionStateCongested, 250_000)
-	if bandwidth.target.Load() != 250_000 || recorder.capacity != 250_000 {
+	if bandwidth.rawTarget.Load() != 250_000 || recorder.capacity != 250_000 {
 		t.Fatal("retired publication probe suppressed ordinary congestion")
 	}
 }
@@ -487,6 +532,25 @@ func TestPublicationSimulcastReuseAudioDemandAndClose(t *testing.T) {
 			t.Fatal("receiver reports never reached the publication RTT owner")
 		}
 	}
+	publication.SetCap(1_000)
+	for publication.tracks[0].BandwidthRequested()+publication.tracks[1].BandwidthRequested() > 1_000 {
+		select {
+		case <-time.After(5 * time.Millisecond):
+		case <-ctx.Done():
+			t.Fatal("simulcast allocator did not apply the manual capacity")
+		}
+	}
+	if publication.Counters().Limited {
+		t.Fatal("manual allocator deficiency was reported as network congestion")
+	}
+	publication.SetCap(0)
+	for publication.tracks[0].BandwidthRequested() == 0 || publication.tracks[1].BandwidthRequested() == 0 {
+		select {
+		case <-time.After(5 * time.Millisecond):
+		case <-ctx.Done():
+			t.Fatal("clearing the cap did not restore the two allocations")
+		}
+	}
 	publication.bandwidth.OnCongestionStateChange(bwe.CongestionStateNone, bwe.CongestionStateCongested, 1_000)
 	// Empty allocations also request zero while the allocator's event is queued.
 	// Wait for the committed deficit as well as its shared capacity bound.
@@ -526,7 +590,7 @@ func TestPublicationSimulcastReuseAudioDemandAndClose(t *testing.T) {
 	}
 	// Restore this allocation fixture's capacity explicitly. A congestion event
 	// cannot prove an increase; this test covers RID reuse, not bandwidth probing.
-	publication.bandwidth.target.Store(1_000_000)
+	publication.bandwidth.rawTarget.Store(1_000_000)
 	publication.pacer.SetBitrate(1_000_000)
 	publication.allocator.SetChannelCapacity(1_000_000)
 	// Drain packets already admitted by the pacer before observing inactive output.
@@ -561,11 +625,11 @@ func TestPublicationSimulcastReuseAudioDemandAndClose(t *testing.T) {
 	// A live encoder can be constrained inside its sole requested RID. The
 	// inactive high RID and a fitting measured rate must not hide that demand.
 	source.SetLowestLayerRateControlled(true)
-	publication.bandwidth.target.Store(80_000)
+	publication.bandwidth.rawTarget.Store(80_000)
 	if !publication.Counters().Limited {
 		t.Fatal("publication hid the current encoder's unmet 90 kbps ceiling")
 	}
-	publication.bandwidth.target.Store(1_000_000)
+	publication.bandwidth.rawTarget.Store(1_000_000)
 	if publication.Counters().Limited {
 		t.Fatal("publication kept a limitation after the encoder ceiling was satisfied")
 	}

@@ -451,7 +451,7 @@ func (*countingPacketWriter) Write([]byte) (int, error) { panic("unexpected byte
 
 func TestTransportDoesNotPromoteUnverifiedCongestionCapacity(t *testing.T) {
 	transport := &Transport{}
-	transport.target.Store(1_200_000)
+	transport.rawTarget.Store(1_200_000)
 	// A pending probe can leave the framework's initial 100 Mbps estimate in
 	// state-change callbacks. It is not proof that the connection can send it.
 	transport.OnCongestionStateChange(bwe.CongestionStateNone, bwe.CongestionStateEarlyWarning, 100_000_000)
@@ -482,6 +482,47 @@ func TestTransportDoesNotPromoteUnverifiedCongestionCapacity(t *testing.T) {
 	if bitrate, _ := transport.TargetBitrate(); bitrate != 250_000 {
 		t.Fatalf("post-probe media congestion did not reduce capacity: %d", bitrate)
 	}
+}
+
+func TestTransportCapPreservesRawEstimate(t *testing.T) {
+	source := newBitrateTestSource(t, LayerFormat{Bitrate: 20_000_000})
+	source.SetLowestLayerRateControlled(true)
+	transport, err := NewTransport(TransportOptions{Source: source, ConnectionID: "capped",
+		InitialBitrate: 20_000_000, MaxBitrateCap: 12_000_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer transport.Close()
+	assertBudget := func(raw, usable int64) {
+		t.Helper()
+		target, _ := transport.TargetBitrate()
+		state := transport.Output.State()
+		if int64(target) != raw || state.VideoBudget != usable || transport.pacer.bitrate.Load() != usable {
+			t.Fatalf("raw=%d output=%+v pacer=%d, want raw=%d usable=%d", target, state, transport.pacer.bitrate.Load(), raw, usable)
+		}
+	}
+	assertBudget(20_000_000, 12_000_000)
+	source.StreamTrackerManager().AddTracker(0).Observe(0, 1200, 1188, true, 3000, nil)
+	transport.Output.Reconcile()
+	if state := transport.Output.State(); state.Target != 0 {
+		t.Fatalf("fixture did not establish an allocation: %+v", state)
+	}
+	if demand, _ := transport.Output.probeDemand(); demand != 0 || transport.BandwidthLimited() {
+		t.Fatalf("manual limit reported unmet bandwidth: probe demand=%d", demand)
+	}
+	transport.SetCap(16_000_000)
+	assertBudget(20_000_000, 16_000_000)
+	transport.SetCap(0)
+	assertBudget(20_000_000, 20_000_000)
+	transport.SetCap(12_000_000)
+	transport.mu.Lock()
+	transport.OnCongestionStateChange(bwe.CongestionStateEarlyWarning, bwe.CongestionStateCongested, 8_000_000)
+	transport.refreshBudgetLocked()
+	transport.mu.Unlock()
+	transport.SetCap(16_000_000)
+	assertBudget(8_000_000, 8_000_000)
+	transport.SetCap(0)
+	assertBudget(8_000_000, 8_000_000)
 }
 
 type stalledPacketWriter struct {

@@ -22,6 +22,22 @@ type EgressStats struct {
 
 const pacingHeadroom = 1.5
 
+func cappedBitrate(bitrate, cap int64) int64 {
+	if cap > 0 {
+		return min(bitrate, cap)
+	}
+	return bitrate
+}
+
+func cappedProbeGoal(goal ccutils.ProbeClusterGoal, cap int64) ccutils.ProbeClusterGoal {
+	goal.AvailableBandwidthBps = int(cappedBitrate(int64(goal.AvailableBandwidthBps), cap))
+	if cap > 0 && int64(goal.DesiredBps) > cap {
+		goal.DesiredBps = int(cap)
+		goal.DesiredBytes = int(float64(cap) * goal.Duration.Seconds() / 8)
+	}
+	return goal
+}
+
 // The SDK owns packet timing; bounded tickets keep original packet ownership
 // here until a ticket sends or Stop retires it. SFU's unpaced writer assumes
 // already-paced input, which does not hold for locally encoded whole frames.
@@ -30,6 +46,8 @@ type boundedPacer struct {
 	sender  *pacer.Base
 	recycle *pacer.Base
 	bitrate atomic.Int64
+	rateMu  sync.Mutex
+	cap     int64
 	mu      sync.Mutex
 	pending map[*pacedPacket]struct{}
 	limit   int
@@ -40,14 +58,16 @@ type boundedPacer struct {
 	last    atomic.Int64
 }
 
-func newPacedQueue(log logger.Logger, limit, bitrate int, estimator bwe.BWE) *boundedPacer {
+func newPacedQueue(log logger.Logger, limit int, bitrate, cap int64, estimator bwe.BWE) *boundedPacer {
 	// A 3 ms service interval spreads native frame bursts across shallow network
-	// queues; retain Pion's 1.5 pacing headroom. The SDK's 200 ms drain target
-	// prevents a stale low estimate from trapping already encoded frames for
-	// seconds; this is not a network latency promise.
+	// queues. Pion's 1.5 pacing headroom gives whole frames room to drain.
+	// The SDK's 200 ms drain target prevents a stale low estimate from trapping
+	// already encoded frames for seconds.
+	bitrate = cappedBitrate(bitrate, cap)
 	queue := newBoundedPacer(packetpacer.NewPacerLeakyBucket(3*time.Millisecond,
 		int(float64(bitrate)*pacingHeadroom), 200*time.Millisecond, log), log, limit, estimator)
-	queue.bitrate.Store(int64(bitrate))
+	queue.cap = cap
+	queue.bitrate.Store(bitrate)
 	return queue
 }
 
@@ -63,7 +83,21 @@ func newBoundedPacer(packetPacer packetpacer.Pacer, log logger.Logger, limit int
 }
 
 func (queue *boundedPacer) SetBitrate(bitrate int) {
-	queue.bitrate.Store(int64(bitrate))
+	queue.rateMu.Lock()
+	defer queue.rateMu.Unlock()
+	queue.setBitrateLocked(int64(bitrate))
+}
+
+func (queue *boundedPacer) setCap(bitrate, cap int64) {
+	queue.rateMu.Lock()
+	defer queue.rateMu.Unlock()
+	queue.cap = cap
+	queue.setBitrateLocked(bitrate)
+}
+
+func (queue *boundedPacer) setBitrateLocked(bitrate int64) {
+	bitrate = cappedBitrate(bitrate, queue.cap)
+	queue.bitrate.Store(bitrate)
 	queue.Pacer.SetBitrate(int(float64(bitrate) * pacingHeadroom))
 }
 
@@ -120,12 +154,17 @@ func (queue *boundedPacer) SetPacerProbeObserverListener(listener pacer.PacerPro
 }
 
 func (queue *boundedPacer) StartProbeCluster(info ccutils.ProbeClusterInfo) {
+	queue.rateMu.Lock()
+	defer queue.rateMu.Unlock()
+	info.Goal = cappedProbeGoal(info.Goal, queue.cap)
 	queue.sender.StartProbeCluster(info)
 	// The allocator has already added probe overage to the desired rate.
 	queue.Pacer.SetBitrate(info.Goal.DesiredBps)
 }
 
 func (queue *boundedPacer) EndProbeCluster(id ccutils.ProbeClusterId) ccutils.ProbeClusterInfo {
+	queue.rateMu.Lock()
+	defer queue.rateMu.Unlock()
 	queue.Pacer.SetBitrate(int(float64(queue.bitrate.Load()) * pacingHeadroom))
 	return queue.sender.EndProbeCluster(id)
 }

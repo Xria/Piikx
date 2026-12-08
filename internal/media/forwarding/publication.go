@@ -65,16 +65,22 @@ func NewPublication(options TransportOptions) (_ *Publication, err error) {
 	publication.bandwidth = &publicationBWE{SendSideBWE: sendsidebwe.NewSendSideBWE(sendsidebwe.SendSideBWEParams{
 		Config: sendsidebwe.DefaultSendSideBWEConfig, Logger: log,
 	})}
-	publication.bandwidth.target.Store(int64(options.InitialBitrate))
-	paced := newPacedQueue(log, options.Source.maxPackets, options.InitialBitrate, publication.bandwidth)
-	publication.pacer = &publicationPacer{headers: make(map[uint32]publicationHeaders), boundedPacer: paced}
+	publication.bandwidth.rawTarget.Store(int64(options.InitialBitrate))
+	cap := max(options.MaxBitrateCap, 0)
+	publication.bandwidth.cap.Store(cap)
+	paced := newPacedQueue(log, options.Source.maxPackets, int64(options.InitialBitrate), cap, publication.bandwidth)
+	publication.pacer = &publicationPacer{headers: make(map[uint32]publicationHeaders), boundedPacer: paced, bandwidth: publication.bandwidth}
 	publication.bandwidth.pacer = paced
 	publication.allocator = streamallocator.NewStreamAllocator(streamallocator.StreamAllocatorParams{
 		Config: streamallocator.DefaultStreamAllocatorConfig, BWE: publication.bandwidth,
 		AdditionalProbeDemand: publication.encoderProbeDemand,
 		Pacer:                 publication.pacer, Logger: log,
 	}, true, true)
+	publication.bandwidth.allocator = publication.allocator
 	publication.allocator.Start()
+	if cap > 0 {
+		publication.bandwidth.applyAllocatorBudget(publication.bandwidth.videoBudget())
+	}
 	media := &webrtc.MediaEngine{}
 	codec := options.Source.Codec()
 	if err = registerVideoCodec(media, codec); err != nil {
@@ -286,15 +292,29 @@ func (publication *Publication) RequiredActiveCount() int {
 	return publication.activeCount
 }
 
+// SetCap sets the video ceiling in bps. Zero clears it. Update the source's
+// layer ceilings before applying a reduction.
+func (publication *Publication) SetCap(cap int64) {
+	publication.mu.Lock()
+	defer publication.mu.Unlock()
+	if !publication.closed {
+		publication.bandwidth.setCap(max(cap, 0))
+	}
+}
+
 func (publication *Publication) VideoBudget() int64 {
-	return publication.bandwidth.target.Load()
+	return publication.bandwidth.videoBudget()
 }
 func (publication *Publication) LowestLayerBudget() int64 {
-	remaining := publication.VideoBudget()
+	return max(publication.VideoBudget()-publication.higherLayerUsage(), 0)
+}
+
+func (publication *Publication) higherLayerUsage() int64 {
+	var usage int64
 	for _, track := range publication.tracks[1:] {
-		remaining -= track.BandwidthRequested()
+		usage += track.BandwidthRequested()
 	}
-	return max(remaining, 0)
+	return usage
 }
 
 // A local encoder can need more bandwidth without another spatial layer.
@@ -306,8 +326,18 @@ func (publication *Publication) encoderProbeDemand() int64 {
 	if publication.closed || !publication.attached || publication.activeCount == 0 {
 		return 0
 	}
+	bandwidth := publication.bandwidth
+	cap := bandwidth.cap.Load()
+	if cap > 0 && bandwidth.rawTarget.Load() >= cap {
+		return 0
+	}
+	higherUsage := publication.higherLayerUsage()
+	lowestBudget := max(publication.VideoBudget()-higherUsage, 0)
 	ceiling := controlledLayerCeiling(publication.source, 0)
-	if ceiling <= publication.LowestLayerBudget() {
+	if cap > 0 {
+		ceiling = min(ceiling, max(cap-higherUsage, 0))
+	}
+	if ceiling <= lowestBudget {
 		return 0
 	}
 	return max(ceiling-publication.tracks[0].BandwidthRequested(), 0)
@@ -316,24 +346,35 @@ func (publication *Publication) encoderProbeDemand() int64 {
 type PublicationCounters struct {
 	Frames                 []uint64
 	VideoBytes, AudioBytes uint64
-	TargetBitrate          int64
+	TargetBitrate          int64 // Raw TWCC video estimate.
 	Observed, Limited      bool
 }
 
 func (publication *Publication) Counters() PublicationCounters {
 	publication.mu.Lock()
 	defer publication.mu.Unlock()
+	bandwidth := publication.bandwidth
+	raw, cap := bandwidth.rawTarget.Load(), bandwidth.cap.Load()
+	congested := bandwidth.CongestionState() == bwe.CongestionStateCongested
 	stats := PublicationCounters{Frames: make([]uint64, len(publication.counters)),
-		AudioBytes: publication.audioBytes.Load(), TargetBitrate: publication.bandwidth.target.Load(),
-		Observed: publication.bandwidth.observed.Load(), Limited: !publication.bandwidth.probing.Load() &&
-			publication.bandwidth.CongestionState() == bwe.CongestionStateCongested}
-	if publication.activeCount > 0 && controlledLayerCeiling(publication.source, 0) > publication.LowestLayerBudget() {
-		stats.Limited = true
+		AudioBytes: publication.audioBytes.Load(), TargetBitrate: raw, Observed: bandwidth.observed.Load(),
+		Limited: congested && (cap > 0 || !bandwidth.probing.Load())}
+	if cap > 0 {
+		var desired int64
+		for _, layer := range buffer.GetVideoLayersForMimeType(publication.source.Mime(), publication.source.TrackInfo()) {
+			if layer.SpatialLayer >= 0 && int(layer.SpatialLayer) < publication.activeCount {
+				desired += int64(layer.Bitrate)
+			}
+		}
+		stats.Limited = stats.Limited || raw < min(desired, cap)
+	} else {
+		stats.Limited = stats.Limited || (publication.activeCount > 0 &&
+			controlledLayerCeiling(publication.source, 0) > publication.LowestLayerBudget())
 	}
 	for index := range publication.counters {
 		stats.Frames[index] = publication.counters[index].frames.Load()
 		stats.VideoBytes += publication.counters[index].bytes.Load()
-		if index < publication.activeCount && publication.tracks[index].IsDeficient() {
+		if cap == 0 && index < publication.activeCount && publication.tracks[index].IsDeficient() {
 			stats.Limited = true
 		}
 	}
@@ -366,8 +407,10 @@ func (publication *Publication) Close() error {
 func (*Publication) OnBindAndConnected() {}
 func (publication *Publication) OnStatsUpdate(stats *livekit.AnalyticsStat) {
 	if slog.Default().Enabled(context.Background(), slog.LevelDebug) {
+		raw, cap := publication.bandwidth.rawTarget.Load(), publication.bandwidth.cap.Load()
 		slog.Debug("media-stats", "scope", "publication", "rtcPeerId", diagnostics.ID(publication.PC.ID()),
-			"rtp", stats, "egress", publication.pacer.stats(), "targetBitrate", publication.bandwidth.target.Load(),
+			"rtp", stats, "egress", publication.pacer.stats(), "targetBitrate", cappedBitrate(raw, cap),
+			"rawTargetBitrate", raw, "effectiveBitrateCap", cap,
 			"pendingPackets", publication.pacer.pendingCount(), "packetCapacity", publication.pacer.limit)
 	}
 }
@@ -435,6 +478,12 @@ func (sender *publicationLayerSender) UpTrackBitrateReport(available []int32, ra
 	sender.withReceiver(func() {
 		available, rates = onlyPublicationLayer(sender.layer, available, rates)
 		sender.DownTrack.UpTrackBitrateReport(available, rates)
+		bandwidth := sender.receiver.publication.bandwidth
+		if len(available) != 0 && bandwidth.atCap() && sender.DownTrack.IsDeficient() {
+			// A capped allocator cannot use a probe result to resume a RID
+			// paused while the source was still sending at its old rate.
+			bandwidth.reallocateAtCap(rates[sender.layer][0])
+		}
 	})
 }
 func (sender *publicationLayerSender) WriteRTP(packet *buffer.ExtPacket, layer int32) int32 {
@@ -594,11 +643,64 @@ func (context publicationAudioContext) WriteStream() webrtc.TrackLocalWriter { r
 // in this estimate; subtracting it here would understate the video budget.
 type publicationBWE struct {
 	*sendsidebwe.SendSideBWE
-	pacer    *boundedPacer
-	listener bwe.BWEListener
-	target   atomic.Int64
-	observed atomic.Bool
-	probing  atomic.Bool
+	mu        sync.Mutex
+	pacer     *boundedPacer
+	allocator *streamallocator.StreamAllocator
+	listener  bwe.BWEListener
+	rawTarget atomic.Int64
+	cap       atomic.Int64
+	observed  atomic.Bool
+	probing   atomic.Bool
+	probe     ccutils.ProbeClusterInfo
+}
+
+func (bandwidth *publicationBWE) videoBudget() int64 {
+	return cappedBitrate(bandwidth.rawTarget.Load(), bandwidth.cap.Load())
+}
+
+func (bandwidth *publicationBWE) atCap() bool {
+	cap := bandwidth.cap.Load()
+	return cap > 0 && bandwidth.rawTarget.Load() >= cap
+}
+
+func (bandwidth *publicationBWE) setCap(cap int64) {
+	bandwidth.mu.Lock()
+	defer bandwidth.mu.Unlock()
+	if bandwidth.cap.Load() == cap {
+		return
+	}
+	before := bandwidth.videoBudget()
+	wasAtCap := bandwidth.atCap()
+	bandwidth.cap.Store(cap)
+	bandwidth.pacer.setCap(bandwidth.rawTarget.Load(), cap)
+	if bandwidth.probing.Load() && bandwidth.probeExceedsCap() {
+		bandwidth.pacer.cancelProbes(bandwidth.probe.Id)
+	}
+	after := bandwidth.videoBudget()
+	if before != after || wasAtCap != bandwidth.atCap() {
+		bandwidth.applyAllocatorBudget(after)
+	}
+}
+
+// LiveKit's override disables probing. Keep it installed only while the
+// manual cap binds. When lifting it, allocate at the restored budget once
+// before handing capacity back to the normal congestion/probe events.
+func (bandwidth *publicationBWE) applyAllocatorBudget(budget int64) {
+	if bandwidth.allocator == nil {
+		return
+	}
+	bandwidth.allocator.SetChannelCapacity(budget)
+	if !bandwidth.atCap() {
+		bandwidth.allocator.SetChannelCapacity(0)
+	}
+}
+
+func (bandwidth *publicationBWE) reallocateAtCap(rate int64) {
+	bandwidth.mu.Lock()
+	defer bandwidth.mu.Unlock()
+	if cap := bandwidth.cap.Load(); bandwidth.atCap() && rate > 0 && rate <= cap {
+		bandwidth.allocator.SetChannelCapacity(cap)
+	}
 }
 
 func (bandwidth *publicationBWE) HandleTWCCFeedback(report *rtcp.TransportLayerCC) {
@@ -612,48 +714,89 @@ func (bandwidth *publicationBWE) SetBWEListener(listener bwe.BWEListener) {
 }
 
 func (bandwidth *publicationBWE) ProbeClusterStarting(info ccutils.ProbeClusterInfo) {
+	bandwidth.mu.Lock()
+	defer bandwidth.mu.Unlock()
+	info.Goal = cappedProbeGoal(info.Goal, bandwidth.cap.Load())
+	bandwidth.probe = info
 	bandwidth.probing.Store(true)
 	bandwidth.SendSideBWE.ProbeClusterStarting(info)
 }
 
+func (bandwidth *publicationBWE) CanProbe() bool {
+	return !bandwidth.atCap() && bandwidth.SendSideBWE.CanProbe()
+}
+
+func (bandwidth *publicationBWE) ProbeClusterIsGoalReached() bool {
+	bandwidth.mu.Lock()
+	defer bandwidth.mu.Unlock()
+	return bandwidth.probeExceedsCap() || bandwidth.SendSideBWE.ProbeClusterIsGoalReached()
+}
+
+// probeExceedsCap requires bandwidth.mu.
+func (bandwidth *publicationBWE) probeExceedsCap() bool {
+	cap := bandwidth.cap.Load()
+	return cap > 0 && (bandwidth.rawTarget.Load() >= cap || int64(bandwidth.probe.Goal.DesiredBps) > cap)
+}
+
 func (bandwidth *publicationBWE) Reset() {
+	bandwidth.mu.Lock()
+	defer bandwidth.mu.Unlock()
 	bandwidth.SendSideBWE.Reset()
 	bandwidth.probing.Store(false)
 }
 
 func (bandwidth *publicationBWE) OnCongestionStateChange(from, to bwe.CongestionState, capacity int64) {
+	bandwidth.mu.Lock()
+	defer bandwidth.mu.Unlock()
 	// As for an individual Transport, only a completed non-congesting probe
 	// can raise capacity. The allocator ignores congestion during a probe; the
 	// encoder-facing budget must retain that same value through settling.
-	if !bandwidth.probing.Load() && to == bwe.CongestionStateCongested && capacity > 0 && capacity < bandwidth.target.Load() {
-		bandwidth.target.Store(capacity)
+	if !bandwidth.probing.Load() && to == bwe.CongestionStateCongested && capacity > 0 && capacity < bandwidth.rawTarget.Load() {
+		wasAtCap := bandwidth.atCap()
+		bandwidth.rawTarget.Store(capacity)
 		if bandwidth.pacer != nil {
-			bandwidth.pacer.SetBitrate(int(capacity))
+			bandwidth.pacer.SetBitrate(int(bandwidth.videoBudget()))
+		}
+		if wasAtCap && !bandwidth.atCap() && bandwidth.allocator != nil {
+			// The congestion event below commits the new network capacity.
+			bandwidth.allocator.SetChannelCapacity(0)
 		}
 	}
-	bandwidth.listener.OnCongestionStateChange(from, to, bandwidth.target.Load())
+	bandwidth.listener.OnCongestionStateChange(from, to, bandwidth.videoBudget())
 }
 func (bandwidth *publicationBWE) ProbeClusterFinalize() (ccutils.ProbeSignal, int64, bool) {
+	bandwidth.mu.Lock()
+	defer bandwidth.mu.Unlock()
 	signal, capacity, done := bandwidth.SendSideBWE.ProbeClusterFinalize()
-	if done && signal == ccutils.ProbeSignalNotCongesting && capacity > bandwidth.target.Load() {
-		bandwidth.target.Store(capacity)
+	if done && signal == ccutils.ProbeSignalNotCongesting && capacity > bandwidth.rawTarget.Load() {
+		wasAtCap := bandwidth.atCap()
+		bandwidth.rawTarget.Store(capacity)
 		if bandwidth.pacer != nil {
-			bandwidth.pacer.SetBitrate(int(capacity))
+			bandwidth.pacer.SetBitrate(int(bandwidth.videoBudget()))
+		}
+		if !wasAtCap && bandwidth.atCap() {
+			bandwidth.applyAllocatorBudget(bandwidth.videoBudget())
 		}
 	}
 	if done {
 		bandwidth.probing.Store(false)
 	}
-	return signal, bandwidth.target.Load(), done
+	return signal, bandwidth.videoBudget(), done
 }
 
 type publicationPacer struct {
 	*boundedPacer
+	bandwidth *publicationBWE
 	headersMu sync.Mutex
 	headers   map[uint32]publicationHeaders
 }
 
 func (queue *publicationPacer) Enqueue(packet *pacer.Packet) {
+	if packet.IsProbe && queue.bandwidth != nil && queue.bandwidth.atCap() {
+		// A cluster may already be queued on LiveKit's event loop when capped.
+		queue.discard(packet)
+		return
+	}
 	queue.headersMu.Lock()
 	headers := queue.headers[packet.Header.SSRC]
 	queue.headersMu.Unlock()

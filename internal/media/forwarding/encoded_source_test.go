@@ -49,6 +49,23 @@ func TestCodecBudgetUsesActualSourceFraming(t *testing.T) {
 		}
 		_, rates = input.GetLayeredBitrate()
 	}
+	manager := input.StreamTrackerManager()
+	lowTracker, highTracker := manager.GetTracker(0), manager.GetTracker(1)
+	want := input.TrackInfo()
+	for index, bitrate := range []uint32{50_000, 500_000} {
+		want.Layers[index].Bitrate = bitrate
+		want.Codecs[0].Layers[index].Bitrate = bitrate
+	}
+	if err = input.UpdateLayerBitrates([]uint32{50_000, 500_000}); err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(want, input.TrackInfo()) {
+		t.Fatal("bitrate update changed other metadata or missed codec layers")
+	}
+	if _, after := input.GetLayeredBitrate(); after != rates ||
+		manager.GetTracker(0) != lowTracker || manager.GetTracker(1) != highTracker {
+		t.Fatalf("ceiling update disturbed live measurements: before=%v after=%v", rates, after)
+	}
 	for layer := range input.rtpBytes {
 		if input.rtpBytes[layer]-input.codecBytes[layer] <= uint64(input.packets[layer])*12 {
 			t.Fatal("codec descriptors were omitted from framing cost")

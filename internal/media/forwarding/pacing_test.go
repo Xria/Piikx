@@ -39,4 +39,17 @@ func TestBoundedPacerProbeRates(t *testing.T) {
 	assertRate("restored steady state", 30_000_000)
 	queue.SetBitrate(18_000_000)
 	assertRate("updated steady state", 27_000_000)
+
+	queue.setCap(18_000_000, 12_000_000)
+	assertRate("capped steady state", 18_000_000)
+	probe.Id++
+	probe.Goal.AvailableBandwidthBps = 20_000_000
+	queue.StartProbeCluster(probe)
+	assertRate("capped probe", 12_000_000)
+	if ended := queue.EndProbeCluster(probe.Id); ended.Goal.AvailableBandwidthBps != 12_000_000 || ended.Goal.DesiredBps != 12_000_000 {
+		t.Fatalf("probe observer saw goals above the manual ceiling: %+v", ended.Goal)
+	}
+	assertRate("capped after probe", 18_000_000)
+	queue.SetBitrate(8_000_000)
+	assertRate("network rate beneath cap", 12_000_000)
 }

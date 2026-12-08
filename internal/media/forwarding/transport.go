@@ -30,6 +30,7 @@ type TransportOptions struct {
 	Settings       webrtc.SettingEngine
 	ConnectionID   string
 	InitialBitrate int
+	MaxBitrateCap  int64 // Video cap in bps. Zero is unlimited.
 	Audio          webrtc.TrackLocal
 	// OnDemandChanged must only signal its owner without blocking or reentering
 	// Transport. Callers can coalesce signals in their existing bounded owner.
@@ -47,7 +48,8 @@ type Transport struct {
 	estimator    *sendsidebwe.SendSideBWE
 	prober       *ccutils.Prober
 	probe        ccutils.ProbeClusterInfo
-	target       atomic.Int64
+	rawTarget    atomic.Int64
+	cap          atomic.Int64
 	pacer        *boundedPacer
 	observed     atomic.Bool
 	mu           sync.Mutex
@@ -65,7 +67,8 @@ func NewTransport(options TransportOptions) (_ *Transport, err error) {
 		return nil, errors.New("forwarding transport options are invalid")
 	}
 	transport := &Transport{source: options.Source}
-	transport.target.Store(int64(options.InitialBitrate))
+	transport.rawTarget.Store(int64(options.InitialBitrate))
+	transport.cap.Store(max(options.MaxBitrateCap, 0))
 	defer func() {
 		if err != nil {
 			_ = transport.Close()
@@ -129,7 +132,7 @@ func NewTransport(options TransportOptions) (_ *Transport, err error) {
 	})
 	transport.estimator.SetBWEListener(transport)
 	transport.prober = ccutils.NewProber(ccutils.ProberParams{Listener: transport, Logger: log})
-	transport.pacer = newPacedQueue(log, options.Source.maxPackets, options.InitialBitrate, transport.estimator)
+	transport.pacer = newPacedQueue(log, options.Source.maxPackets, transport.rawTarget.Load(), transport.cap.Load(), transport.estimator)
 	transport.pacer.SetPacerProbeObserverListener(transport)
 	track, err := sfu.NewDownTrack(sfu.DownTrackParams{
 		Codecs: []webrtc.RTPCodecParameters{codec}, Source: livekit.TrackSource_SCREEN_SHARE,
@@ -143,6 +146,7 @@ func NewTransport(options TransportOptions) (_ *Transport, err error) {
 		return nil, err
 	}
 	transport.Output = NewOutput(track, int64(options.InitialBitrate))
+	transport.Output.cap = transport.cap.Load()
 	transport.Output.feedbackObserved = transport.observed.Load
 	transport.Output.congestionState = transport.estimator.CongestionState
 	track.Receiver().(*outputReceiver).output = transport.Output
@@ -291,9 +295,26 @@ func validateReplacement(current, next *Source) error {
 	return nil
 }
 
-// TargetBitrate reports capacity for TWCC-tracked video, not total link capacity.
+// TargetBitrate reports the raw estimate and feedback status for TWCC-tracked video.
 func (transport *Transport) TargetBitrate() (int, bool) {
-	return int(transport.target.Load()), transport.observed.Load()
+	return int(transport.rawTarget.Load()), transport.observed.Load()
+}
+
+// SetCap sets the video ceiling in bps. Zero clears it. Update the source's
+// layer ceilings first so a reduction can retain the current spatial layer.
+func (transport *Transport) SetCap(cap int64) {
+	transport.mu.Lock()
+	defer transport.mu.Unlock()
+	cap = max(cap, 0)
+	if transport.closed || transport.cap.Load() == cap {
+		return
+	}
+	transport.cap.Store(cap)
+	if cap > 0 && (transport.rawTarget.Load() >= cap || int64(transport.probe.Goal.DesiredBps) > cap) {
+		transport.stopProbeLocked()
+	}
+	transport.pacer.setCap(transport.rawTarget.Load(), cap)
+	transport.Output.setCap(cap)
 }
 
 func (transport *Transport) BandwidthLimited() bool {
@@ -326,10 +347,10 @@ func (transport *Transport) Egress() EgressStats {
 
 func (transport *Transport) refreshBudgetLocked() {
 	if transport.probe.Id == ccutils.ProbeClusterIdInvalid || transport.probe.Result.EndTime != 0 {
-		transport.pacer.SetBitrate(int(transport.target.Load()))
+		transport.pacer.SetBitrate(int(transport.rawTarget.Load()))
 	}
 	if !transport.suspended {
-		transport.Output.SetBudget(transport.target.Load())
+		transport.Output.SetBudget(transport.rawTarget.Load())
 	}
 }
 
@@ -376,8 +397,8 @@ func (transport *Transport) OnTransportCCFeedback(_ *sfu.DownTrack, packet *rtcp
 // probe can increase it. Warning/clear transitions are not capacity measurements.
 func (transport *Transport) OnCongestionStateChange(_, state bwe.CongestionState, capacity int64) {
 	if transport.probe.Id == ccutils.ProbeClusterIdInvalid &&
-		state == bwe.CongestionStateCongested && capacity > 0 && capacity < transport.target.Load() {
-		transport.target.Store(capacity)
+		state == bwe.CongestionStateCongested && capacity > 0 && capacity < transport.rawTarget.Load() {
+		transport.rawTarget.Store(capacity)
 	}
 }
 
@@ -395,8 +416,10 @@ func (transport *Transport) OnSubscriptionChanged(*sfu.DownTrack)               
 func (*Transport) OnBindAndConnected()                                          {}
 func (transport *Transport) OnStatsUpdate(stats *livekit.AnalyticsStat) {
 	if slog.Default().Enabled(context.Background(), slog.LevelDebug) {
+		raw, cap := transport.rawTarget.Load(), transport.cap.Load()
 		slog.Debug("media-stats", "scope", "forwarding", "rtcPeerId", diagnostics.ID(transport.PC.ID()),
-			"rtp", stats, "egress", transport.Egress(), "targetBitrate", transport.target.Load(),
+			"rtp", stats, "egress", transport.Egress(), "targetBitrate", cappedBitrate(raw, cap),
+			"rawTargetBitrate", raw, "effectiveBitrateCap", cap,
 			"pendingPackets", transport.pacer.pendingCount(), "packetCapacity", transport.pacer.limit)
 	}
 }
@@ -444,8 +467,8 @@ func (transport *Transport) driveProbeLocked() {
 		}
 		if transport.probe.Result.EndTime != 0 {
 			if signal, capacity, finalized := transport.estimator.ProbeClusterFinalize(); finalized {
-				if signal == ccutils.ProbeSignalNotCongesting && capacity > transport.target.Load() {
-					transport.target.Store(capacity)
+				if signal == ccutils.ProbeSignalNotCongesting && capacity > transport.rawTarget.Load() {
+					transport.rawTarget.Store(capacity)
 				}
 				transport.probe = ccutils.ProbeClusterInfoInvalid
 				transport.refreshBudgetLocked()
@@ -467,10 +490,10 @@ func (transport *Transport) driveProbeLocked() {
 	if delta <= 0 {
 		return
 	}
-	goal := ccutils.ProbeClusterGoal{AvailableBandwidthBps: int(transport.target.Load()),
+	goal := ccutils.ProbeClusterGoal{AvailableBandwidthBps: int(transport.rawTarget.Load()),
 		ExpectedUsageBps: int(usage), DesiredBps: int(usage + max(delta*config.ProbeOveragePct/100, config.ProbeMinBps)),
 		Duration: transport.estimator.ProbeDuration()}
-	transport.probe = transport.prober.AddCluster(ccutils.ProbeClusterModeUniform, goal)
+	transport.probe = transport.prober.AddCluster(ccutils.ProbeClusterModeUniform, cappedProbeGoal(goal, transport.cap.Load()))
 	transport.estimator.ProbeClusterStarting(transport.probe)
 	transport.pacer.StartProbeCluster(transport.probe)
 	transport.Output.SetProbeClusterId(transport.probe.Id)

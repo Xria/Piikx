@@ -22,7 +22,9 @@ type Output struct {
 	*sfu.DownTrack
 	mu               sync.Mutex
 	writeMu          sync.Mutex
-	budget           int64
+	rawTarget        int64
+	cap              int64
+	capReductionRaw  int64
 	current          int32
 	allocation       sfu.VideoAllocation
 	hasAllocation    bool
@@ -41,22 +43,42 @@ type Output struct {
 type Snapshot struct {
 	Prepare, Target, Requested, Current int32
 	Paused                              bool
-	// VideoBudget is the committed estimate for this connection's tracked video.
+	// VideoBudget is the effective budget for this connection's tracked video.
 	// It is codec input, not a claim that this bitrate is available or delivered.
 	VideoBudget int64
 }
 
 func NewOutput(track *sfu.DownTrack, budget int64) *Output {
-	return &Output{DownTrack: track, budget: max(budget, 0), current: -1}
+	return &Output{DownTrack: track, rawTarget: max(budget, 0), current: -1}
 }
 
 func (output *Output) SetBudget(budget int64) {
 	output.mu.Lock()
 	defer output.mu.Unlock()
+	previous := output.rawTarget
 	budget = max(budget, 0)
-	reduced := budget < output.budget
-	output.budget = budget
+	output.rawTarget = budget
+	reduced := output.videoBudget() < cappedBitrate(previous, output.cap)
 	output.reconcileLocked(reduced)
+}
+
+func (output *Output) setCap(cap int64) {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	before := output.videoBudget()
+	output.cap = cap
+	reduced := output.videoBudget() < before
+	if reduced {
+		output.capReductionRaw = output.rawTarget
+	} else if cap == 0 {
+		output.capReductionRaw = 0
+	}
+	output.reconcileLocked(reduced)
+}
+
+// videoBudget requires output.mu.
+func (output *Output) videoBudget() int64 {
+	return cappedBitrate(output.rawTarget, output.cap)
 }
 
 func (output *Output) Reconcile() {
@@ -70,7 +92,9 @@ func (output *Output) reconcileLocked(budgetReduced bool) {
 	if output.closed {
 		return
 	}
-	if output.budget == 0 {
+	budget := output.videoBudget()
+	if budget == 0 {
+		output.capReductionRaw = 0
 		output.current = -1
 		output.allocation = output.Pause()
 		output.hasAllocation = true
@@ -107,6 +131,21 @@ func (output *Output) reconcileLocked(budgetReduced bool) {
 	target := output.allocation.TargetLayer
 	targetAllowed := target.IsValid() && target.Spatial <= maximum.Spatial && target.Temporal <= maximum.Temporal &&
 		slices.Contains(available, target.Spatial)
+	holdTarget := false
+	if output.capReductionRaw > 0 {
+		if output.hasAllocation && targetAllowed && target.Spatial > 0 && congestion != bwe.CongestionStateCongested {
+			ceiling := layerCeiling(output.Receiver(), target.Spatial)
+			rate := rates[target.Spatial][target.Temporal]
+			holdTarget = ceiling > 0 && ceiling <= budget && (rate == 0 || rate > budget) &&
+				(output.rawTarget >= output.capReductionRaw || output.rawTarget >= rate)
+			// A falling network estimate can invalidate the hold even when the
+			// cap still binds. Recheck the allocation against the actual budget.
+			budgetReduced = budgetReduced || (output.rawTarget < output.capReductionRaw && !holdTarget)
+		}
+		if !holdTarget {
+			output.capReductionRaw = 0
+		}
+	}
 	if !measured && targetAllowed {
 		return
 	}
@@ -117,14 +156,20 @@ func (output *Output) reconcileLocked(budgetReduced bool) {
 		return
 	}
 	output.ProvisionalAllocatePrepare()
-	remaining := output.budget
+	remaining := budget
 	retained := buffer.InvalidLayer
-	if !budgetReduced && output.hasAllocation && congestion != bwe.CongestionStateCongested {
+	if (!budgetReduced || holdTarget) && output.hasAllocation && congestion != bwe.CongestionStateCongested {
 		// Match the library's cooperative allocation: changed source measurements
 		// alone retain a valid target. A lower budget or confirmed congestion
 		// constrains it again. Larger outputs still need available headroom.
 		transition := output.ProvisionalAllocateGetCooperativeTransition(false)
 		if transition.From.IsValid() && transition.From == transition.To {
+			if holdTarget && transition.To == target {
+				// The encoder has a lower ceiling; the measured window still
+				// includes older packets. Keep LiveKit's cooperative target.
+				output.allocation = output.ProvisionalAllocateCommit()
+				return
+			}
 			retained = transition.To
 			remaining -= output.BandwidthRequested()
 		} else {
@@ -157,6 +202,7 @@ func (output *Output) State() Snapshot {
 		return Snapshot{Prepare: -1, Target: -1, Requested: -1, Current: -1, Paused: true}
 	}
 	prepare := int32(-1)
+	budget := output.videoBudget()
 	receiver := output.Receiver()
 	layers := buffer.GetVideoLayersForMimeType(receiver.Mime(), receiver.TrackInfo())
 	maximum := output.MaxLayer().Spatial
@@ -167,23 +213,23 @@ func (output *Output) State() Snapshot {
 			if lowest < 0 || layer.SpatialLayer < lowest {
 				lowest = layer.SpatialLayer
 			}
-			if int64(layer.Bitrate) <= output.budget {
+			if int64(layer.Bitrate) <= budget {
 				prepare = max(prepare, layer.SpatialLayer)
 			}
 		}
 	}
 	// Below the lowest ceiling, keep one codec output eligible for rate control;
 	// otherwise pausing would retire the output needed to recover delivery.
-	if prepare < 0 && output.budget > 0 {
+	if prepare < 0 && budget > 0 {
 		prepare = lowest
 	}
 	if !output.hasAllocation {
-		return Snapshot{Prepare: prepare, Target: -1, Requested: -1, Current: output.current, VideoBudget: output.budget}
+		return Snapshot{Prepare: prepare, Target: -1, Requested: -1, Current: output.current, VideoBudget: budget}
 	}
 	return Snapshot{
 		Prepare: prepare,
 		Target:  output.allocation.TargetLayer.Spatial, Requested: output.allocation.RequestLayerSpatial,
-		Current: output.current, Paused: !output.allocation.TargetLayer.IsValid(), VideoBudget: output.budget,
+		Current: output.current, Paused: !output.allocation.TargetLayer.IsValid(), VideoBudget: budget,
 	}
 }
 
@@ -194,13 +240,20 @@ func (output *Output) probeDemand() (int64, int64) {
 		return 0, 0
 	}
 	usage := output.BandwidthRequested()
+	if output.cap > 0 && output.rawTarget >= output.cap {
+		return 0, usage
+	}
+	budget := output.videoBudget()
 	// A live encoder can adapt below its current logical layer's ceiling. That
 	// unmet demand exists even without a higher layer; raw forwarding cannot
 	// consume it. Restore it before exploring a larger spatial output.
-	if ceiling := controlledLayerCeiling(output.Receiver(), output.allocation.TargetLayer.Spatial); ceiling > output.budget {
+	if ceiling := cappedBitrate(controlledLayerCeiling(output.Receiver(), output.allocation.TargetLayer.Spatial), output.cap); ceiling > budget {
 		return max(ceiling-usage, 0), usage
 	}
 	if transition, available := output.GetNextHigherTransition(false); available {
+		if output.cap > 0 {
+			return max(min(transition.BandwidthDelta, output.cap-usage), 0), usage
+		}
 		return transition.BandwidthDelta, usage
 	}
 	// Dormant ceilings are desired demand only. They never enter the receiver's
@@ -208,9 +261,10 @@ func (output *Output) probeDemand() (int64, int64) {
 	next, desired := int32(buffer.DefaultMaxLayerSpatial+1), int64(0)
 	layers := buffer.GetVideoLayersForMimeType(output.Receiver().Mime(), output.Receiver().TrackInfo())
 	for _, layer := range layers {
+		ceiling := cappedBitrate(int64(layer.Bitrate), output.cap)
 		if layer.SpatialLayer > output.allocation.TargetLayer.Spatial && layer.SpatialLayer <= output.MaxLayer().Spatial &&
-			layer.SpatialLayer < next && int64(layer.Bitrate) > output.budget {
-			next, desired = layer.SpatialLayer, int64(layer.Bitrate)
+			layer.SpatialLayer < next && ceiling > budget {
+			next, desired = layer.SpatialLayer, ceiling
 		}
 	}
 	return max(desired-usage, 0), usage
@@ -221,8 +275,27 @@ func (output *Output) probeDemand() (int64, int64) {
 func (output *Output) BandwidthLimited() bool {
 	output.mu.Lock()
 	defer output.mu.Unlock()
-	return !output.closed && output.hasAllocation && (output.IsDeficient() ||
-		controlledLayerCeiling(output.Receiver(), output.allocation.TargetLayer.Spatial) > output.budget)
+	if output.closed {
+		return false
+	}
+	if output.cap > 0 {
+		if output.congestionState != nil && output.congestionState() == bwe.CongestionStateCongested {
+			return true
+		}
+		if !output.hasAllocation || output.rawTarget >= output.cap {
+			return false
+		}
+		receiver := output.Receiver()
+		maximum := output.MaxLayer().Spatial
+		for _, layer := range buffer.GetVideoLayersForMimeType(receiver.Mime(), receiver.TrackInfo()) {
+			if layer.SpatialLayer >= 0 && layer.SpatialLayer <= maximum && int64(layer.Bitrate) > output.rawTarget {
+				return true
+			}
+		}
+		return false
+	}
+	return output.hasAllocation && (output.IsDeficient() ||
+		controlledLayerCeiling(output.Receiver(), output.allocation.TargetLayer.Spatial) > output.rawTarget)
 }
 
 func controlledLayerCeiling(receiver sfu.TrackReceiver, spatial int32) int64 {
@@ -230,6 +303,10 @@ func controlledLayerCeiling(receiver sfu.TrackReceiver, spatial int32) int64 {
 	if !ok || !controlled.RateControlled(spatial) {
 		return 0
 	}
+	return layerCeiling(receiver, spatial)
+}
+
+func layerCeiling(receiver sfu.TrackReceiver, spatial int32) int64 {
 	for _, layer := range buffer.GetVideoLayersForMimeType(receiver.Mime(), receiver.TrackInfo()) {
 		if layer.SpatialLayer == spatial {
 			return int64(layer.Bitrate)
@@ -252,7 +329,7 @@ func (output *Output) writeRTP(packet *buffer.ExtPacket, layer int32, receiver s
 		return 0
 	}
 	output.mu.Lock()
-	paused := output.closed || output.budget == 0
+	paused := output.closed || output.rawTarget == 0
 	output.mu.Unlock()
 	if paused {
 		return 0
@@ -261,7 +338,7 @@ func (output *Output) writeRTP(packet *buffer.ExtPacket, layer int32, receiver s
 	written := output.DownTrack.WriteRTP(packet, layer)
 	if written > 0 && packet.Packet.Marker {
 		output.mu.Lock()
-		if !output.closed && output.budget > 0 {
+		if !output.closed && output.rawTarget > 0 {
 			output.current = layer
 		}
 		output.mu.Unlock()
@@ -379,6 +456,7 @@ func (output *Output) replaceReceiver(receiver *outputReceiver) error {
 	output.mu.Lock()
 	output.current = -1
 	output.hasAllocation = false
+	output.capReductionRaw = 0
 	output.reconcileLocked(false)
 	output.mu.Unlock()
 	return nil
@@ -409,6 +487,7 @@ func (output *Output) Resync() {
 	output.mu.Lock()
 	output.current = -1
 	output.hasAllocation = false
+	output.capReductionRaw = 0
 	output.mu.Unlock()
 }
 
@@ -422,9 +501,10 @@ func (output *Output) receiverRestartLocked(receiver sfu.TrackReceiver) {
 	output.DownTrack.ReceiverRestart(receiver)
 	output.mu.Lock()
 	output.current = -1
+	output.capReductionRaw = 0
 	// ReceiverBase updates availability after forwarding a new input. Arm the
 	// library's existing acquisition target before that first recovery AU arrives.
-	if !output.closed && output.budget > 0 {
+	if !output.closed && output.rawTarget > 0 {
 		output.allocation = output.AllocateOptimal(false, false)
 		output.hasAllocation = true
 	}

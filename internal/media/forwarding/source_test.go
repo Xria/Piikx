@@ -34,6 +34,47 @@ type observedSourceLayers struct {
 	published chan struct{}
 }
 
+func newBitrateTestSource(t *testing.T, formats ...LayerFormat) *Source {
+	t.Helper()
+	source, err := NewSource(SourceOptions{ID: "screen", StreamID: "screen",
+		Codec: webrtc.RTPCodecParameters{RTPCodecCapability: webrtc.RTPCodecCapability{
+			MimeType: webrtc.MimeTypeVP8, ClockRate: 90_000,
+		}, PayloadType: 96}, Formats: formats})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(source.Close)
+	return source
+}
+
+func TestUpdateLayerBitratesValidatesBeforePublishing(t *testing.T) {
+	source := newBitrateTestSource(t, LayerFormat{Bitrate: 5_000_000}, LayerFormat{Bitrate: 20_000_000})
+	before := source.currentTrackInfo.Load()
+	for _, invalid := range [][]uint32{nil, {12_000_000}, {3_000_000, 999}, {3_000_000, 12_000_000, 1_000}} {
+		if err := source.UpdateLayerBitrates(invalid); err == nil || source.currentTrackInfo.Load() != before {
+			t.Fatalf("invalid update mutated metadata: values=%v err=%v", invalid, err)
+		}
+	}
+	if err := source.UpdateLayerBitrates([]uint32{5_000_000, 20_000_000}); err != nil || source.currentTrackInfo.Load() != before {
+		t.Fatalf("unchanged update replaced the TrackInfo: %v", err)
+	}
+	audio, err := NewSource(SourceOptions{ID: "audio", StreamID: "screen",
+		Codec: webrtc.RTPCodecParameters{RTPCodecCapability: webrtc.RTPCodecCapability{
+			MimeType: webrtc.MimeTypeOpus, ClockRate: 48_000,
+		}, PayloadType: 111}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer audio.Close()
+	if err = audio.UpdateLayerBitrates([]uint32{1_000}); err == nil {
+		t.Fatal("video bitrate update accepted an audio source")
+	}
+	source.Close()
+	if err = source.UpdateLayerBitrates([]uint32{3_000_000, 12_000_000}); !errors.Is(err, sfu.ErrReceiverClosed) {
+		t.Fatalf("closed source: %v", err)
+	}
+}
+
 func (observer *observedSourceLayers) OnMaxPublishedLayerChanged(layer int32) {
 	observer.StreamTrackerManagerListener.OnMaxPublishedLayerChanged(layer)
 	observer.published <- struct{}{}

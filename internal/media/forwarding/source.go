@@ -241,6 +241,36 @@ func (source *Source) UpdateDimensions(layer int, width, height uint32) error {
 	return nil
 }
 
+// UpdateLayerBitrates publishes video ceilings without resetting measured rates.
+func (source *Source) UpdateLayerBitrates(bitrates []uint32) error {
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	if source.closed {
+		return sfu.ErrReceiverClosed
+	}
+	if source.Kind() != webrtc.RTPCodecTypeVideo || len(bitrates) != len(source.buffers) {
+		return errors.New("forwarded video layer count is invalid")
+	}
+	current := source.currentTrackInfo.Load()
+	changed := false
+	for index, bitrate := range bitrates {
+		if bitrate < 1000 {
+			return errors.New("forwarded video layer bitrate is invalid")
+		}
+		changed = changed || current.Layers[index].Bitrate != bitrate
+	}
+	if !changed {
+		return nil
+	}
+	info := utils.CloneProto(current)
+	for index, bitrate := range bitrates {
+		info.Layers[index].Bitrate = bitrate
+		info.Codecs[0].Layers[index].Bitrate = bitrate
+	}
+	source.currentTrackInfo.Store(info)
+	return nil
+}
+
 // BindLayer installs a single source identity. A different SSRC requires the
 // caller's source-generation replacement, not silent buffer reuse.
 func (source *Source) BindLayer(layer int, ssrc uint32, parameters webrtc.RTPParameters) error {
