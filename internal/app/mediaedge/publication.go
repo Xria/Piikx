@@ -50,6 +50,10 @@ func (engine *Engine) NewPublication(source *Source, options EdgeOptions) (*Publ
 		len(options.ConnectionID) > 256 || options.Audio != nil && options.Audio.engine != engine {
 		return nil, errors.New("native publication input is invalid")
 	}
+	cap, err := source.initialUploadLimit(options)
+	if err != nil {
+		return nil, err
+	}
 	// A new publication starts on the base source. Independent lower-output
 	// groups are not part of its descriptor and own their failures separately.
 	outputsUnavailable := func() bool {
@@ -83,7 +87,7 @@ func (engine *Engine) NewPublication(source *Source, options EdgeOptions) (*Publ
 	}
 	transport, err := forwarding.NewPublication(forwarding.TransportOptions{
 		Source: source.media.Source, Settings: socket.settings(), ConnectionID: options.ConnectionID,
-		InitialBitrate: engine.initialBitrate, Audio: audio,
+		InitialBitrate: engine.initialBitrate, MaxBitrateCap: cap, Audio: audio,
 	})
 	if err != nil {
 		_ = publication.Close()
@@ -102,7 +106,7 @@ func (engine *Engine) NewPublication(source *Source, options EdgeOptions) (*Publ
 	transport.PC.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		isCurrentState := func(expected webrtc.PeerConnectionState) bool { return transport.PC.ConnectionState() == expected }
 		if state == webrtc.PeerConnectionStateConnected && isCurrentState(state) {
-			if connectErr := transport.SetConnected(); connectErr != nil {
+			if connectErr := publication.connect(); connectErr != nil {
 				_ = transport.PC.Close()
 				return
 			}
@@ -121,10 +125,23 @@ func (engine *Engine) NewPublication(source *Source, options EdgeOptions) (*Publ
 		return nil, errors.New("native publication is unavailable")
 	}
 	source.publications[publication] = struct{}{}
+	transport.SetCap(int64(source.effectiveVideoCap))
 	engine.publications[publication] = struct{}{}
 	source.mu.Unlock()
 	engine.mu.Unlock()
 	return publication, nil
+}
+
+func (publication *Publication) connect() error {
+	source := publication.source
+	source.writeMu.Lock()
+	defer source.writeMu.Unlock()
+	if err := publication.transport.SetConnected(); err != nil {
+		return err
+	}
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	return source.updateLayerCeilingsLocked(false)
 }
 
 func (publication *Publication) CreateOffer() (webrtc.SessionDescription, error) {
@@ -137,10 +154,22 @@ func (publication *Publication) AddRemoteCandidate(candidate *webrtc.ICECandidat
 	return publication.signaling.AddRemoteCandidate(candidate)
 }
 func (publication *Publication) SetActiveCount(count int) error {
+	source := publication.source
+	source.writeMu.Lock()
+	defer source.writeMu.Unlock()
+	wasDual := publication.RequiredActiveCount() > 1
 	if err := publication.transport.SetActiveCount(count); err != nil {
 		return err
 	}
-	publication.source.RequestRecoveryFrame()
+	if wasDual != (publication.RequiredActiveCount() > 1) {
+		source.mu.Lock()
+		err := source.updateLayerCeilingsLocked(false)
+		source.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	source.RequestRecoveryFrame()
 	return nil
 }
 func (publication *Publication) RequiredActiveCount() int {
@@ -236,10 +265,16 @@ func (publication *Publication) Close() error {
 			publication.closeErr = publication.transport.Close()
 		}
 		publication.signaling.socket.close()
-		publication.source.mu.Lock()
-		delete(publication.source.publications, publication)
-		publication.source.mu.Unlock()
-		publication.source.releaseReservation(false)
+		source := publication.source
+		source.writeMu.Lock()
+		source.mu.Lock()
+		delete(source.publications, publication)
+		if err := source.updateLayerCeilingsLocked(false); publication.closeErr == nil {
+			publication.closeErr = err
+		}
+		source.mu.Unlock()
+		source.writeMu.Unlock()
+		source.releaseReservation(false)
 		if publication.audio != nil {
 			publication.audio.releaseReservation(false)
 		}

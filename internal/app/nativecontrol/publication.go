@@ -25,8 +25,8 @@ func (session *Session) handleAgoraPublication(ctx context.Context, envelope req
 	switch envelope.Type {
 	case "prepare-agora-publication":
 		var request prepareAgoraPublicationRequest
-		if err := decodeStrict(payload, &request); err != nil {
-			return nil, err
+		if err := decodeStrict(payload, &request); err != nil || !validUploadLimit(request.MaxVideoBitratePerEdge) {
+			return nil, protocolViolation("native Agora start configuration is invalid")
 		}
 		agora := request.Agora
 		config := nativeagora.StartConfig{AppID: agora.AppID, Channel: agora.Channel, UID: agora.UID, Token: agora.Token,
@@ -43,6 +43,7 @@ func (session *Session) handleAgoraPublication(ctx context.Context, envelope req
 			AppID: config.AppID, Channel: config.Channel, UID: config.UID, Token: config.Token,
 			EncryptionSecret: config.EncryptionSecret, EncryptionSalt: config.EncryptionSalt,
 			MaxBitrate: request.MaxBitrate, Paused: *request.Paused,
+			MaxVideoBitratePerEdge: request.MaxVideoBitratePerEdge,
 		})
 		if err != nil {
 			return nil, err
@@ -112,12 +113,14 @@ func (session *Session) handlePublication(envelope requestEnvelope, payload []by
 	var answer publicationAnswerRequest
 	var candidate publicationCandidateRequest
 	var layers publicationLayersRequest
+	var maxVideoBitratePerEdge *uint32
 	switch envelope.Type {
 	case "prepare-publication":
 		var request preparePublicationRequest
-		if err := decodeStrict(payload, &request); err != nil {
-			return nil, err
+		if err := decodeStrict(payload, &request); err != nil || !validUploadLimit(request.MaxVideoBitratePerEdge) {
+			return nil, protocolViolation("native publication prepare request is invalid")
 		}
+		maxVideoBitratePerEdge = request.MaxVideoBitratePerEdge
 		var err error
 		servers, err = pionICEServers(request.ICEServers)
 		if err != nil {
@@ -159,7 +162,7 @@ func (session *Session) handlePublication(envelope requestEnvelope, payload []by
 	result := publicationResponse{ShareID: identity.ShareID,
 		PublicationGeneration: identity.PublicationGeneration, ConnectionID: identity.ConnectionID}
 	if envelope.Type == "prepare-publication" {
-		offer, media, err := host.PreparePublication(identity.PublicationGeneration, identity.ConnectionID, servers)
+		offer, media, err := host.PreparePublication(identity.PublicationGeneration, identity.ConnectionID, servers, maxVideoBitratePerEdge)
 		if err != nil {
 			return nil, err
 		}

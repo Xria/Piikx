@@ -97,7 +97,7 @@ func TestInputChannelUsesPlaybackAndRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = session.Close() })
-	result, err := session.AcceptOffer("upstream", offer, nil, false, false)
+	result, err := session.AcceptOffer("upstream", offer, nil, false, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestInputChannelUsesPlaybackAndRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	offer = localDescription(upstream, offer)
-	result, err = session.AcceptOffer("upstream", offer, nil, true, false)
+	result, err = session.AcceptOffer("upstream", offer, nil, true, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ resumed:
 	if err = session.UpdateProfile(nativecapture.VideoProfile{Width: 1280, Height: 720, Framerate: 30, Bitrate: 2_000_000, Preference: "balanced"}); err != nil {
 		t.Fatal(err)
 	}
-	relay, err := session.PrepareEdge("upstream", "relay-child", nil, false)
+	relay, err := session.PrepareEdge("upstream", "relay-child", nil, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

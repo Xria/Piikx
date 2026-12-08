@@ -57,7 +57,7 @@ func TestStartServesHealthAndStrictControlHandshake(t *testing.T) {
 	buildinfo.Release, buildinfo.Revision = "v2.5.2", strings.Repeat("a", 40)
 	t.Cleanup(func() { buildinfo.Release, buildinfo.Revision = release, revision })
 	expectedMedia := NativeMediaCapabilities{
-		Video: true, ProcessAudio: false, SystemAudio: true, HardwareH264: true, MaxRelayChildren: 20,
+		Video: true, ProcessAudio: false, SystemAudio: true, HardwareH264: true, MaxRelayChildren: 20, UploadBitrateLimit: true,
 	}
 	server := startTestServerWithOptions(t, Options{
 		AllowedOrigins: []string{testOrigin},

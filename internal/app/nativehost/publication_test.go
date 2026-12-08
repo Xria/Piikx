@@ -32,7 +32,7 @@ func TestPublicationGenerationFencesNativeControl(t *testing.T) {
 		case <-ctx.Done():
 		}
 	}}
-	_, media, err := session.PreparePublication("generation_12345678", "connection_12345678", nil)
+	_, media, err := session.PreparePublication("generation_12345678", "connection_12345678", nil, nil)
 	if err != nil || media.Codec != "vp8" || len(media.Layers) != 1 {
 		t.Fatalf("publication did not reuse capture metadata: %+v %v", media, err)
 	}
@@ -43,10 +43,10 @@ func TestPublicationGenerationFencesNativeControl(t *testing.T) {
 	if _, err = session.Publication("generation_12345678", "connection_12345678"); err != nil {
 		t.Fatal("stale close retired current publication")
 	}
-	if _, _, err = session.PreparePublication("candidate_generation", "candidate_connection", nil); err != nil {
+	if _, _, err = session.PreparePublication("candidate_generation", "candidate_connection", nil, nil); err != nil {
 		t.Fatal("candidate preparation displaced the current publication", err)
 	}
-	if _, _, err = session.PreparePublication("third_generation", "third_connection", nil); err == nil {
+	if _, _, err = session.PreparePublication("third_generation", "third_connection", nil, nil); err == nil {
 		t.Fatal("third publication was admitted")
 	}
 	session.ClosePublication("candidate_generation", "candidate_connection")
@@ -79,7 +79,7 @@ func TestPublicationGenerationFencesNativeControl(t *testing.T) {
 	if _, err = session.Publication("generation_12345678", "connection_12345678"); err == nil {
 		t.Fatal("closed publication remained accessible")
 	}
-	if _, _, err = session.PreparePublication(key.generation, key.connectionID, nil); err != nil {
+	if _, _, err = session.PreparePublication(key.generation, key.connectionID, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	defer session.ClosePublication(key.generation, key.connectionID)

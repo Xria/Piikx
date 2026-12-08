@@ -49,6 +49,11 @@ func awaitControlResponse(t *testing.T, session *Session, payload []byte) (any, 
 	if err := json.Unmarshal(payload, &request); err != nil {
 		t.Fatal(err)
 	}
+	return waitControlResponse(t, session, request.ID), nil
+}
+
+func waitControlResponse(t *testing.T, session *Session, requestID string) any {
+	t.Helper()
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
 	for {
@@ -58,11 +63,11 @@ func awaitControlResponse(t *testing.T, session *Session, payload []byte) (any, 
 			encoded, _ := json.Marshal(value)
 			var envelope responseEnvelope
 			_ = json.Unmarshal(encoded, &envelope)
-			if envelope.ID == request.ID {
-				return value, nil
+			if envelope.ID == requestID {
+				return value
 			}
 		case <-deadline.C:
-			t.Fatalf("request %s lost its response", request.ID)
+			t.Fatalf("request %s lost its response", requestID)
 		}
 	}
 }
@@ -86,6 +91,10 @@ func TestReceiveOfferReusePreservesLegacyResponseShape(t *testing.T) {
 	for _, reuse := range []bool{false, true} {
 		request := receiveOfferRequest{Version: 10, ID: "request_offer", Type: "receive-offer", ShareID: "viewer_session",
 			ConnectionID: "connection_1234", EdgeCapacity: 2, SDP: offer.SDP, ReuseReceiver: reuse}
+		if !reuse {
+			cap := uint32(1_500_000)
+			request.MaxVideoBitratePerEdge = &cap
+		}
 		payload, _ := json.Marshal(request)
 		value, err := session.Handle(t.Context(), payload)
 		if err != nil {
@@ -102,7 +111,131 @@ func TestReceiveOfferReusePreservesLegacyResponseShape(t *testing.T) {
 		if reuse && (answer.Reused == nil || !*answer.Reused) {
 			t.Fatal("opted-in answer did not retain its receiver")
 		}
+		setLimit := []byte(`{"version":10,"id":"request_limit","type":"set-upload-limit","shareId":"viewer_session","sourceConnectionId":"connection_1234","maxVideoBitratePerEdge":1000000}`)
+		if reuse {
+			setLimit = bytes.Replace(setLimit, []byte("1000000"), []byte("null"), 1)
+		}
+		value, err = session.Handle(t.Context(), setLimit)
+		if ack, ok := value.(responseEnvelope); !ok || ack.Type != "upload-limit-set" || err != nil {
+			t.Fatalf("receiver limit update did not reach the owned source: %#v, %v", value, err)
+		}
 	}
+}
+
+type uploadLimitCapture struct {
+	agoraControlCapture
+	starts       int
+	preparing    chan struct{}
+	allowCapture chan struct{}
+	reading      chan struct{}
+	allowStatus  chan struct{}
+}
+
+func (capture *uploadLimitCapture) Video(ctx context.Context, options nativecapture.VideoOptions) (nativehost.CaptureStream, error) {
+	capture.starts++
+	if capture.starts > 1 {
+		return capture.agoraControlCapture.Video(ctx, options)
+	}
+	close(capture.preparing)
+	select {
+	case <-capture.allowCapture:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	stream, err := capture.agoraControlCapture.Video(ctx, options)
+	if err != nil {
+		return nil, err
+	}
+	return &uploadLimitStream{CaptureStream: stream, ctx: ctx, reading: capture.reading, allowStatus: capture.allowStatus}, nil
+}
+
+type uploadLimitStream struct {
+	nativehost.CaptureStream
+	ctx         context.Context
+	reading     chan<- struct{}
+	allowStatus <-chan struct{}
+}
+
+func (stream *uploadLimitStream) Read() (nativecapture.Frame, error) {
+	select {
+	case stream.reading <- struct{}{}:
+	default:
+	}
+	select {
+	case <-stream.allowStatus:
+		return stream.CaptureStream.Read()
+	case <-stream.ctx.Done():
+		return nativecapture.Frame{}, stream.ctx.Err()
+	}
+}
+
+func TestUploadLimitControlKeepsCaptureAndStoredProfile(t *testing.T) {
+	capture := &uploadLimitCapture{
+		preparing: make(chan struct{}), allowCapture: make(chan struct{}),
+		reading: make(chan struct{}, 1), allowStatus: make(chan struct{}),
+	}
+	session := newSession("", nativecapture.Capabilities{VideoCapture: true}, false, nil, nil, capture, nil)
+	defer session.Close()
+	handle := func(kind, fields, responseType string) any {
+		t.Helper()
+		payload := []byte(`{"version":10,"id":"request_upload","type":"` + kind + `","shareId":"share_upload"` + fields + `}`)
+		value, err := awaitControlResponse(t, session, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, _ := json.Marshal(value)
+		var response responseEnvelope
+		_ = json.Unmarshal(encoded, &response)
+		if response.Type != responseType || response.ID != "request_upload" {
+			t.Fatalf("%s returned %s", kind, encoded)
+		}
+		return value
+	}
+	const profile = `,"profile":{"resolution":{"width":1920,"height":1080},"maxFramerate":30,"maxBitrate":20000000,"degradationPreference":"balanced"}`
+	const start = `{"version":10,"id":"request_start","type":"start-share","shareId":"share_upload","source":{"kind":"display","sourceId":"1","title":"Fixture"},"edgeCapacity":2,"codec":"h264","maxVideoBitratePerEdge":16000000` + profile + `}`
+	if value, err := session.Handle(t.Context(), []byte(start)); value != nil || err != nil {
+		t.Fatalf("start-share did not start asynchronously: %#v, %v", value, err)
+	}
+	wait := func(ready <-chan struct{}, phase string) {
+		t.Helper()
+		select {
+		case <-ready:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("capture did not reach %s", phase)
+		}
+	}
+	wait(capture.preparing, "provider startup")
+	handle("set-upload-limit", `,"maxVideoBitratePerEdge":15000000`, "upload-limit-set")
+	close(capture.allowCapture)
+	wait(capture.reading, "the first status read")
+	handle("set-upload-limit", `,"maxVideoBitratePerEdge":14000000`, "upload-limit-set")
+	close(capture.allowStatus)
+	value := waitControlResponse(t, session, "request_start")
+	if _, ok := value.(shareStartedResponse); !ok {
+		t.Fatalf("share did not finish starting: %#v", value)
+	}
+	publication := handle("prepare-publication", `,"publicationGeneration":"upload_generation","connectionId":"upload_publication","iceServers":[]`, "publication-offer").(publicationResponse)
+	if got := publication.Media.Layers[1].Bitrate; got != 14_000_000 {
+		t.Fatalf("publication inherited %d, want the latest pre-status cap", got)
+	}
+	const publicationID = `,"publicationGeneration":"upload_generation","connectionId":"upload_publication"`
+	handle("prepare-edge", `,"connectionId":"upload_child","iceServers":[],"maxVideoBitratePerEdge":12000000`, "edge-offer")
+	publication = handle("publication-media", publicationID, "publication-media").(publicationResponse)
+	if got := publication.Media.Layers[1].Bitrate; got != 12_000_000 {
+		t.Fatalf("publication inherited %d after an explicit 12 Mbps prepare", got)
+	}
+	handle("set-upload-limit", `,"maxVideoBitratePerEdge":null`, "upload-limit-set")
+	publication = handle("publication-media", publicationID, "publication-media").(publicationResponse)
+	if got := publication.Media.Layers[1].Bitrate; got != 20_000_000 {
+		t.Fatalf("clearing the limit restored %d, want the physical ceiling", got)
+	}
+	// Reapplying the original settings only avoids a restart when the profile
+	// saved by the live capture session still equals the request.
+	handle("update-share", profile, "share-updated")
+	if capture.starts != 1 {
+		t.Fatalf("upload-limit change or original profile acknowledgment rebuilt capture %d times", capture.starts)
+	}
+	handle("set-upload-limit", `,"sourceConnectionId":"missing_receiver"`, "request-failed")
 }
 
 func TestRemoteStopShortcutRequiresAnOwnedShare(t *testing.T) {

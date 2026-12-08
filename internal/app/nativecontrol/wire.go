@@ -73,6 +73,14 @@ type startShareRequest struct {
 	Codec                    string                       `json:"codec"`
 	PreferEncodingQuality    bool                         `json:"preferEncodingQuality,omitempty"`
 	SingleOutput             bool                         `json:"singleOutput,omitempty"`
+	MaxVideoBitratePerEdge   *uint32                      `json:"maxVideoBitratePerEdge,omitempty"`
+}
+
+type setUploadLimitRequest struct {
+	requestEnvelope
+	ShareID                string  `json:"shareId"`
+	SourceConnectionID     string  `json:"sourceConnectionId,omitempty"`
+	MaxVideoBitratePerEdge *uint32 `json:"maxVideoBitratePerEdge,omitempty"`
 }
 
 type microphoneRequest struct {
@@ -181,14 +189,15 @@ type iceServer struct {
 }
 
 type prepareEdgeRequest struct {
-	Version            int         `json:"version"`
-	ID                 string      `json:"id"`
-	Type               string      `json:"type"`
-	ShareID            string      `json:"shareId"`
-	ConnectionID       string      `json:"connectionId"`
-	SourceConnectionID string      `json:"sourceConnectionId,omitempty"`
-	ICEServers         []iceServer `json:"iceServers"`
-	Punched            bool        `json:"punched,omitempty"`
+	Version                int         `json:"version"`
+	ID                     string      `json:"id"`
+	Type                   string      `json:"type"`
+	ShareID                string      `json:"shareId"`
+	ConnectionID           string      `json:"connectionId"`
+	SourceConnectionID     string      `json:"sourceConnectionId,omitempty"`
+	ICEServers             []iceServer `json:"iceServers"`
+	Punched                bool        `json:"punched,omitempty"`
+	MaxVideoBitratePerEdge *uint32     `json:"maxVideoBitratePerEdge,omitempty"`
 }
 
 type prepareLocalEdgeRequest struct {
@@ -202,16 +211,17 @@ type prepareLocalEdgeRequest struct {
 }
 
 type receiveOfferRequest struct {
-	Version       int         `json:"version"`
-	ID            string      `json:"id"`
-	Type          string      `json:"type"`
-	ShareID       string      `json:"shareId"`
-	ConnectionID  string      `json:"connectionId"`
-	EdgeCapacity  int         `json:"edgeCapacity"`
-	ICEServers    []iceServer `json:"iceServers"`
-	SDP           string      `json:"sdp"`
-	ReuseReceiver bool        `json:"reuseReceiver,omitempty"`
-	Punched       bool        `json:"punched,omitempty"`
+	Version                int         `json:"version"`
+	ID                     string      `json:"id"`
+	Type                   string      `json:"type"`
+	ShareID                string      `json:"shareId"`
+	ConnectionID           string      `json:"connectionId"`
+	EdgeCapacity           int         `json:"edgeCapacity"`
+	ICEServers             []iceServer `json:"iceServers"`
+	SDP                    string      `json:"sdp"`
+	ReuseReceiver          bool        `json:"reuseReceiver,omitempty"`
+	Punched                bool        `json:"punched,omitempty"`
+	MaxVideoBitratePerEdge *uint32     `json:"maxVideoBitratePerEdge,omitempty"`
 }
 
 type receiveCandidateRequest struct {
@@ -348,8 +358,9 @@ type prepareAgoraPublicationRequest struct {
 			Salt   string `json:"salt"`
 		} `json:"encryption"`
 	} `json:"agora"`
-	MaxBitrate uint32 `json:"maxBitrate"`
-	Paused     *bool  `json:"paused"`
+	MaxBitrate             uint32  `json:"maxBitrate"`
+	Paused                 *bool   `json:"paused"`
+	MaxVideoBitratePerEdge *uint32 `json:"maxVideoBitratePerEdge,omitempty"`
 }
 
 type renewAgoraTokenRequest struct {
@@ -379,7 +390,8 @@ type agoraPublicationStatsEvent struct {
 
 type preparePublicationRequest struct {
 	publicationIdentity
-	ICEServers []iceServer `json:"iceServers"`
+	ICEServers             []iceServer `json:"iceServers"`
+	MaxVideoBitratePerEdge *uint32     `json:"maxVideoBitratePerEdge,omitempty"`
 }
 
 type publicationAnswerRequest struct {

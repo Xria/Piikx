@@ -12,12 +12,18 @@ type publicationKey struct {
 	generation, connectionID string
 }
 
-func (session *Session) PreparePublication(generation, connectionID string, servers []webrtc.ICEServer) (webrtc.SessionDescription, mediaedge.PublicationMedia, error) {
+func (session *Session) PreparePublication(generation, connectionID string, servers []webrtc.ICEServer, maxVideoBitratePerEdge *uint32) (webrtc.SessionDescription, mediaedge.PublicationMedia, error) {
 	session.mu.Lock()
 	key := publicationKey{generation: generation, connectionID: connectionID}
 	if session.closed || len(session.publications) >= 2 || session.publications[key] != nil || session.source == nil {
 		session.mu.Unlock()
 		return webrtc.SessionDescription{}, mediaedge.PublicationMedia{}, errors.New("native publication is unavailable")
+	}
+	if maxVideoBitratePerEdge != nil {
+		if err := session.setUploadLimitLocked(*maxVideoBitratePerEdge); err != nil {
+			session.mu.Unlock()
+			return webrtc.SessionDescription{}, mediaedge.PublicationMedia{}, err
+		}
 	}
 	source, audio := session.source, session.audioSource
 	session.mu.Unlock()

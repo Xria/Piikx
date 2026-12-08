@@ -106,7 +106,7 @@ func (source *Source) configureRelayFormats() error {
 			}
 		}
 	}
-	return nil
+	return source.updateLayerCeilingsLocked(false)
 }
 
 func (source *Source) relayPlan() relayPlan {

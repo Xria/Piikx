@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TNTcraftHIM/Piik/internal/app/nativecapture"
 	"github.com/TNTcraftHIM/Piik/internal/media/forwarding"
 	"github.com/TNTcraftHIM/Piik/internal/media/forwarding/forwardingtest"
 	"github.com/livekit/livekit-server/pkg/sfu"
@@ -34,6 +35,38 @@ func TestReceiverStopsNACKAfterRTXRepair(t *testing.T) {
 		t.Cleanup(func() { _ = receiver.Close() })
 		return receiver.connection, func() *forwarding.Source { return receiver.source.media.Source }
 	})
+}
+
+func TestIngressCapDoesNotStartLowerDerivation(t *testing.T) {
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	engine, err := NewEngine(EngineOptions{BindAddress: "127.0.0.1:0", IncludeLoopback: true, InitialBitrate: 20_000_000})
+	check(err)
+	defer engine.Close()
+	source, err := engine.newSource("vp8", 2, 2, &RelayOptions{}, nil)
+	check(err)
+	defer source.Close()
+	check(source.SetRelayProfile(nativecapture.VideoProfile{Width: 1920, Height: 1080, Framerate: 30, Bitrate: 20_000_000, Preference: "balanced"}))
+	check(source.SetFormat(1, 1920, 1080))
+	edge, peer, _ := connectedReceiver(t, engine, source, "capped-ingress")
+	defer peer.Close()
+	output := edge.transport.Output
+	output.SetReceiver(groupMeasuredReceiver{output.Receiver()})
+	output.UpTrackMaxTemporalLayerSeenChange(0)
+	edge.transport.OnTransportCCFeedback(nil, &rtcp.TransportLayerCC{})
+	check(source.SetUploadLimit(12_000_000))
+	output.Reconcile()
+	if state := output.State(); state.Target != 1 || source.relayPlan().wanted {
+		t.Fatalf("warm ingress was assigned derivation after cap reduction: %+v", state)
+	}
+	check(edge.SetTargetLayer(0))
+	if !source.relayPlan().wanted {
+		t.Fatal("an explicitly requested lower output no longer starts derivation")
+	}
 }
 
 func TestOfferSendsCodecDistinguishesBundledAndRejectedMedia(t *testing.T) {
@@ -562,6 +595,13 @@ func testReceiverForwarding(t *testing.T, codec string) {
 	t.Cleanup(func() { _ = downstream.Close() })
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err = nativeReceiver.Source().SetUploadLimit(2_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if state := downstream.transport.Output.State(); state.VideoBudget != 2_000_000 ||
+		nativeReceiver.Source().media.TrackInfo().Layers[0].Bitrate != 2_000_000 {
+		t.Fatalf("received source did not publish its cap to the remote edge: %+v", state)
 	}
 	want := &rtp.Packet{
 		Header: rtp.Header{

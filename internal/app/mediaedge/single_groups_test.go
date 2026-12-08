@@ -7,7 +7,51 @@ import (
 
 	"github.com/TNTcraftHIM/Piik/internal/media/encoded"
 	"github.com/livekit/livekit-server/pkg/sfu"
+	"github.com/livekit/livekit-server/pkg/sfu/bwe"
+	"github.com/pion/rtcp"
 )
+
+func TestCappedSingleOriginalSharesEncoderUntilCongestion(t *testing.T) {
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	engine, err := NewEngine(EngineOptions{BindAddress: "127.0.0.1:0", IncludeLoopback: true, InitialBitrate: 20_000_000})
+	check(err)
+	defer engine.Close()
+	source, err := engine.NewSource("vp8", 3, 1, nil)
+	check(err)
+	defer source.Close()
+	check(source.ConfigureOutputs([]uint32{20_000_000, 20_000_000}))
+	check(source.SetUploadLimit(16_000_000))
+	cap := uint32(12_000_000)
+	first, err := engine.NewEdge(source, EdgeOptions{ConnectionID: "with-initial-cap", MaxVideoBitratePerEdge: &cap})
+	check(err)
+	if state := first.transport.Output.State(); state.VideoBudget != int64(cap) {
+		t.Fatalf("prepared edge did not start capped: %+v", state)
+	}
+	peer := newReceiver(t)
+	defer peer.Close()
+	connectEdgeToReceiver(t, first, peer)
+	second, peer2, _ := connectedReceiver(t, engine, source, "inherit-cap")
+	defer peer2.Close()
+	plan, err := source.BeginFrame(time.Second)
+	check(err)
+	if !slices.Equal(plan.Active, []bool{true, false}) || plan.Bitrates[0] != cap ||
+		source.memberships[first.transport] != source.memberships[second.transport] {
+		t.Fatalf("two equally capped edges did not share slot 0: %+v", plan)
+	}
+	second.transport.OnCongestionStateChange(bwe.CongestionStateEarlyWarning, bwe.CongestionStateCongested, 6_000_000)
+	second.transport.OnTransportCCFeedback(nil, &rtcp.TransportLayerCC{})
+	plan, err = source.BeginFrame(2 * time.Second)
+	check(err)
+	if !slices.Equal(plan.Active, []bool{true, true}) || !slices.Equal(plan.Bitrates, []uint32{cap, 6_000_000}) ||
+		source.memberships[first.transport].slot != 0 || source.memberships[second.transport].slot != 1 {
+		t.Fatalf("actual congestion did not isolate the slower edge: %+v", plan)
+	}
+}
 
 // One-to-one quality: a single original that a slower consumer can leave for
 // one additional original-size encode, never more than two encoders in total.

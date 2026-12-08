@@ -57,6 +57,9 @@ type Source struct {
 	inputAt          time.Time
 	hasInput         bool
 
+	effectiveVideoCap  uint32
+	uploadHighDisabled bool
+
 	mu               sync.Mutex
 	writeMu          sync.Mutex
 	edges            map[*Edge]bool
@@ -116,7 +119,11 @@ func (source *Source) SetRelayProfile(profile nativecapture.VideoProfile) error 
 		defer source.writeMu.Unlock()
 		return source.configureRelayFormats()
 	}
-	return nil
+	source.writeMu.Lock()
+	defer source.writeMu.Unlock()
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	return source.updateLayerCeilingsLocked(false)
 }
 
 // BeginFrame runs once before outputs for an actual source input. Unconnected
@@ -211,7 +218,7 @@ func (source *Source) beginFrame(timestamp time.Duration, at time.Time) (OutputP
 	if len(source.formats) == 1 && len(plan.Bitrates) == 1 && plan.Bitrates[0] > 0 && remoteDemand {
 		// One shared rendition follows the largest child demand. Local preview
 		// does not hold it at the ceiling or reduce a healthy child's quality.
-		plan.Bitrates[0] = uint32(max(1000, min(source.media.CodecBudget(0, sharedBudget), int64(plan.Bitrates[0]))))
+		plan.Bitrates[0] = uint32(max(1000, min(source.media.CodecBudget(0, sharedBudget), int64(source.effectiveLayerBitrate(0)))))
 	}
 	return plan, nil
 }
@@ -252,7 +259,7 @@ func (source *Source) ConfigureOutputs(ceilings []uint32) error {
 			}
 		}
 	}
-	return nil
+	return source.updateLayerCeilingsLocked(false)
 }
 
 // MarkLayerUnavailable commits output failure without closing transports. The
@@ -670,6 +677,9 @@ func (source *Source) attach(edge *Edge, local bool) error {
 		edge.transport.Output.SetMaxSpatialLayer(int32(highest))
 	}
 	source.edges[edge] = local
+	if !local {
+		edge.transport.SetCap(int64(source.effectiveVideoCap))
+	}
 	return nil
 }
 

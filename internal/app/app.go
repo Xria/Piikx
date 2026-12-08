@@ -153,6 +153,7 @@ func Run(ctx context.Context, options Options) (returnedErr error) {
 		}
 	}
 	nativeMedia := discoverNativeMedia(ctx, options.CaptureProcess, options.AgoraProcess)
+	nativeMedia.capabilities.UploadBitrateLimit = true
 	input, inputErr := remoteinput.New(ctx, nativeMedia.capture.RemoteInput)
 	if inputErr != nil {
 		slog.Warn("Remote control is unavailable", "reason", inputErr)

@@ -86,6 +86,10 @@ type Options struct {
 	PortMapping      bool
 	RemoteInput      *remoteinput.Manager
 	Events           func(context.Context, Event)
+
+	MaxVideoBitratePerEdge uint32
+	// OnStarting exposes the Host before its video reader can install a source.
+	OnStarting func(*Session) error
 }
 
 type Session struct {
@@ -129,6 +133,8 @@ type Session struct {
 	paused       bool
 	closed       bool
 	remoteInput  *remoteinput.Session
+
+	uploadLimit uint32
 }
 
 func Start(parent context.Context, options Options) (*Session, error) {
@@ -187,6 +193,15 @@ func Start(parent context.Context, options Options) (*Session, error) {
 		audioChanged:   make(chan struct{}, 1),
 		captureChanged: make(chan struct{}, 1),
 		remoteInput:    options.RemoteInput.NewSession(),
+
+		uploadLimit: options.MaxVideoBitratePerEdge,
+	}
+	if options.OnStarting != nil {
+		if err := options.OnStarting(session); err != nil {
+			cancel()
+			session.retire()
+			return nil, err
+		}
 	}
 	session.syncRemoteInputSource(nil)
 	// Drain video while the optional audio process initializes. Otherwise a full
@@ -337,8 +352,9 @@ func (session *Session) PrepareEdge(
 	connectionID string,
 	iceServers []webrtc.ICEServer,
 	punched bool,
+	maxVideoBitratePerEdge *uint32,
 ) (webrtc.SessionDescription, error) {
-	return session.prepareEdge(connectionID, iceServers, "", punched)
+	return session.prepareEdge(connectionID, iceServers, "", punched, maxVideoBitratePerEdge)
 }
 
 func (session *Session) PrepareLocalEdge(
@@ -352,7 +368,7 @@ func (session *Session) PrepareLocalEdge(
 		}
 		return edge.CreateLocalOffer(session.ctx, offerID, true)
 	}
-	return session.prepareEdge(connectionID, nil, offerID, false)
+	return session.prepareEdge(connectionID, nil, offerID, false, nil)
 }
 
 func (session *Session) prepareEdge(
@@ -360,11 +376,18 @@ func (session *Session) prepareEdge(
 	iceServers []webrtc.ICEServer,
 	localOfferID string,
 	punched bool,
+	maxVideoBitratePerEdge *uint32,
 ) (webrtc.SessionDescription, error) {
 	session.mu.Lock()
 	if session.closed || session.edges[connectionID] != nil {
 		session.mu.Unlock()
 		return webrtc.SessionDescription{}, errors.New("native media edge is unavailable")
+	}
+	if maxVideoBitratePerEdge != nil {
+		if err := session.setUploadLimitLocked(*maxVideoBitratePerEdge); err != nil {
+			session.mu.Unlock()
+			return webrtc.SessionDescription{}, err
+		}
 	}
 	session.mu.Unlock()
 	var edge *mediaedge.Edge
@@ -474,6 +497,30 @@ func (session *Session) SetPaused(paused bool) {
 	if !paused {
 		source.RequestRecoveryFrame()
 	}
+}
+
+func (session *Session) SetUploadLimit(cap uint32) error {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	return session.setUploadLimitLocked(cap)
+}
+
+// Keep source installation and cap application serialized under session.mu.
+// Source recovery and delivery callbacks reach the Host after source locks are released.
+func (session *Session) setUploadLimitLocked(cap uint32) error {
+	if session.closed || session.ctx.Err() != nil {
+		return errors.New("native share is unavailable")
+	}
+	if cap != 0 && cap < 1000 {
+		return errors.New("native video upload cap is invalid")
+	}
+	if session.source != nil {
+		if err := session.source.SetUploadLimit(cap); err != nil {
+			return err
+		}
+	}
+	session.uploadLimit = cap
+	return nil
 }
 
 func (session *Session) UpdateProfile(profile QualityProfile) error {
@@ -1151,6 +1198,11 @@ func (session *Session) runVideo() error {
 						return fail(sourceErr)
 					}
 					if sourceErr = configureCaptureOutputs(source, status.Outputs); sourceErr != nil {
+						session.mu.Unlock()
+						_ = source.Close()
+						return fail(sourceErr)
+					}
+					if sourceErr = source.SetUploadLimit(session.uploadLimit); sourceErr != nil {
 						session.mu.Unlock()
 						_ = source.Close()
 						return fail(sourceErr)

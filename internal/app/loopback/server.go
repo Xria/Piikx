@@ -91,6 +91,7 @@ type NativeMediaCapabilities struct {
 	MaxVideoBitrate              int                        `json:"maxVideoBitrate,omitempty"`
 	MaxAudioBitrate              int                        `json:"maxAudioBitrate,omitempty"`
 	ReceiverReuse                bool                       `json:"receiverReuse,omitempty"`
+	UploadBitrateLimit           bool                       `json:"uploadBitrateLimit,omitempty"`
 	MaxRelayChildren             int                        `json:"maxRelayChildren,omitempty"`
 	RemoteInput                  bool                       `json:"remoteInput,omitempty"`
 	RemoteStopShortcut           bool                       `json:"remoteStopShortcut,omitempty"`

@@ -95,6 +95,7 @@ func Start(platform Platform, lanAddress string, codecCapabilities string, dataD
 		slog.Debug("mobile microphone enumeration failed", "error", microphoneErr)
 	}
 	mediaCapabilities := catalog.mediaCapabilities()
+	mediaCapabilities.UploadBitrateLimit = true
 	mediaCapabilities.Microphone = capabilities.Microphone
 	mediaCapabilities.SourceCancellation = true
 	mediaCapabilities.CaptureFailureDetails = true

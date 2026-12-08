@@ -168,7 +168,7 @@ func TestEdgeReplacementFencesNativeControl(t *testing.T) {
 			}
 		}}
 	const connectionID = "connection_12345678"
-	if _, err = session.PrepareEdge(connectionID, nil, false); err != nil {
+	if _, err = session.PrepareEdge(connectionID, nil, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	old := session.edge(connectionID)
@@ -194,7 +194,7 @@ func TestEdgeReplacementFencesNativeControl(t *testing.T) {
 		}
 	}
 	session.CloseEdge(connectionID)
-	if _, err = session.PrepareEdge(connectionID, nil, false); err != nil {
+	if _, err = session.PrepareEdge(connectionID, nil, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	defer session.CloseEdge(connectionID)

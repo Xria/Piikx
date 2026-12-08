@@ -132,10 +132,11 @@ func (consumer *AgoraConsumer) Media() PublicationMedia {
 		}
 		width, height = source.agoraDimensions(slot)
 	}
+	ceiling := consumer.effectiveCeiling()
 	source.writeMu.Unlock()
 	return PublicationMedia{
 		Codec: "h264", Audio: consumer.audio != nil, AudioBitrate: consumer.audio.configuredBitrate(),
-		Layers: []PublicationLayer{{Width: width, Height: height, Bitrate: consumer.ceiling.Load()}},
+		Layers: []PublicationLayer{{Width: width, Height: height, Bitrate: ceiling}},
 	}
 }
 
@@ -166,11 +167,16 @@ func (consumer *AgoraConsumer) close() bool {
 }
 
 func (consumer *AgoraConsumer) budget() (uint32, bool) {
-	ceiling := consumer.ceiling.Load()
+	ceiling := consumer.effectiveCeiling()
 	if target := consumer.target.Load(); target != 0 {
 		return min(uint32(target-1), ceiling), true
 	}
 	return ceiling, false
+}
+
+// The source write lock also protects the ceiling used for layer selection.
+func (consumer *AgoraConsumer) effectiveCeiling() uint32 {
+	return limitedBitrate(consumer.ceiling.Load(), consumer.source.effectiveVideoCap)
 }
 
 func (consumer *AgoraConsumer) prefersOriginal(budget uint32, observed bool) bool {
@@ -185,7 +191,8 @@ func (consumer *AgoraConsumer) prefersOriginal(budget uint32, observed bool) boo
 	if observed && consumer.wantOriginal {
 		threshold = 85
 	}
-	return uint64(budget) >= uint64(source.outputBitrates[1])*threshold/100
+	ceiling := source.effectiveLayerBitrate(1)
+	return ceiling > 0 && uint64(budget) >= uint64(ceiling)*threshold/100
 }
 
 func (consumer *AgoraConsumer) demand(ceiling uint32) outputDemand {

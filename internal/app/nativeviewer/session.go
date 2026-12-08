@@ -102,6 +102,14 @@ func Start(parent context.Context, options Options) (*Session, error) {
 
 func (session *Session) ShareID() string { return session.shareID }
 
+func (session *Session) SetUploadLimit(sourceConnectionID string, cap uint32) error {
+	receiver := session.receiver(sourceConnectionID)
+	if receiver == nil {
+		return errors.New("native Viewer source does not exist")
+	}
+	return receiver.Source().SetUploadLimit(cap)
+}
+
 // UpdateProfile records the Host ceiling; receiving alone never starts derivation.
 func (session *Session) UpdateProfile(profile nativecapture.VideoProfile) error {
 	if !profile.Valid() {
@@ -137,6 +145,7 @@ func (session *Session) AcceptOffer(
 	iceServers []webrtc.ICEServer,
 	reuse bool,
 	punched bool,
+	maxVideoBitratePerEdge *uint32,
 ) (OfferResult, error) {
 	if connectionID == "" || len(connectionID) > 256 {
 		return OfferResult{}, errors.New("native Viewer receiver identity is invalid")
@@ -158,6 +167,11 @@ func (session *Session) AcceptOffer(
 			return OfferResult{}, err
 		}
 		if reused {
+			if maxVideoBitratePerEdge != nil {
+				if err = receiver.Source().SetUploadLimit(*maxVideoBitratePerEdge); err != nil {
+					return OfferResult{}, err
+				}
+			}
 			return OfferResult{Answer: answer, Audio: receiver.HasAudio(), Codec: receiver.Codec(), Reused: true}, nil
 		}
 	}
@@ -232,6 +246,13 @@ func (session *Session) AcceptOffer(
 			return OfferResult{}, err
 		}
 	}
+	if maxVideoBitratePerEdge != nil {
+		if err = receiver.Source().SetUploadLimit(*maxVideoBitratePerEdge); err != nil {
+			session.mu.Unlock()
+			_ = receiver.Close()
+			return OfferResult{}, err
+		}
+	}
 	session.receivers[connectionID] = receiver
 	session.mu.Unlock()
 	return OfferResult{Answer: answer, Audio: receiver.HasAudio(), Codec: receiver.Codec()}, nil
@@ -263,7 +284,7 @@ func (session *Session) PrepareLocalEdge(
 		}
 		return current.edge.CreateLocalOffer(session.ctx, offerID, true)
 	}
-	return session.prepareEdge(sourceConnectionID, connectionID, nil, offerID, false)
+	return session.prepareEdge(sourceConnectionID, connectionID, nil, offerID, false, nil)
 }
 
 func (session *Session) PrepareEdge(
@@ -271,8 +292,9 @@ func (session *Session) PrepareEdge(
 	connectionID string,
 	iceServers []webrtc.ICEServer,
 	punched bool,
+	maxVideoBitratePerEdge *uint32,
 ) (webrtc.SessionDescription, error) {
-	return session.prepareEdge(sourceConnectionID, connectionID, iceServers, "", punched)
+	return session.prepareEdge(sourceConnectionID, connectionID, iceServers, "", punched, maxVideoBitratePerEdge)
 }
 
 func (session *Session) prepareEdge(
@@ -281,6 +303,7 @@ func (session *Session) prepareEdge(
 	iceServers []webrtc.ICEServer,
 	localOfferID string,
 	punched bool,
+	maxVideoBitratePerEdge *uint32,
 ) (webrtc.SessionDescription, error) {
 	local := localOfferID != ""
 	receiver := session.receiver(sourceConnectionID)
@@ -298,11 +321,12 @@ func (session *Session) prepareEdge(
 	}
 	session.mu.Unlock()
 	edge, err := session.engine.NewEdge(receiver.Source(), mediaedge.EdgeOptions{
-		ConnectionID: connectionID,
-		ICEServers:   iceServers,
-		Audio:        receiver.AudioSource(),
-		Local:        local,
-		Punched:      punched,
+		ConnectionID:           connectionID,
+		ICEServers:             iceServers,
+		Audio:                  receiver.AudioSource(),
+		Local:                  local,
+		Punched:                punched,
+		MaxVideoBitratePerEdge: maxVideoBitratePerEdge,
 		Events: mediaedge.EdgeEvents{
 			LocalCandidate: func(candidate *webrtc.ICECandidateInit) {
 				session.emit(Event{

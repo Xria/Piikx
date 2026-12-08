@@ -17,6 +17,7 @@ type AgoraPublicationConfig struct {
 	AppID, Channel, Token, EncryptionSecret, EncryptionSalt string
 	UID, MaxBitrate                                         uint32
 	Paused                                                  bool
+	MaxVideoBitratePerEdge                                  *uint32
 }
 
 type AgoraStatsSample struct {
@@ -63,7 +64,6 @@ type agoraPublication struct {
 
 	mu                sync.Mutex
 	proc              nativeagora.Session
-	maxBitrate        uint32
 	paused, published bool
 }
 
@@ -86,10 +86,15 @@ func (session *Session) BeginAgoraPublication(ctx context.Context, generation, c
 		session.agoras[key] != nil || session.agoraPending[key] != nil || len(session.agoras)+len(session.agoraPending) >= 2 {
 		return nil, errors.New("native Agora publication is unavailable")
 	}
+	if cfg.MaxVideoBitratePerEdge != nil {
+		if err := session.setUploadLimitLocked(*cfg.MaxVideoBitratePerEdge); err != nil {
+			return nil, err
+		}
+	}
 	joinCtx, cancel := context.WithCancel(ctx)
 	stopCancel := context.AfterFunc(session.ctx, cancel)
 	p := &agoraPublication{session: session, key: key, start: time.Now(), cancel: cancel, prepareDone: make(chan struct{}),
-		maxBitrate: cfg.MaxBitrate, paused: cfg.Paused, published: true}
+		paused: cfg.Paused, published: true}
 	if session.agoraPending == nil {
 		session.agoraPending = make(map[publicationKey]*agoraPublication)
 	}
@@ -130,7 +135,7 @@ func (session *Session) BeginAgoraPublication(ctx context.Context, generation, c
 		config := nativeagora.StartConfig{
 			AppID: cfg.AppID, Channel: cfg.Channel, UID: cfg.UID, Token: cfg.Token,
 			EncryptionSecret: cfg.EncryptionSecret, EncryptionSalt: cfg.EncryptionSalt,
-			TargetBitrateKbps: nativeagora.ClampTargetBitrateKbps(int(cfg.MaxBitrate / 1000)),
+			TargetBitrateKbps: nativeagora.ClampTargetBitrateKbps(int(media.Layers[0].Bitrate / 1000)),
 			Width:             media.Layers[0].Width, Height: media.Layers[0].Height, FPS: fps,
 			Audio: audio != nil, AudioBitrate: media.AudioBitrate, Paused: cfg.Paused,
 		}
@@ -301,9 +306,6 @@ func (p *agoraPublication) onStats(stats nativeagora.StatsEvent, droppedVideo, d
 	p.session.mu.Lock()
 	profile := p.session.profileLevelID
 	p.session.mu.Unlock()
-	p.mu.Lock()
-	requested := p.maxBitrate
-	p.mu.Unlock()
 	media := p.consumer.Media()
 	rtt := stats.GatewayRtt
 	if rtt <= 0 {
@@ -311,7 +313,7 @@ func (p *agoraPublication) onStats(stats nativeagora.StatsEvent, droppedVideo, d
 	}
 	sample := AgoraStatsSample{
 		SampleTimestampMs: time.Now().UnixMilli(), SampleWindowMs: stats.WindowMs,
-		RequestedBitrate: requested, TargetSendBitrate: stats.TargetBitrateBps,
+		RequestedBitrate: media.Layers[0].Bitrate, TargetSendBitrate: stats.TargetBitrateBps,
 		SendBitrate: float64(stats.TxVideoKBitRate) * 1000, AudioSendBitrate: float64(stats.TxAudioKBitRate) * 1000,
 		PushedBitrate: stats.PushedVideoKbps * 1000, SendFrameRate: stats.PushedFPS,
 		PushedVideoFrames: stats.PushedVideoFrames, PushVideoFailures: stats.PushVideoFailures,
@@ -389,8 +391,9 @@ func (p *agoraPublication) update(maxBitrate *uint32, paused, published *bool) e
 		p.paused, p.published = nextPaused, nextPublished
 	}
 	if maxBitrate != nil {
-		p.maxBitrate = max(1000, *maxBitrate)
-		p.consumer.SetCeiling(p.maxBitrate)
+		// The external encoded sender takes SenderOptions before joining.
+		// Live changes reach its input via the shared encoder's output plan.
+		p.consumer.SetCeiling(*maxBitrate)
 	}
 	return nil
 }

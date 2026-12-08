@@ -134,7 +134,7 @@ func TestAgoraControlLifecycle(t *testing.T) {
 	allowJoin := make(chan struct{})
 	session.SetAgoraProcess("fixture")
 	session.agoraLauncher = func(ctx context.Context, path string, config nativeagora.StartConfig, handlers nativeagora.Handlers) (nativeagora.Session, error) {
-		if path != "fixture" || config.Token != "fixture-credential-one" || config.TargetBitrateKbps != 6500 {
+		if path != "fixture" || config.Token != "fixture-credential-one" || config.TargetBitrateKbps != 5000 {
 			t.Error("helper launch parameters did not match")
 		}
 		entered <- handlers
@@ -166,7 +166,7 @@ func TestAgoraControlLifecycle(t *testing.T) {
 		}
 		return value
 	}
-	if immediate := handle("prepare-agora-publication", agoraConfig); immediate != nil {
+	if immediate := handle("prepare-agora-publication", agoraConfig+`,"maxVideoBitratePerEdge":5000000`); immediate != nil {
 		t.Fatalf("Agora join responded synchronously: %T", immediate)
 	}
 	handlers := receiveAgoraControl(t, entered)
@@ -177,7 +177,7 @@ func TestAgoraControlLifecycle(t *testing.T) {
 	close(allowJoin)
 	ready, ok := deliveredControlValue(receiveAgoraControl(t, session.Events())).(publicationResponse)
 	if !ok || ready.Type != "agora-publication-ready" || ready.Media.Codec != "h264" ||
-		len(ready.Media.Layers) != 1 || ready.Media.Layers[0].Width != 1920 {
+		len(ready.Media.Layers) != 1 || ready.Media.Layers[0].Width != 1920 || ready.Media.Layers[0].Bitrate != 5_000_000 {
 		t.Fatalf("invalid ready response: %+v", ready)
 	}
 	ack, ok := handle("renew-agora-token", `,"token":"fixture-credential-two"`).(responseEnvelope)
@@ -188,6 +188,14 @@ func TestAgoraControlLifecycle(t *testing.T) {
 	if !ok || updated.Type != "agora-publication-updated" || len(updated.Media.Layers) != 1 ||
 		updated.Media.Layers[0].Bitrate != 4_000_000 || fake.state != [2]bool{true, false} {
 		t.Fatal("update did not apply to helper and media")
+	}
+	setLimit := []byte(`{"version":10,"id":"request_limit","type":"set-upload-limit","shareId":"share_agora","maxVideoBitratePerEdge":3000000}`)
+	if result, err := session.Handle(t.Context(), setLimit); err != nil || result.(responseEnvelope).Type != "upload-limit-set" {
+		t.Fatalf("Agora source rejected upload limit: %v, %v", result, err)
+	}
+	updated, ok = handle("update-agora-publication", `,"maxBitrate":6000000`).(publicationResponse)
+	if !ok || updated.Media.Layers[0].Bitrate != 3_000_000 || fake.state != [2]bool{true, false} {
+		t.Fatal("bitrate-only update escaped the cap or changed publish state")
 	}
 
 	handlers.OnState(nativeagora.StateEvent{State: "reconnecting", Reason: 2, ErrorCode: 3, Stage: "connection"})

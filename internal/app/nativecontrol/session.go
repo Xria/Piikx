@@ -58,14 +58,16 @@ type Session struct {
 	events         chan any
 	viewerEvents   chan nativeviewer.Event
 
-	mu          sync.Mutex
-	host        *nativehost.Session
-	viewer      *nativeviewer.Session
-	closed      bool
-	updateDone  chan struct{}
-	punchDone   chan struct{}
-	startID     string
-	startCancel context.CancelFunc
+	mu               sync.Mutex
+	host             *nativehost.Session
+	viewer           *nativeviewer.Session
+	closed           bool
+	updateDone       chan struct{}
+	punchDone        chan struct{}
+	startID          string
+	startCancel      context.CancelFunc
+	startingHost     *nativehost.Session
+	startUploadLimit uint32
 }
 
 type outboundMediaSession interface {
@@ -252,7 +254,7 @@ func (session *Session) Handle(ctx context.Context, payload []byte) (result any,
 		if err := decodeStrict(payload, &request); err != nil ||
 			request.Type != envelope.Type ||
 			!identityPattern.MatchString(request.ShareID) ||
-			!request.Source.Valid() ||
+			!request.Source.Valid() || !validUploadLimit(request.MaxVideoBitratePerEdge) ||
 			request.EdgeCapacity < 1 || request.EdgeCapacity > maxEdgeCapacity ||
 			(request.Codec != "auto" && request.Codec != "h264" && request.Codec != "vp8") {
 			return nil, protocolViolation("native start-share request is invalid")
@@ -273,6 +275,23 @@ func (session *Session) Handle(ctx context.Context, payload []byte) (result any,
 		result = session.beginShare(ctx, envelope, request, complete)
 		asynchronous = result == nil
 		return result, nil
+	case "set-upload-limit":
+		var request setUploadLimitRequest
+		if err := decodeStrict(payload, &request); err != nil || !validIdentities(request.ShareID) ||
+			(request.SourceConnectionID != "" && !validIdentities(request.SourceConnectionID)) ||
+			!validUploadLimit(request.MaxVideoBitratePerEdge) {
+			return nil, protocolViolation("native upload limit request is invalid")
+		}
+		var err error
+		cap := uploadLimitValue(request.MaxVideoBitratePerEdge)
+		if request.SourceConnectionID == "" {
+			err = session.setHostUploadLimit(request.ShareID, cap)
+		} else if viewer := session.currentViewer(request.ShareID); viewer != nil {
+			err = viewer.SetUploadLimit(request.SourceConnectionID, cap)
+		} else {
+			err = errors.New("native media source does not exist")
+		}
+		return response(envelope, "upload-limit-set"), err
 	case "set-remote-input-peers":
 		var request remoteInputPeersRequest
 		if err := decodeStrict(payload, &request); err != nil || !validIdentities(request.ShareID) || len(request.Peers) > 20 {
@@ -464,7 +483,8 @@ func (session *Session) Handle(ctx context.Context, payload []byte) (result any,
 		var request prepareEdgeRequest
 		if err := decodeStrict(payload, &request); err != nil ||
 			request.Type != envelope.Type ||
-			!validIdentities(request.ShareID, request.ConnectionID) {
+			!validIdentities(request.ShareID, request.ConnectionID) ||
+			!validUploadLimit(request.MaxVideoBitratePerEdge) {
 			return nil, protocolViolation("native prepare-edge request is invalid")
 		}
 		return session.prepareEdge(envelope, request)
@@ -480,7 +500,7 @@ func (session *Session) Handle(ctx context.Context, payload []byte) (result any,
 		var request receiveOfferRequest
 		if err := decodeStrict(payload, &request); err != nil ||
 			request.Type != envelope.Type ||
-			!validIdentities(request.ShareID, request.ConnectionID) ||
+			!validIdentities(request.ShareID, request.ConnectionID) || !validUploadLimit(request.MaxVideoBitratePerEdge) ||
 			request.EdgeCapacity < 1 || request.EdgeCapacity > maxEdgeCapacity {
 			return nil, protocolViolation("native receive-offer request is invalid")
 		}
@@ -691,6 +711,7 @@ func (session *Session) beginShare(ctx context.Context, envelope requestEnvelope
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	session.updateDone, session.startID, session.startCancel = done, request.ShareID, cancel
+	session.startUploadLimit = uploadLimitValue(request.MaxVideoBitratePerEdge)
 	session.mu.Unlock()
 	go func() {
 		result, err := session.startShare(ctx, envelope, request, cancel)
@@ -701,6 +722,7 @@ func (session *Session) beginShare(ctx context.Context, envelope requestEnvelope
 		complete(result, err)
 		session.mu.Lock()
 		session.startID, session.startCancel = "", nil
+		session.startingHost, session.startUploadLimit = nil, 0
 		session.finishOperation(&session.updateDone, done, result)
 	}()
 	return nil
@@ -799,6 +821,20 @@ func (session *Session) startShare(
 		),
 		PeerInterface: session.peerInterface,
 		PortMapping:   session.portMapping,
+		OnStarting: func(host *nativehost.Session) error {
+			session.mu.Lock()
+			defer session.mu.Unlock()
+			if session.closed || ctx.Err() != nil {
+				return errors.New("native share is unavailable")
+			}
+			// Transfer the pending value before the video reader can create
+			// the source. The Host owns later updates during startup.
+			if err := host.SetUploadLimit(session.startUploadLimit); err != nil {
+				return err
+			}
+			session.startingHost, session.startUploadLimit = host, 0
+			return nil
+		},
 		Events: func(ctx context.Context, event nativehost.Event) {
 			var value any = eventMessage(event)
 			if event.Current != nil {
@@ -821,6 +857,7 @@ func (session *Session) startShare(
 		return nil, errors.New("native share is unavailable")
 	}
 	session.host = host
+	session.startingHost = nil
 	session.mu.Unlock()
 	codec := host.Codec()
 	slog.Debug("piik-client", "event", "native-profile-applied", "requestId", envelope.ID,
@@ -868,7 +905,7 @@ func (session *Session) prepareEdge(
 	}
 	var offer webrtc.SessionDescription
 	if host := session.current(request.ShareID); host != nil && request.SourceConnectionID == "" {
-		offer, err = host.PrepareEdge(request.ConnectionID, servers, request.Punched)
+		offer, err = host.PrepareEdge(request.ConnectionID, servers, request.Punched, request.MaxVideoBitratePerEdge)
 	} else if viewer := session.currentViewer(request.ShareID); viewer != nil &&
 		identityPattern.MatchString(request.SourceConnectionID) {
 		offer, err = viewer.PrepareEdge(
@@ -876,6 +913,7 @@ func (session *Session) prepareEdge(
 			request.ConnectionID,
 			servers,
 			request.Punched,
+			request.MaxVideoBitratePerEdge,
 		)
 	} else {
 		return nil, errors.New("native media source does not exist")
@@ -938,6 +976,7 @@ func (session *Session) receiveOffer(
 		servers,
 		request.ReuseReceiver,
 		request.Punched,
+		request.MaxVideoBitratePerEdge,
 	)
 	if err != nil {
 		return nil, err
@@ -987,6 +1026,28 @@ func (session *Session) current(shareID string) *nativehost.Session {
 		return nil
 	}
 	return session.host
+}
+
+func (session *Session) setHostUploadLimit(shareID string, cap uint32) error {
+	session.mu.Lock()
+	if session.closed {
+		session.mu.Unlock()
+		return errors.New("native share does not exist")
+	}
+	host := session.host
+	if host == nil && session.startCancel != nil && session.startID == shareID {
+		host = session.startingHost
+		if host == nil {
+			session.startUploadLimit = cap
+			session.mu.Unlock()
+			return nil
+		}
+	}
+	session.mu.Unlock()
+	if host == nil || host.ShareID() != shareID {
+		return errors.New("native share does not exist")
+	}
+	return host.SetUploadLimit(cap)
 }
 
 func (session *Session) ensureViewer(
@@ -1266,6 +1327,17 @@ func validIdentities(values ...string) bool {
 		}
 	}
 	return true
+}
+
+func validUploadLimit(cap *uint32) bool {
+	return cap == nil || *cap >= 1000
+}
+
+func uploadLimitValue(cap *uint32) uint32 {
+	if cap != nil {
+		return *cap
+	}
+	return 0
 }
 
 func captureTargetKey(target nativecapture.CaptureTarget) string {

@@ -127,13 +127,13 @@ func checkInputTransportOwner(t *testing.T, kind string) {
 	var setAnswer func(webrtc.SessionDescription) error
 	var localState func() webrtc.PeerConnectionState
 	if kind == "publication" {
-		offer, _, err = session.PreparePublication("input-generation", "input-edge", nil)
+		offer, _, err = session.PreparePublication("input-generation", "input-edge", nil, nil)
 		check(err)
 		publication, e := session.Publication("input-generation", "input-edge")
 		check(e)
 		setAnswer = publication.SetAnswer
 	} else {
-		offer, err = session.PrepareEdge("input-edge", nil, false)
+		offer, err = session.PrepareEdge("input-edge", nil, false, nil)
 		check(err)
 		localState = session.edge("input-edge").State
 		setAnswer = func(answer webrtc.SessionDescription) error { return session.SetAnswer("input-edge", answer, "") }

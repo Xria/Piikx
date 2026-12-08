@@ -9,6 +9,7 @@ import (
 	"github.com/TNTcraftHIM/Piik/internal/media/encoded"
 	"github.com/TNTcraftHIM/Piik/internal/media/forwarding"
 	"github.com/livekit/livekit-server/pkg/sfu"
+	"github.com/livekit/livekit-server/pkg/sfu/bwe"
 	"github.com/livekit/mediatransportutil"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
@@ -140,6 +141,88 @@ type groupLowOnlyReceiver struct{ sfu.TrackReceiver }
 
 func (receiver groupLowOnlyReceiver) GetLayeredBitrate() ([]int32, sfu.Bitrates) {
 	return []int32{0}, sfu.Bitrates{{100_000}}
+}
+
+type groupMeasuredReceiver struct{ sfu.TrackReceiver }
+
+func (groupMeasuredReceiver) RateControlled(layer int32) bool { return layer == 0 }
+
+func (groupMeasuredReceiver) GetLayeredBitrate() ([]int32, sfu.Bitrates) {
+	return []int32{0, 1}, sfu.Bitrates{{4_000_000}, {18_000_000}}
+}
+
+func TestLayeredUploadLimitPreservesOriginalAndSplitsPublication(t *testing.T) {
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	engine, err := NewEngine(EngineOptions{BindAddress: "127.0.0.1:0", IncludeLoopback: true, InitialBitrate: 20_000_000})
+	check(err)
+	defer engine.Close()
+	source, err := engine.NewSource("vp8", 3, 2, nil)
+	check(err)
+	defer source.Close()
+	check(source.SetFormat(0, 960, 540))
+	check(source.SetFormat(1, 1920, 1080))
+	check(source.ConfigureOutputs([]uint32{5_000_000, 20_000_000, 5_000_000}))
+	source.SetLowestLayerRateControlled(true)
+	_, err = source.planGroups(nil)
+	check(err)
+	group, err := source.newGroup(2)
+	check(err)
+
+	edge, peer, _ := connectedReceiver(t, engine, source, "upload-limit-original")
+	defer peer.Close()
+	output := edge.transport.Output
+	output.SetReceiver(groupMeasuredReceiver{output.Receiver()})
+	output.UpTrackMaxTemporalLayerSeenChange(0)
+	edge.transport.OnTransportCCFeedback(nil, &rtcp.TransportLayerCC{})
+	if state := output.State(); state.Target != 1 {
+		t.Fatalf("original fixture did not acquire slot 1: %+v", state)
+	}
+	check(source.SetUploadLimit(12_000_000))
+	output.UpTrackBitrateAvailabilityChange()
+	plan, err := source.BeginFrame(time.Second)
+	check(err)
+	wantOriginal := uint32(source.media.CodecBudget(1, 12_000_000))
+	if state := output.State(); state.Target != 1 || state.Prepare != 1 || edge.transport.BandwidthLimited() ||
+		!plan.Active[1] || plan.Bitrates[1] != wantOriginal || source.effectiveLayerBitrate(0) != 3_000_000 {
+		t.Fatalf("capped original did not survive the stale rate window: state=%+v plan=%+v", state, plan)
+	}
+	if info := group.media.TrackInfo(); info.Layers[0].Bitrate != 3_000_000 || info.Layers[1].Bitrate != 12_000_000 {
+		t.Fatalf("extension group retained the physical ceilings: %+v", info.Layers)
+	}
+	check(source.SetUploadLimit(0))
+	plan, err = source.BeginFrame(2 * time.Second)
+	check(err)
+	if !plan.Active[1] || plan.Bitrates[1] != 20_000_000 || source.effectiveLayerBitrate(0) != 5_000_000 {
+		t.Fatalf("clearing the cap did not restore the original plan: %+v", plan)
+	}
+
+	check(source.SetUploadLimit(12_000_000))
+	edge.transport.OnCongestionStateChange(bwe.CongestionStateEarlyWarning, bwe.CongestionStateCongested, 2_500_000)
+	edge.transport.OnTransportCCFeedback(nil, &rtcp.TransportLayerCC{})
+	if state := output.State(); state.Target != 0 || state.VideoBudget != 2_500_000 || !edge.transport.BandwidthLimited() {
+		t.Fatalf("capped edge ignored real network limitation: %+v", state)
+	}
+	publication, err := engine.NewPublication(source, EdgeOptions{ConnectionID: "capped-publication"})
+	check(err)
+	check(publication.connect())
+	if source.effectiveLayerBitrate(1) != 9_600_000 || source.effectiveLayerBitrate(0) != 2_400_000 ||
+		publication.transport.VideoBudget() != 12_000_000 {
+		t.Fatal("dual-layer publication did not split its one upload cap")
+	}
+	check(publication.SetActiveCount(1))
+	if source.effectiveLayerBitrate(1) != 12_000_000 || source.effectiveLayerBitrate(0) != 3_000_000 {
+		t.Fatal("returning to one active RID retained the split")
+	}
+	check(publication.SetActiveCount(2))
+	check(publication.Close())
+	if source.effectiveLayerBitrate(1) != 12_000_000 {
+		t.Fatal("retiring the publication retained the split")
+	}
 }
 
 func TestOutputGroupsHonorOriginalTransportDemand(t *testing.T) {

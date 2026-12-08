@@ -160,6 +160,21 @@ func TestAgoraOriginalHysteresis(t *testing.T) {
 	}
 }
 
+func TestAgoraKeepsOriginalAtManualUploadLimit(t *testing.T) {
+	source := agoraSource(t, [][2]uint32{{960, 540}, {1920, 1080}}, 5_000_000, 20_000_000)
+	consumer, _, err := source.AttachAgora(nil, 20_000_000, AgoraCallbacks{})
+	agoraCheck(t, err)
+	consumer.SetActive(true)
+	agoraPlan(t, source, false, true)
+	agoraFrame(t, source, 1, true)
+	agoraCheck(t, source.SetUploadLimit(12_000_000))
+	consumer.SetTargetBitrate(12_000_000)
+	agoraPlan(t, source, false, true)
+	if layer := consumer.Media().Layers[0]; layer.Height != 1080 || layer.Bitrate != 12_000_000 {
+		t.Fatalf("manual cap selected a different picture: %+v", layer)
+	}
+}
+
 func TestAgoraPixelCeiling(t *testing.T) {
 	single := agoraSource(t, [][2]uint32{{2560, 1440}}, 10_000_000)
 	if _, _, err := single.AttachAgora(nil, 9_000_000, AgoraCallbacks{}); err == nil {

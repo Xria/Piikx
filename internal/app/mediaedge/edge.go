@@ -27,12 +27,13 @@ type EdgeEvents struct {
 }
 
 type EdgeOptions struct {
-	ConnectionID string
-	ICEServers   []webrtc.ICEServer
-	Audio        *AudioSource
-	Local        bool
-	Punched      bool
-	Events       EdgeEvents
+	ConnectionID           string
+	ICEServers             []webrtc.ICEServer
+	Audio                  *AudioSource
+	Local                  bool
+	Punched                bool
+	MaxVideoBitratePerEdge *uint32
+	Events                 EdgeEvents
 }
 
 type Edge struct {
@@ -67,6 +68,10 @@ func (engine *Engine) NewEdge(source *Source, options EdgeOptions) (_ *Edge, err
 	}
 	if options.Audio != nil && options.Audio.engine != engine {
 		return nil, errors.New("native audio edge source belongs to another engine")
+	}
+	cap, err := source.initialUploadLimit(options)
+	if err != nil {
+		return nil, err
 	}
 	if err := source.reserve(options.Local); err != nil {
 		return nil, err
@@ -115,7 +120,7 @@ func (engine *Engine) NewEdge(source *Source, options EdgeOptions) (_ *Edge, err
 	}
 	transport, err := forwarding.NewTransport(forwarding.TransportOptions{
 		Source: source.media.Source, Settings: socket.settings(), ConnectionID: options.ConnectionID,
-		InitialBitrate: engine.initialBitrate, Audio: audio,
+		InitialBitrate: engine.initialBitrate, MaxBitrateCap: cap, Audio: audio,
 	})
 	if err != nil {
 		source.releaseReservation(options.Local)

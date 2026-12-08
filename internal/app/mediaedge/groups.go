@@ -56,7 +56,7 @@ func (source *Source) groupForMedia(media *forwarding.Source) *outputGroup {
 
 func (source *Source) collectDemands(edges []*Edge, publications []*Publication) []outputDemand {
 	demands := make([]outputDemand, 0, len(edges)+len(publications)+len(source.agoras))
-	ceiling := source.media.TrackInfo().Layers[0].Bitrate
+	ceiling := source.effectiveLayerBitrate(0)
 	layered := len(source.formats) == 2
 	for _, edge := range edges {
 		state := edge.transport.Output.State()
@@ -67,6 +67,11 @@ func (source *Source) collectDemands(edges []*Edge, publications []*Publication)
 		// only after feedback selects it.
 		lower := active && !edge.local && (!layered || observed &&
 			(state.Target == 0 || state.Current == 0 && !state.Paused || state.Paused && state.Prepare == 0))
+		if lower && source.relay != nil && source.effectiveVideoCap > 0 && edge.transport.Output.MaxLayer().Spatial > 0 {
+			// An explicit low-layer subscription or real downstream weakness
+			// can start derivation. The ingress rate can lag a manual cap.
+			lower = edge.transport.BandwidthLimited()
+		}
 		demands = append(demands, outputDemand{consumer: edge.transport, active: active, lower: lower,
 			original: edge.transport.RequiredActiveCount() > 1,
 			budget:   uint32(max(1000, min(state.VideoBudget, int64(ceiling)))), local: edge.local})
@@ -98,19 +103,27 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 	// itself the rate-controlled base group and its groups follow from slot 1.
 	layered := len(source.formats) == 2
 	if source.groups == nil {
-		source.groups = map[int]*outputGroup{0: {slot: 0, media: source.media, budget: source.outputBitrates[0]}}
+		source.groups = map[int]*outputGroup{0: {slot: 0, media: source.media, budget: source.effectiveLayerBitrate(0)}}
 		source.memberships = make(map[groupConsumer]*outputGroup)
 	}
 	present := make(map[groupConsumer]bool, len(demands))
-	hasLowerDemand, hasOriginalTransport := false, false
+	hasLowerDemand, hasOriginalTransport, hasRemoteDemand := false, false, false
 	for _, demand := range demands {
 		present[demand.consumer] = true
 		hasLowerDemand = hasLowerDemand || demand.active && demand.lower
+		hasRemoteDemand = hasRemoteDemand || demand.active && !demand.local
 		if layered {
 			plan.Active[1] = plan.Active[1] || demand.active && demand.original
 			if _, agora := demand.consumer.(*AgoraConsumer); !agora {
 				hasOriginalTransport = hasOriginalTransport || demand.active && demand.original
 			}
+		}
+	}
+	if layered && source.effectiveVideoCap > 0 && hasRemoteDemand {
+		ceiling := source.effectiveLayerBitrate(1)
+		plan.Active[1] = plan.Active[1] && ceiling > 0 && source.outputBitrates[1] > 0
+		if plan.Active[1] {
+			plan.Bitrates[1] = uint32(max(1000, min(source.media.CodecBudget(1, int64(ceiling)), int64(source.outputBitrates[1]))))
 		}
 	}
 	for consumer := range source.memberships {
@@ -254,6 +267,7 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 			source.requestGroup(preview, previewGroup)
 		}
 	}
+	lowCeiling := source.effectiveLayerBitrate(0)
 	for _, group := range source.groups {
 		active := layered && group.slot == 0 && hasOriginalTransport && !hasLowerDemand
 		for _, demand := range demands {
@@ -276,7 +290,14 @@ func (source *Source) planGroups(demands []outputDemand) (OutputPlan, error) {
 		group.active = nextActive
 		plan.Active[group.slot] = group.active
 		if group.active && group != previewOnly {
-			plan.Bitrates[group.slot] = uint32(max(1000, min(group.media.CodecBudget(0, int64(group.budget)), int64(source.outputBitrates[group.slot]))))
+			budget := group.budget
+			if source.effectiveVideoCap > 0 {
+				budget = source.outputBitrates[group.slot]
+				if hasRemoteDemand {
+					budget = min(group.budget, lowCeiling, budget)
+				}
+			}
+			plan.Bitrates[group.slot] = uint32(max(1000, min(group.media.CodecBudget(0, int64(budget)), int64(source.outputBitrates[group.slot]))))
 		}
 	}
 	return plan, nil
@@ -299,6 +320,9 @@ func (source *Source) newGroup(slot int) (*outputGroup, error) {
 		formats[layer] = forwarding.LayerFormat{Width: format.Width, Height: format.Height, Bitrate: format.Bitrate}
 	}
 	formats[0].Bitrate = source.outputBitrates[slot]
+	if source.effectiveVideoCap > 0 {
+		formats[0].Bitrate = min(formats[0].Bitrate, source.effectiveLayerBitrate(0))
+	}
 	media, err := forwarding.NewEncodedSource(forwarding.SourceOptions{
 		ID: string(source.media.TrackID()), StreamID: source.media.StreamID(), Codec: videoCodecs[source.codec],
 		Formats: formats, MaxPackets: encoded.MaxPacketWindow,
