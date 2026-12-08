@@ -538,6 +538,41 @@ Piik does not maintain an application bitrate/resolution ladder, scene
 detector, periodic quality controller, manual SFU layer selector, or
 application-defined whole-room lowest-common-denominator target.
 
+## Host Total Upload Limit
+
+Private branch addition. The Host share page may set an optional total upload
+ceiling `U` (0.1–240 Mbps, unlimited by default, kept per Browser origin in room
+preferences). It bounds this device's outgoing media only: it is not part of
+`QualitySettings`, room signaling or Viewer state, and the requested profile
+bitrate `P` stays the user's choice. Fewer edges or a cleared limit return
+every path to `P` without restarting capture or connections.
+
+- The Host page alone counts remote outgoing video edges `N`: Browser and Native
+  P2P edges, prepared quality or overlap candidates, embedded SFU publications
+  with active layers and unwithdrawn Agora publications. Local preview and the
+  Native ingress loopback never count. An edge is counted before it is created.
+- The split is strictly even: `min(P, max(100 kbps, (U − audio reserve) / N))`,
+  floored to whole kbps. Share audio is reserved per edge that carries it and
+  room voice per actual Opus send track. Below the floor each edge keeps
+  100 kbps and the page warns that the total may exceed `U`.
+- Browser senders change only their encoding bitrate. A dual-layer SFU
+  publication keeps its 4:1 split inside the cap. Agora web publishers bound
+  both the SDK encoder and the sender. The App applies `set-upload-limit` to the
+  capture source or ingress receiver, and the ingress input follows the cap.
+- In the Native media core the cap stays separate from the raw TWCC estimate.
+  Budget and pacing follow `min(raw, cap)`, probing stops at the cap, and a cap
+  alone never reports bandwidth limitation to quality convergence. Layered
+  output lowers the original layer's encoder target and declared ceiling without
+  resetting LiveKit measurements, and a manual reduction does not move a viewer
+  to the half-size layer while the old measurement window drains. Clearing the
+  cap restores an uncongested edge at once.
+- The Native Agora SDK fixes its sender target at join; its encoded input still
+  follows the cap. Apps without the `uploadBitrateLimit` capability keep Native
+  edges at `P`.
+
+The [requirements](../private/research/host-upload-bandwidth-limit.zh-CN.md)
+own the detailed rules and acceptance list.
+
 ## Screen Audio
 
 The Host's playback volume adjusts the share's mixed source sound and optional
