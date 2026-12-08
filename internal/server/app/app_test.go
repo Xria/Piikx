@@ -376,7 +376,7 @@ func TestCapabilitiesReportSFUOnlyPolicy(t *testing.T) {
 	configuration.NATPredictionEnabled = true
 	server := start(t, Options{Config: configuration})
 	server.do(http.MethodGet, "/api/capabilities").
-		expect(http.StatusOK, `{"sfu":true,"sfuOnly":true,"natPrediction":false,"roomInteractions":true,"roomVoice":true,"roomVoiceListeningPresence":true,"roomVoiceBitrate":true,"relayVolunteer":true,"roomRelayCapacity":true,"hostRoomSession":true,"remoteInput":true,"viewerRouteSelection":true,"audioPresence":true,"coPlayPresence":true,"debugScreenshot":true,"roomReactionIds":["thumbsup","thumbsdown","laugh","clown","eyeroll","eyes","wow","wave","heart","clap","party","fire","star","sleep","tomato","poop"]}`)
+		expect(http.StatusOK, `{"sfu":true,"sfuOnly":true,"sfuAv1":true,"natPrediction":false,"roomInteractions":true,"roomVoice":true,"roomVoiceListeningPresence":true,"roomVoiceBitrate":true,"relayVolunteer":true,"roomRelayCapacity":true,"hostRoomSession":true,"remoteInput":true,"viewerRouteSelection":true,"audioPresence":true,"coPlayPresence":true,"debugScreenshot":true,"roomReactionIds":["thumbsup","thumbsdown","laugh","clown","eyeroll","eyes","wow","wave","heart","clap","party","fire","star","sleep","tomato","poop"]}`)
 }
 
 func TestCapabilitiesReportOptionalNATPredictionWithoutExposingConfiguration(t *testing.T) {
@@ -460,7 +460,7 @@ func TestSFUListenerFollowsApplicationCloseAndEnd(t *testing.T) {
 				t.Fatal("missing runtime owner")
 			}
 			server.do(http.MethodGet, "/api/capabilities").
-				expect(http.StatusOK, `{"sfu":true,"natPrediction":false,"roomInteractions":true,"roomVoice":true,"roomVoiceListeningPresence":true,"roomVoiceBitrate":true,"relayVolunteer":true,"roomRelayCapacity":true,"hostRoomSession":true,"remoteInput":true,"viewerRouteSelection":true,"audioPresence":true,"coPlayPresence":true,"debugScreenshot":true,"roomReactionIds":["thumbsup","thumbsdown","laugh","clown","eyeroll","eyes","wow","wave","heart","clap","party","fire","star","sleep","tomato","poop"]}`)
+				expect(http.StatusOK, `{"sfu":true,"sfuAv1":true,"natPrediction":false,"roomInteractions":true,"roomVoice":true,"roomVoiceListeningPresence":true,"roomVoiceBitrate":true,"relayVolunteer":true,"roomRelayCapacity":true,"hostRoomSession":true,"remoteInput":true,"viewerRouteSelection":true,"audioPresence":true,"coPlayPresence":true,"debugScreenshot":true,"roomReactionIds":["thumbsup","thumbsdown","laugh","clown","eyeroll","eyes","wow","wave","heart","clap","party","fire","star","sleep","tomato","poop"]}`)
 
 			var err error
 			if ending {

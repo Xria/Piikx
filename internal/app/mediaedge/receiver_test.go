@@ -178,7 +178,7 @@ func TestReceiverAdvertisesLocalStereoPreference(t *testing.T) {
 }
 
 func TestReceiverRetainsRepairForOnlyTheSelectedCodec(t *testing.T) {
-	for _, name := range []string{"vp8", "h264"} {
+	for _, name := range []string{"vp8", "h264", "av1"} {
 		t.Run(name, func(t *testing.T) {
 			engine, err := NewEngine(EngineOptions{BindAddress: "127.0.0.1:0", IncludeLoopback: true})
 			if err != nil {
@@ -199,7 +199,7 @@ func TestReceiverRetainsRepairForOnlyTheSelectedCodec(t *testing.T) {
 			var preferences []webrtc.RTPCodecParameters
 			for _, codec := range transceiver.Sender().GetParameters().Codecs {
 				if strings.EqualFold(codec.MimeType, "video/"+name) &&
-					(name == "vp8" || strings.Contains(codec.SDPFmtpLine, "profile-level-id=42e01f") &&
+					(name != "h264" || strings.Contains(codec.SDPFmtpLine, "profile-level-id=42e01f") &&
 						strings.Contains(codec.SDPFmtpLine, "packetization-mode=1")) || codec.MimeType == webrtc.MimeTypeRTX {
 					preferences = append(preferences, codec)
 				}
@@ -323,6 +323,52 @@ func TestReceiverCodecMatchesTheSingleNegotiatedAnswer(t *testing.T) {
 		if receiver.Codec() != want || !strings.Contains(strings.ToLower(answer.SDP), want+"/90000") ||
 			(strings.Contains(strings.ToLower(answer.SDP), "vp8/90000") && strings.Contains(strings.ToLower(answer.SDP), "h264/90000")) {
 			t.Fatalf("receiver codec %q does not match its single-codec answer", receiver.Codec())
+		}
+	}
+}
+
+// A Browser AV1 offer with a compatible fallback keeps that fallback for this
+// relay's children; only an AV1-only source is received and forwarded as AV1.
+func TestReceiverKeepsCompatibleCodecOverAV1(t *testing.T) {
+	for _, test := range []struct {
+		preferences []webrtc.RTPCodecParameters
+		want        string
+	}{
+		{[]webrtc.RTPCodecParameters{videoCodecs["av1"], videoCodecs["h264"]}, "h264"},
+		{[]webrtc.RTPCodecParameters{videoCodecs["av1"], videoCodecs["vp8"]}, "vp8"},
+		{[]webrtc.RTPCodecParameters{videoCodecs["av1"]}, "av1"},
+	} {
+		engine, err := NewEngine(EngineOptions{BindAddress: "127.0.0.1:0", IncludeLoopback: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = engine.Close() })
+		upstream, err := testICESocket(t, engine).newPeerConnection()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = upstream.Close() })
+		transceiver, err := upstream.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo,
+			webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionSendonly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = transceiver.SetCodecPreferences(test.preferences); err != nil {
+			t.Fatal(err)
+		}
+		offer, err := upstream.CreateOffer(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		receiver, answer, err := engine.NewReceiver(ReceiverOptions{Offer: offer, EdgeCapacity: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = receiver.Close() })
+		lower := strings.ToLower(answer.SDP)
+		if receiver.Codec() != test.want || !strings.Contains(lower, test.want+"/90000") ||
+			(test.want != "av1" && strings.Contains(lower, "av1/90000")) {
+			t.Fatalf("receiver codec %q for %v; answer:\n%s", receiver.Codec(), test.preferences, answer.SDP)
 		}
 	}
 }

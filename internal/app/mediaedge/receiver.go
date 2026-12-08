@@ -495,24 +495,32 @@ func selectReceiverVideoCodec(connection *webrtc.PeerConnection) (string, string
 		}
 		// Pion may fall back to a MIME-only match. Encoded fanout declares High
 		// downstream, so it admits only profiles that High receivers decode.
+		// A Browser offering AV1 before H.264/VP8 keeps that compatible codec
+		// for this relay's children; an AV1-only offer is forwarded as AV1.
 		negotiated := transceiver.Receiver().GetParameters().Codecs
-		for _, parameters := range negotiated {
+		var selected *webrtc.RTPCodecParameters
+		for index, parameters := range negotiated {
 			name := strings.TrimPrefix(strings.ToLower(parameters.MimeType), "video/")
-			if _, supported := videoCodecs[name]; !supported {
+			if _, supported := videoCodecs[name]; !supported ||
+				(name == "h264" && !forwardableH264(parameters.SDPFmtpLine)) {
 				continue
 			}
-			profile, forwardable := h264Format(parameters.SDPFmtpLine)
-			if name == "h264" && !forwardable {
-				continue
+			if selected == nil || (name != "av1" && strings.EqualFold(selected.MimeType, webrtc.MimeTypeAV1)) {
+				selected = &negotiated[index]
 			}
-			if err := transceiver.SetCodecPreferences(forwarding.WithRTX(parameters, negotiated)); err != nil {
-				return "", "", err
-			}
-			if name != "h264" {
-				profile = ""
-			}
-			return name, profile, nil
 		}
+		if selected == nil {
+			continue
+		}
+		if err := transceiver.SetCodecPreferences(forwarding.WithRTX(*selected, negotiated)); err != nil {
+			return "", "", err
+		}
+		name := strings.TrimPrefix(strings.ToLower(selected.MimeType), "video/")
+		profile := ""
+		if name == "h264" {
+			profile, _ = h264Format(selected.SDPFmtpLine)
+		}
+		return name, profile, nil
 	}
 	return "", "", errors.New("native media receiver offer has no supported video")
 }

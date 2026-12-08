@@ -958,6 +958,29 @@ func TestSourceEnumerationFailureDoesNotCloseControl(t *testing.T) {
 	}
 }
 
+func TestCaptureOptionsKeepTheAdapterContractWithoutAV1Lists(t *testing.T) {
+	capabilities := nativecapture.Capabilities{Adapters: []nativecapture.Adapter{{
+		Index: 0, Name: "GPU", Identity: "0:1",
+		HardwareH264: []nativecapture.Encoder{{Index: 0, Name: "H264", Identity: "h264"}},
+		HardwareAV1:  []nativecapture.Encoder{{Index: 0, Name: "AV1", Identity: "av1"}},
+	}}}
+	session := New("missing-capture-process", capabilities, false, nil, nil)
+	t.Cleanup(func() { _ = session.Close() })
+	value, err := session.Handle(t.Context(), []byte(`{"version":10,"id":"request_options","type":"capture-options"}`))
+	options, ok := value.(captureOptionsResponse)
+	if err != nil || !ok || len(options.Adapters) != 1 || options.Adapters[0].HardwareAV1 != nil ||
+		len(options.Adapters[0].HardwareH264) != 1 {
+		t.Fatalf("capture options = %#v, %v", value, err)
+	}
+	encodedOptions, err := json.Marshal(options)
+	if err != nil || strings.Contains(string(encodedOptions), "hardwareAV1") {
+		t.Fatalf("capture options exposed AV1 to the strict adapter schema: %s, %v", encodedOptions, err)
+	}
+	if len(capabilities.Adapters[0].HardwareAV1) != 1 || !capabilities.Summary().HardwareAV1 {
+		t.Fatal("capture options changed the discovered capabilities")
+	}
+}
+
 func TestQualitySettingsMapOnceIntoNativeMedia(t *testing.T) {
 	settings := qualitySettings{
 		Resolution: protocol.QualityResolution{Width: 2560, Height: 1440}, MaxFramerate: 60, MaxBitrate: 12_000_000,

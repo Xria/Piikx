@@ -14,7 +14,9 @@
 #include <mftransform.h>
 #include <wrl/client.h>
 
+#include "av1_bitstream.h"
 #include "capture_error.h"
+#include "capture_output.h"
 #include "mft_event_reader.h"
 
 #include <chrono>
@@ -26,10 +28,8 @@
 #include <utility>
 #include <vector>
 
-namespace piik::capture {
-enum class OutputKind : UINT8;
-}
-
+// Media Foundation hardware encoders for H.264 and AV1 share this activation,
+// configuration and live-encode path; codec-specific checks follow OutputKind.
 namespace piik::capture::windows {
 
 using Microsoft::WRL::ComPtr;
@@ -143,8 +143,10 @@ struct NalSummary final {
 std::vector<Adapter> EnumerateAdapters();
 const Adapter& SelectAdapter(const std::vector<Adapter>& adapters, UINT index);
 DeviceContext CreateDevice(const Adapter& adapter);
+// Lists hardware NV12 encoders for H.264 or AV1. AV1 omits Intel's hybrid MFT.
 ActivationList EnumerateHardwareEncoders(const Adapter& adapter,
-                                         bool require_candidate = true);
+                                         bool require_candidate = true,
+                                         OutputKind kind = OutputKind::h264);
 SelectedTransform ActivateTransform(const ActivationList& list, UINT index,
                                     IMFDXGIDeviceManager* manager);
 std::wstring GetOptionalString(IMFAttributes* attributes, const GUID& key);
@@ -156,32 +158,39 @@ void SetU32(ICodecAPI* codec, const GUID& key, UINT32 expected,
             const std::string& name);
 void ConfigureCodec(ICodecAPI* codec,
                     const VideoProfile& profile = kDefaultVideoProfile);
+// A codec_profile of 0 leaves MF_MT_MPEG2_PROFILE to the encoder default.
 ComPtr<IMFMediaType> CreateOutputType(
     const VideoProfile& profile = kDefaultVideoProfile,
-    UINT32 h264_profile = eAVEncH264VProfile_High);
-// Returns the eAVEncH264VProfile value the MFT accepted.
+    UINT32 codec_profile = eAVEncH264VProfile_High,
+    OutputKind kind = OutputKind::h264);
+// Returns the profile value the MFT accepted (0 for the AV1 default).
 UINT32 SetOutputType(IMFTransform* transform,
-                     const VideoProfile& profile = kDefaultVideoProfile);
+                     const VideoProfile& profile = kDefaultVideoProfile,
+                     OutputKind kind = OutputKind::h264);
 ComPtr<IMFMediaType> CreateInputType(
     const VideoProfile& profile = kDefaultVideoProfile);
 void ValidateMediaTypes(IMFTransform* transform,
                         const VideoProfile& profile,
-                        UINT32 h264_profile);
+                        UINT32 codec_profile,
+                        OutputKind kind = OutputKind::h264);
 void ValidateCodecReadback(ICodecAPI* codec,
                            const VideoProfile& profile = kDefaultVideoProfile);
 void ForceKeyFrame(ICodecAPI* codec);
 ComPtr<IMFSample> CreateCallerOutputSample(const MFT_OUTPUT_STREAM_INFO& info);
-// h264_profile is the value SetOutputType accepted; output changes keep it.
+// codec_profile is the value SetOutputType accepted; output changes keep it.
 ComPtr<IMFSample> PullOutput(const SelectedTransform& selected,
                              MFT_OUTPUT_STREAM_INFO& info,
                              const VideoProfile& profile,
-                             UINT32 h264_profile);
+                             UINT32 codec_profile,
+                             OutputKind kind = OutputKind::h264);
 ComPtr<IMFSample> CreateSurfaceSample(ID3D11Texture2D* texture,
                                       LONGLONG timestamp100ns,
                                       LONGLONG duration100ns);
 std::optional<std::pair<size_t, size_t>> FindStartCode(
     const std::vector<UINT8>& bytes, size_t from);
 NalSummary InspectAnnexB(const std::vector<UINT8>& bytes);
+// ReadSample also normalizes the H.264 Level 1b spelling; AV1 reads raw bytes.
+std::vector<UINT8> ReadSampleBytes(IMFSample* sample);
 std::vector<UINT8> ReadSample(IMFSample* sample);
 
 struct EncodedAccessUnit final {
@@ -216,7 +225,8 @@ class VideoEncoder {
 class LiveEncoder final : public VideoEncoder {
  public:
   explicit LiveEncoder(SelectedTransform selected,
-                       VideoProfile profile = kDefaultVideoProfile);
+                       VideoProfile profile = kDefaultVideoProfile,
+                       OutputKind kind = OutputKind::h264);
   ~LiveEncoder() override;
   LiveEncoder(const LiveEncoder&) = delete;
   LiveEncoder& operator=(const LiveEncoder&) = delete;
@@ -233,7 +243,8 @@ class LiveEncoder final : public VideoEncoder {
   SelectedTransform selected_;
   MftEventReader events_;
   VideoProfile profile_;
-  UINT32 h264_profile_ = eAVEncH264VProfile_High;
+  UINT32 codec_profile_ = eAVEncH264VProfile_High;
+  Av1Stream av1_;
   MFT_OUTPUT_STREAM_INFO output_info_ = {};
   UINT32 input_requests_ = 0;
   std::optional<std::string> profile_level_id_;

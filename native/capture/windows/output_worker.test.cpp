@@ -376,7 +376,7 @@ void CheckH264ProfileCompatibility() {
   ProductArguments arguments;
   arguments.outputs = {profile};
   AdaptiveAccessUnit output{{0, true, {0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x1f}}, 640, 480, 333'333};
-  WriteVideoActive(writer, arguments, true, output);
+  WriteVideoActive(writer, arguments, OutputKind::h264, output);
   std::array<char, 4096> bytes{};
   DWORD count = 0;
   assert(ReadFile(read, bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr));
@@ -385,6 +385,13 @@ void CheckH264ProfileCompatibility() {
   assert(status.find("\"width\":640,\"height\":480") != std::string::npos);
   assert(arguments.profile.width == 1280 && arguments.profile.height == 720);
   assert(status.find("42c01f") == std::string::npos);
+  // AV1 reports a hardware-only codec without an H.264 profile.
+  WriteVideoActive(writer, arguments, OutputKind::av1, output);
+  count = 0;
+  assert(ReadFile(read, bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr));
+  const std::string av1(bytes.data(), count);
+  assert(av1.find("\"hardwareOnly\":true,\"codec\":\"av1\"") != std::string::npos);
+  assert(av1.find("profileLevelId") == std::string::npos);
   CloseHandle(write);
   CloseHandle(read);
 }
@@ -794,9 +801,37 @@ void CheckOriginalOutputSelection() {
   assert(single.original_output == 0);
 }
 
+void CheckAv1CodecArgument() {
+  std::vector<std::wstring> command = {
+      L"piik-capture", L"--capture-video", L"display", L"1", L"0", L"0",
+      L"--adapter-index", L"0", L"--mft-index", L"0", L"--width", L"1920",
+      L"--height", L"1080", L"--fps", L"60", L"--bitrate", L"20000000",
+      L"--preference", L"balanced", L"--codec", L"av1", L"--protocol-v7",
+      L"--output", L"1920", L"1080", L"60", L"20000000",
+  };
+  std::vector<wchar_t*> values;
+  for (auto& value : command) values.push_back(value.data());
+  assert(ParseProductArguments(static_cast<int>(values.size()), values.data()).codec == "av1");
+  // Relay derivation of AV1 is not part of this protocol.
+  std::vector<std::wstring> encoded = {
+      L"piik-capture", L"--encoded-video", L"--codec", L"av1", L"--adapter-index", L"0",
+      L"--mft-index", L"0", L"--preference", L"balanced", L"--protocol-v7",
+      L"--output", L"1920", L"1080", L"60", L"20000000",
+  };
+  values.clear();
+  for (auto& value : encoded) values.push_back(value.data());
+  try {
+    ParseProductArguments(static_cast<int>(values.size()), values.data());
+    assert(false);
+  } catch (const GateFailure& error) {
+    assert(error.stage() == std::string("argument-codec"));
+  }
+}
+
 int main() {
   CheckCaptureEncoderPreference();
   CheckOriginalOutputSelection();
+  CheckAv1CodecArgument();
   VideoProfile profile{2560, 1440, 60, 12'000'000};
   ValidateVideoProfile(profile);
   for (const auto& requested : {VideoProfile{1280, 720, 1, 100'000},

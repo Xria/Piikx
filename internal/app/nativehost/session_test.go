@@ -981,6 +981,26 @@ func TestCaptureStateKeepsStartingAndActiveContractsDistinct(t *testing.T) {
 	}
 }
 
+func TestCaptureStateAcceptsHardwareOnlyAV1WithoutH264Profile(t *testing.T) {
+	for _, payload := range []string{
+		`{"state":"starting","hardwareOnly":true,"codec":"av1","adapterIndex":0,"adapterName":"GPU","adapterIdentity":"0:1","encoderIndex":0,"encoderName":"NVIDIA NVENC AV1","encoderIdentity":"nvenc-av1"}`,
+		`{"state":"active","hardwareOnly":true,"codec":"av1","width":1280,"height":720,"fps":30}`,
+	} {
+		if state, err := decodeCaptureState(captureStatePayload(t, payload)); err != nil || state.Codec != "av1" {
+			t.Fatalf("valid AV1 state was rejected: %s: %v", payload, err)
+		}
+	}
+	for _, payload := range []string{
+		`{"state":"active","hardwareOnly":false,"codec":"av1","width":1280,"height":720,"fps":30}`,
+		`{"state":"active","hardwareOnly":true,"codec":"av1","profileLevelId":"42c01f","width":1280,"height":720,"fps":30}`,
+		`{"state":"starting","hardwareOnly":true,"codec":"av1","adapterIndex":0,"adapterName":"GPU","adapterIdentity":"0:1","encoderName":"AV1","encoderIdentity":"encoder"}`,
+	} {
+		if _, err := decodeCaptureState(captureStatePayload(t, payload)); err == nil {
+			t.Fatalf("invalid AV1 state was accepted: %s", payload)
+		}
+	}
+}
+
 func TestCaptureStateRejectsUnknownOrUnattributedState(t *testing.T) {
 	for _, payload := range []string{
 		`{"state":"active","hardwareOnly":true,"codec":"vp8","width":1280,"height":720,"fps":30}`,

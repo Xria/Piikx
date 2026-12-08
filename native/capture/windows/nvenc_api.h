@@ -25,7 +25,7 @@
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-// D3D11 H.264 subset of NVIDIA's nvEncodeAPI.h as distributed by nv-codec-headers.
+// D3D11 H.264 and AV1 subset of NVIDIA's nvEncodeAPI.h as distributed by nv-codec-headers.
 // https://github.com/FFmpeg/nv-codec-headers/blob/1889e62e2d35ff7aa9baca2bceb14f053785e6f1/include/ffnvcodec/nvEncodeAPI.h
 // Tag n12.1.14.0. Unused codec members and functions retain their ABI storage.
 // Structure definitions use default MSVC x64 packing.
@@ -49,6 +49,12 @@ static const GUID NV_ENC_CODEC_H264_GUID =
 
 static const GUID NV_ENC_H264_PROFILE_HIGH_GUID =
 { 0xe7cbc309, 0x4f7a, 0x4b89, { 0xaf, 0x2a, 0xd5, 0x37, 0xc9, 0x2b, 0xe3, 0x10 } };
+
+static const GUID NV_ENC_CODEC_AV1_GUID =
+{ 0x0a352289, 0x0aa7, 0x4759, { 0x86, 0x2d, 0x5d, 0x15, 0xcd, 0x16, 0xd2, 0x54 } };
+
+static const GUID NV_ENC_AV1_PROFILE_MAIN_GUID =
+{ 0x5f2a39f5, 0xf14e, 0x4f95, { 0x9a, 0x9e, 0xb7, 0x6d, 0x56, 0x8f, 0xcf, 0x97 } };
 
 static const GUID NV_ENC_PRESET_P4_GUID   =
 { 0x90a7b826, 0xdf06, 0x4862, { 0xb9, 0xd2, 0xcd, 0x6d, 0x73, 0xa0, 0x86, 0x81 } };
@@ -616,9 +622,65 @@ typedef struct _NV_ENC_CONFIG_H264
     void*                               reserved2[64];
 } NV_ENC_CONFIG_H264;
 
+typedef enum _NV_ENC_AV1_PART_SIZE
+{
+    NV_ENC_AV1_PART_SIZE_AUTOSELECT    = 0,
+    NV_ENC_AV1_PART_SIZE_4x4           = 1,
+    NV_ENC_AV1_PART_SIZE_8x8           = 2,
+    NV_ENC_AV1_PART_SIZE_16x16         = 3,
+    NV_ENC_AV1_PART_SIZE_32x32         = 4,
+    NV_ENC_AV1_PART_SIZE_64x64         = 5,
+}NV_ENC_AV1_PART_SIZE;
+
+// Film grain parameters are only referenced by pointer and stay disabled.
+typedef struct _NV_ENC_FILM_GRAIN_PARAMS_AV1 NV_ENC_FILM_GRAIN_PARAMS_AV1;
+
+typedef struct _NV_ENC_CONFIG_AV1
+{
+    uint32_t level;
+    uint32_t tier;
+    NV_ENC_AV1_PART_SIZE minPartSize;
+    NV_ENC_AV1_PART_SIZE maxPartSize;
+    uint32_t outputAnnexBFormat             : 1;
+    uint32_t enableTimingInfo               : 1;
+    uint32_t enableDecoderModelInfo         : 1;
+    uint32_t enableFrameIdNumbers           : 1;
+    uint32_t disableSeqHdr                  : 1;
+    uint32_t repeatSeqHdr                   : 1;
+    uint32_t enableIntraRefresh             : 1;
+    uint32_t chromaFormatIDC                : 2;
+    uint32_t enableBitstreamPadding         : 1;
+    uint32_t enableCustomTileConfig         : 1;
+    uint32_t enableFilmGrainParams          : 1;
+    uint32_t inputPixelBitDepthMinus8       : 3;
+    uint32_t pixelBitDepthMinus8            : 3;
+    uint32_t reserved                       : 14;
+    uint32_t idrPeriod;
+    uint32_t intraRefreshPeriod;
+    uint32_t intraRefreshCnt;
+    uint32_t maxNumRefFramesInDPB;
+    uint32_t numTileColumns;
+    uint32_t numTileRows;
+    uint32_t *tileWidths;
+    uint32_t *tileHeights;
+    uint32_t maxTemporalLayersMinus1;
+    NV_ENC_VUI_COLOR_PRIMARIES colorPrimaries;
+    NV_ENC_VUI_TRANSFER_CHARACTERISTIC transferCharacteristics;
+    NV_ENC_VUI_MATRIX_COEFFS matrixCoefficients;
+    uint32_t colorRange;
+    uint32_t chromaSamplePosition;
+    NV_ENC_BFRAME_REF_MODE useBFramesAsRef;
+    NV_ENC_FILM_GRAIN_PARAMS_AV1 *filmGrainParams;
+    NV_ENC_NUM_REF_FRAMES  numFwdRefs;
+    NV_ENC_NUM_REF_FRAMES  numBwdRefs;
+    uint32_t reserved1[235];
+    void*    reserved2[62];
+} NV_ENC_CONFIG_AV1;
+
 typedef union _NV_ENC_CODEC_CONFIG
 {
     NV_ENC_CONFIG_H264        h264Config;
+    NV_ENC_CONFIG_AV1         av1Config;
     uint32_t                reserved[320];
 } NV_ENC_CODEC_CONFIG;
 

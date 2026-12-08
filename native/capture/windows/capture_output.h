@@ -17,7 +17,7 @@ constexpr DWORD kMaxProductAccessUnitBytes = 4 * 1024 * 1024;
 constexpr DWORD kMaxStatusBytes = 4 * 1024;
 constexpr DWORD kMaxSnapshotBytes = 16 * 1024 * 1024;
 enum class OutputKind : UINT8 {
-  pcm = 1, h264 = 2, status = 3, vp8 = 4, begin = 5, unavailable = 6, snapshot = 8
+  pcm = 1, h264 = 2, status = 3, vp8 = 4, begin = 5, unavailable = 6, snapshot = 8, av1 = 9
 };
 
 // The caller owns the handle. One lock keeps each SMED envelope contiguous.

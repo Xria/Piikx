@@ -43,6 +43,8 @@ type Adapter struct {
 	Name         string    `json:"name"`
 	Identity     string    `json:"identity"`
 	HardwareH264 []Encoder `json:"hardwareH264"`
+	// Present only from helpers that can encode AV1; absent means none.
+	HardwareAV1 []Encoder `json:"hardwareAV1,omitempty"`
 }
 
 type Capabilities struct {
@@ -70,6 +72,7 @@ type Summary struct {
 	ProcessAudioExclusion bool
 	SystemAudio           bool
 	HardwareH264          bool
+	HardwareAV1           bool
 	SoftwareVP8           bool
 }
 
@@ -85,10 +88,8 @@ func (capabilities Capabilities) Summary() Summary {
 		SoftwareVP8:           capabilities.SoftwareVP8,
 	}
 	for _, adapter := range capabilities.Adapters {
-		if len(adapter.HardwareH264) > 0 {
-			summary.HardwareH264 = true
-			break
-		}
+		summary.HardwareH264 = summary.HardwareH264 || len(adapter.HardwareH264) > 0
+		summary.HardwareAV1 = summary.HardwareAV1 || len(adapter.HardwareAV1) > 0
 	}
 	return summary
 }
@@ -176,27 +177,39 @@ func decodeProbe(payload []byte) (Capabilities, error) {
 	adapterIndexes := make(map[uint32]struct{}, len(capabilities.Adapters))
 	for _, adapter := range capabilities.Adapters {
 		if len(adapter.Name) == 0 || len(adapter.Name) > maxIdentityBytes ||
-			len(adapter.Identity) == 0 || len(adapter.Identity) > maxIdentityBytes ||
-			len(adapter.HardwareH264) > maxEncoders {
+			len(adapter.Identity) == 0 || len(adapter.Identity) > maxIdentityBytes {
 			return Capabilities{}, errors.New("native capture probe returned an invalid adapter")
 		}
 		if _, exists := adapterIndexes[adapter.Index]; exists {
 			return Capabilities{}, errors.New("native capture probe returned duplicate adapters")
 		}
 		adapterIndexes[adapter.Index] = struct{}{}
-		encoderIndexes := make(map[uint32]struct{}, len(adapter.HardwareH264))
-		for _, encoder := range adapter.HardwareH264 {
-			if len(encoder.Name) == 0 || len(encoder.Name) > maxIdentityBytes ||
-				len(encoder.Identity) == 0 || len(encoder.Identity) > maxIdentityBytes {
-				return Capabilities{}, errors.New("native capture probe returned an invalid encoder")
-			}
-			if _, exists := encoderIndexes[encoder.Index]; exists {
-				return Capabilities{}, errors.New("native capture probe returned duplicate encoders")
-			}
-			encoderIndexes[encoder.Index] = struct{}{}
+		if err := validateEncoders(adapter.HardwareH264); err != nil {
+			return Capabilities{}, err
+		}
+		if err := validateEncoders(adapter.HardwareAV1); err != nil {
+			return Capabilities{}, err
 		}
 	}
 	return capabilities, nil
+}
+
+func validateEncoders(encoders []Encoder) error {
+	if len(encoders) > maxEncoders {
+		return errors.New("native capture probe returned an invalid adapter")
+	}
+	encoderIndexes := make(map[uint32]struct{}, len(encoders))
+	for _, encoder := range encoders {
+		if len(encoder.Name) == 0 || len(encoder.Name) > maxIdentityBytes ||
+			len(encoder.Identity) == 0 || len(encoder.Identity) > maxIdentityBytes {
+			return errors.New("native capture probe returned an invalid encoder")
+		}
+		if _, exists := encoderIndexes[encoder.Index]; exists {
+			return errors.New("native capture probe returned duplicate encoders")
+		}
+		encoderIndexes[encoder.Index] = struct{}{}
+	}
+	return nil
 }
 
 type boundedBuffer struct {

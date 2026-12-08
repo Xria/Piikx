@@ -15,6 +15,20 @@ namespace piik::capture::windows {
 
 namespace {
 constexpr DWORD kMaxEncodedSampleBytes = 4 * 1024 * 1024;
+
+// Chromium skips Intel's hybrid AV1 MFT, which is not a real-time hardware encoder.
+constexpr CLSID kIntelHybridAv1EncoderClsid = {
+    0x62c053ce, 0x5357, 0x4794, {0x8c, 0x5a, 0xfb, 0xef, 0xfe, 0xff, 0xb8, 0x2d}};
+
+const GUID& OutputSubtype(OutputKind kind) {
+  if (kind == OutputKind::h264) return MFVideoFormat_H264;
+  if (kind == OutputKind::av1) return MFVideoFormat_AV1;
+  Fail("mft-codec", "Media Foundation encoding supports only H264 and AV1");
+}
+
+const char* CodecName(OutputKind kind) {
+  return kind == OutputKind::av1 ? "AV1" : "H264";
+}
 }
 
 bool SupportsH264ProfileLevelId(const std::string& value) {
@@ -148,7 +162,7 @@ std::wstring GetOptionalString(IMFAttributes* attributes, const GUID& key) {
 }
 
 ActivationList EnumerateHardwareEncoders(const Adapter& adapter,
-                                         bool require_candidate) {
+                                         bool require_candidate, OutputKind kind) {
   ComPtr<IMFAttributes> attributes;
   Check(MFCreateAttributes(&attributes, 1), "mft-enumeration-attributes");
   Check(attributes->SetBlob(MFT_ENUM_ADAPTER_LUID,
@@ -158,15 +172,28 @@ ActivationList EnumerateHardwareEncoders(const Adapter& adapter,
         "mft-enumeration-adapter-luid");
 
   MFT_REGISTER_TYPE_INFO input = {MFMediaType_Video, MFVideoFormat_NV12};
-  MFT_REGISTER_TYPE_INFO output = {MFMediaType_Video, MFVideoFormat_H264};
+  MFT_REGISTER_TYPE_INFO output = {MFMediaType_Video, OutputSubtype(kind)};
   ActivationList list;
   Check(MFTEnum2(MFT_CATEGORY_VIDEO_ENCODER,
                  MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
                  &input, &output, attributes.Get(), &list.values, &list.count),
         "mft-hardware-enumeration");
+  if (kind == OutputKind::av1) {
+    UINT32 kept = 0;
+    for (UINT32 index = 0; index < list.count; ++index) {
+      GUID clsid = {};
+      if (SUCCEEDED(list.values[index]->GetGUID(MFT_TRANSFORM_CLSID_Attribute, &clsid)) &&
+          clsid == kIntelHybridAv1EncoderClsid) {
+        list.values[index]->Release();
+        continue;
+      }
+      list.values[kept++] = list.values[index];
+    }
+    list.count = kept;
+  }
   if (require_candidate && list.count == 0) {
     Fail("mft-hardware-enumeration",
-         "selected adapter exposed no hardware NV12-to-H264 MFT");
+         std::string("selected adapter exposed no hardware NV12-to-") + CodecName(kind) + " MFT");
   }
   return list;
 }
@@ -328,12 +355,12 @@ void ConfigureCodec(
 }
 
 ComPtr<IMFMediaType> CreateOutputType(
-    const VideoProfile& profile, UINT32 h264_profile) {
+    const VideoProfile& profile, UINT32 codec_profile, OutputKind kind) {
   ComPtr<IMFMediaType> type;
   Check(MFCreateMediaType(&type), "output-type-create");
   Check(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video),
         "output-type-major");
-  Check(type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264),
+  Check(type->SetGUID(MF_MT_SUBTYPE, OutputSubtype(kind)),
         "output-type-subtype");
   SetSdrVideoColor(type.Get());
   Check(type->SetUINT32(MF_MT_AVG_BITRATE, profile.bit_rate),
@@ -348,10 +375,13 @@ ComPtr<IMFMediaType> CreateOutputType(
   Check(type->SetUINT32(MF_MT_INTERLACE_MODE,
                         MFVideoInterlace_Progressive),
         "output-type-interlace");
-  Check(type->SetUINT32(MF_MT_MPEG2_PROFILE, h264_profile),
-        "output-type-profile");
+  if (codec_profile != 0) {
+    Check(type->SetUINT32(MF_MT_MPEG2_PROFILE, codec_profile),
+          "output-type-profile");
+  }
   // MF recommends automatic level selection. Forcing a valid level can still
-  // make hardware reject the type; validate the actual SPS instead.
+  // make hardware reject the type (AMD AV1 rejects levels above 6.0); validate
+  // the actual bitstream instead.
   return type;
 }
 
@@ -388,7 +418,19 @@ void RequireTypeU32(IMFAttributes* type, const GUID& key, UINT32 expected,
   }
 }
 
-UINT32 SetOutputType(IMFTransform* transform, const VideoProfile& profile) {
+UINT32 SetOutputType(IMFTransform* transform, const VideoProfile& profile,
+                     OutputKind kind) {
+  if (kind == OutputKind::av1) {
+    // Main 8-bit 4:2:0 is the AV1 profile WebRTC negotiates. Keep the encoder
+    // default when it does not accept the explicit value; output checks enforce Main.
+    if (SUCCEEDED(transform->SetOutputType(
+            0, CreateOutputType(profile, eAVEncAV1VProfile_Main_420_8, kind).Get(), 0))) {
+      return eAVEncAV1VProfile_Main_420_8;
+    }
+    Check(transform->SetOutputType(0, CreateOutputType(profile, 0, kind).Get(), 0),
+          "mft-set-output-type");
+    return 0;
+  }
   // High adds CABAC and 8x8 transforms without added latency. Retain Constrained
   // Baseline for an MFT that rejects High; receivers decode both under High.
   if (SUCCEEDED(transform->SetOutputType(
@@ -405,19 +447,22 @@ UINT32 SetOutputType(IMFTransform* transform, const VideoProfile& profile) {
 void ValidateMediaTypes(
     IMFTransform* transform,
     const VideoProfile& profile,
-    UINT32 h264_profile) {
+    UINT32 codec_profile,
+    OutputKind kind) {
   ComPtr<IMFMediaType> output;
   Check(transform->GetOutputCurrentType(0, &output),
         "output-type-current");
   GUID subtype = {};
   Check(output->GetGUID(MF_MT_SUBTYPE, &subtype), "output-type-subtype-readback");
-  if (subtype != MFVideoFormat_H264) {
-    Fail("output-type-subtype-weakened", "output is not H264");
+  if (subtype != OutputSubtype(kind)) {
+    Fail("output-type-subtype-weakened", std::string("output is not ") + CodecName(kind));
   }
   RequireTypeU32(output.Get(), MF_MT_AVG_BITRATE, profile.bit_rate,
                  "output-type-bitrate");
-  RequireTypeU32(output.Get(), MF_MT_MPEG2_PROFILE,
-                 h264_profile, "output-type-profile");
+  if (codec_profile != 0) {
+    RequireTypeU32(output.Get(), MF_MT_MPEG2_PROFILE,
+                   codec_profile, "output-type-profile");
+  }
 
   UINT32 width = 0;
   UINT32 height = 0;
@@ -498,7 +543,7 @@ NalSummary InspectAnnexB(const std::vector<UINT8>& bytes) {
   return summary;
 }
 
-std::vector<UINT8> ReadSample(IMFSample* sample) {
+std::vector<UINT8> ReadSampleBytes(IMFSample* sample) {
   DWORD total_length = 0;
   Check(sample->GetTotalLength(&total_length), "output-total-length");
   if (total_length == 0 || total_length > kMaxEncodedSampleBytes) {
@@ -524,6 +569,11 @@ std::vector<UINT8> ReadSample(IMFSample* sample) {
   }
   std::copy(raw, raw + current, bytes.begin());
   Check(buffer->Unlock(), "output-buffer-unlock");
+  return bytes;
+}
+
+std::vector<UINT8> ReadSample(IMFSample* sample) {
+  std::vector<UINT8> bytes = ReadSampleBytes(sample);
   // Some local MFTs encode Baseline Level 1b using level_idc 9. RFC 6184
   // represents it as level_idc 11 with constraint_set3 for this profile.
   for (auto start = FindStartCode(bytes, 0); start;) {
@@ -577,7 +627,8 @@ ComPtr<IMFSample> CreateCallerOutputSample(const MFT_OUTPUT_STREAM_INFO& info) {
 ComPtr<IMFSample> PullOutput(const SelectedTransform& selected,
                              MFT_OUTPUT_STREAM_INFO& info,
                              const VideoProfile& profile,
-                             UINT32 h264_profile) {
+                             UINT32 codec_profile,
+                             OutputKind kind) {
   bool transform_provides =
       (info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES |
                        MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
@@ -602,20 +653,20 @@ ComPtr<IMFSample> PullOutput(const SelectedTransform& selected,
   }
   if (result == MF_E_TRANSFORM_STREAM_CHANGE &&
       (status & MFT_PROCESS_OUTPUT_STATUS_NEW_STREAMS) == 0) {
-    // The negotiated profile and its SPS check stay fixed for this encoder.
-    auto required = CreateOutputType(profile, h264_profile);
+    // The negotiated profile and its bitstream check stay fixed for this encoder.
+    auto required = CreateOutputType(profile, codec_profile, kind);
     for (DWORD index = 0;; ++index) {
       ComPtr<IMFMediaType> candidate;
       Check(selected.transform->GetOutputAvailableType(0, index, &candidate),
             "output-change-available-type");
       GUID subtype = {};
       Check(candidate->GetGUID(MF_MT_SUBTYPE, &subtype), "output-change-subtype");
-      if (subtype != MFVideoFormat_H264) continue;
+      if (subtype != OutputSubtype(kind)) continue;
       Check(required->CopyAllItems(candidate.Get()), "output-change-attributes");
       HRESULT set = selected.transform->SetOutputType(0, candidate.Get(), 0);
       if (set == MF_E_INVALIDMEDIATYPE) continue;
       Check(set, "output-change-set-type");
-      ValidateMediaTypes(selected.transform.Get(), profile, h264_profile);
+      ValidateMediaTypes(selected.transform.Get(), profile, codec_profile, kind);
       ValidateCodecReadback(selected.codec.Get(), profile);
       Check(selected.transform->GetOutputStreamInfo(0, &info), "output-change-info");
       // The asynchronous MFT signals another HaveOutput when its sample is ready.
@@ -671,15 +722,17 @@ void RequireEncoderTime(EncoderClock::time_point deadline) {
 
 LiveEncoder::LiveEncoder(
     SelectedTransform selected,
-    VideoProfile profile)
-    : VideoEncoder(OutputKind::h264, selected.name, selected.clsid),
+    VideoProfile profile,
+    OutputKind kind)
+    : VideoEncoder(kind, selected.name, selected.clsid),
       selected_(std::move(selected)), events_(selected_.events.Get()), profile_(profile) {
+  OutputSubtype(kind);
   ConfigureCodec(selected_.codec.Get(), profile_);
-  h264_profile_ = SetOutputType(selected_.transform.Get(), profile_);
+  codec_profile_ = SetOutputType(selected_.transform.Get(), profile_, kind);
   ComPtr<IMFMediaType> input_type = CreateInputType(profile_);
   Check(selected_.transform->SetInputType(0, input_type.Get(), 0),
         "mft-set-input-type");
-  ValidateMediaTypes(selected_.transform.Get(), profile_, h264_profile_);
+  ValidateMediaTypes(selected_.transform.Get(), profile_, codec_profile_, kind);
   ValidateCodecReadback(selected_.codec.Get(), profile_);
   Check(selected_.transform->GetOutputStreamInfo(0, &output_info_),
         "mft-output-stream-info");
@@ -728,12 +781,18 @@ EncodedAccessUnit LiveEncoder::Encode(
     }
     if (type != METransformHaveOutput) continue;
 
-    ComPtr<IMFSample> output = PullOutput(selected_, output_info_, profile_, h264_profile_);
+    ComPtr<IMFSample> output = PullOutput(selected_, output_info_, profile_, codec_profile_, kind);
     if (!output) continue;
     LONGLONG output_time = -1;
     Check(output->GetSampleTime(&output_time), "output-sample-time");
     if (output_time != static_cast<LONGLONG>(timestamp100ns)) {
       Fail("output-order", "hardware MFT changed or reordered a live timestamp");
+    }
+    if (kind == OutputKind::av1) {
+      std::vector<UINT8> bytes = ReadSampleBytes(output.Get());
+      const bool key = av1_.Normalize(bytes);
+      RequireEncoderTime(probe_deadline);
+      return EncodedAccessUnit{timestamp100ns, key, std::move(bytes)};
     }
     std::vector<UINT8> bytes = ReadSample(output.Get());
     NalSummary nal = InspectAnnexB(bytes);

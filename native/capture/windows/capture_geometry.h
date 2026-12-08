@@ -12,6 +12,10 @@ namespace piik::capture {
 
 inline constexpr LONG kMinHardwareH264Width = 176;
 inline constexpr LONG kMinHardwareH264Height = 144;
+// Covers Chromium's measured AV1 MFT minimums: NVIDIA 130x66, AMD/Intel
+// 114x82 and Qualcomm 256x128.
+inline constexpr LONG kMinHardwareAv1Width = 256;
+inline constexpr LONG kMinHardwareAv1Height = 144;
 
 inline SIZE DisplayedFrameSize(SIZE captured, SIZE desktop, SIZE target,
                                DISPLAYCONFIG_SCALING scaling,

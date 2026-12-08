@@ -17,8 +17,13 @@ namespace {
 
 using namespace nvenc;
 
-constexpr char kNvencName[] = "NVIDIA NVENC H264";
-constexpr char kNvencIdentity[] = "nvenc-h264";
+const char* CodecLabel(OutputKind codec) { return codec == OutputKind::av1 ? "av1" : "h264"; }
+const char* NvencName(OutputKind codec) {
+  return codec == OutputKind::av1 ? "NVIDIA NVENC AV1" : "NVIDIA NVENC H264";
+}
+const char* NvencIdentity(OutputKind codec) {
+  return codec == OutputKind::av1 ? "nvenc-av1" : "nvenc-h264";
+}
 
 void SetRate(NV_ENC_RC_PARAMS& rate, UINT32 bitrate, UINT32 fps) {
   rate.averageBitRate = bitrate;
@@ -27,24 +32,24 @@ void SetRate(NV_ENC_RC_PARAMS& rate, UINT32 bitrate, UINT32 fps) {
   rate.vbvInitialDelay = static_cast<UINT32>(UINT64{rate.vbvBufferSize} * 9 / 10);
 }
 
-void LogSelected(const char* backend, UINT adapter, const VideoProfile& profile) {
-  std::osyncstream(std::cerr) << "event=h264-backend-selected backend=" << backend
+void LogSelected(OutputKind codec, const char* backend, UINT adapter, const VideoProfile& profile) {
+  std::osyncstream(std::cerr) << "event=" << CodecLabel(codec) << "-backend-selected backend=" << backend
       << " adapter=" << adapter << " width=" << profile.width
       << " height=" << profile.height << " fps=" << profile.frame_rate << '\n';
 }
 
-void LogFallback(UINT adapter, const GateFailure& error) {
+void LogFallback(OutputKind codec, UINT adapter, const GateFailure& error) {
   auto detail = std::string(error.what());
   for (auto& c : detail) if (c == '\r' || c == '\n') c = ' ';
-  std::osyncstream(std::cerr) << "event=h264-backend-fallback backend=nvenc fallback=mft"
+  std::osyncstream(std::cerr) << "event=" << CodecLabel(codec) << "-backend-fallback backend=nvenc fallback=mft"
       << " adapter=" << adapter << " stage=" << error.stage()
       << " detail=" << std::quoted(detail) << '\n';
 }
 
-std::unique_ptr<VideoEncoder> CreateMftH264(const Adapter& adapter,
-    IMFDXGIDeviceManager* manager, UINT index, const VideoProfile& profile) {
-  const auto encoders = EnumerateHardwareEncoders(adapter);
-  return std::make_unique<LiveEncoder>(ActivateTransform(encoders, index, manager), profile);
+std::unique_ptr<VideoEncoder> CreateMft(const Adapter& adapter,
+    IMFDXGIDeviceManager* manager, UINT index, const VideoProfile& profile, OutputKind codec) {
+  const auto encoders = EnumerateHardwareEncoders(adapter, true, codec);
+  return std::make_unique<LiveEncoder>(ActivateTransform(encoders, index, manager), profile, codec);
 }
 
 // Each automatic output can recover once on the same adapter. The startup
@@ -52,9 +57,9 @@ std::unique_ptr<VideoEncoder> CreateMftH264(const Adapter& adapter,
 // fresh MFT probe, and a live switch always starts with an independent IDR.
 class AutoNvEnc final : public VideoEncoder {
  public:
-  AutoNvEnc(std::unique_ptr<NvEncH264Encoder> encoder, const Adapter& adapter,
+  AutoNvEnc(std::unique_ptr<NvEncEncoder> encoder, const Adapter& adapter,
       ComPtr<IMFDXGIDeviceManager> manager, UINT mft_index, const VideoProfile& profile)
-      : VideoEncoder(OutputKind::h264, encoder->name, encoder->identity),
+      : VideoEncoder(encoder->kind, encoder->name, encoder->identity),
         encoder_(std::move(encoder)), adapter_(adapter), manager_(std::move(manager)),
         mft_index_(mft_index), profile_(profile) {}
 
@@ -84,11 +89,11 @@ class AutoNvEnc final : public VideoEncoder {
 
  private:
   void SwitchToMft(const GateFailure& error) {
-    if (!encoder_ || encoder_->identity != kNvencIdentity) throw;
-    LogFallback(adapter_.index, error);
+    if (!encoder_ || encoder_->identity != NvencIdentity(kind)) throw;
+    LogFallback(kind, adapter_.index, error);
     encoder_.reset();
-    encoder_ = CreateMftH264(adapter_, manager_.Get(), mft_index_, profile_);
-    LogSelected("mft", adapter_.index, profile_);
+    encoder_ = CreateMft(adapter_, manager_.Get(), mft_index_, profile_, kind);
+    LogSelected(kind, "mft", adapter_.index, profile_);
   }
 
   std::unique_ptr<VideoEncoder> encoder_;
@@ -100,7 +105,7 @@ class AutoNvEnc final : public VideoEncoder {
 
 }  // namespace
 
-class NvEncH264Encoder::Session final {
+class NvEncEncoder::Session final {
  public:
   ~Session() {
     if (encoder_) {
@@ -115,9 +120,11 @@ class NvEncH264Encoder::Session final {
     if (library_) FreeLibrary(library_);
   }
 
-  void Open(ID3D11Device* device, const VideoProfile& profile) {
-    if (!device || !profile.width || !profile.height || !profile.frame_rate || !profile.bit_rate)
-      Fail("nvenc-profile", "Invalid D3D11 device or NVENC H264 profile");
+  void Open(ID3D11Device* device, const VideoProfile& profile, OutputKind codec) {
+    if (!device || !profile.width || !profile.height || !profile.frame_rate || !profile.bit_rate ||
+        (codec != OutputKind::h264 && codec != OutputKind::av1))
+      Fail("nvenc-profile", "Invalid D3D11 device or NVENC profile");
+    codec_ = codec;
     device_ = device;
     library_ = LoadLibraryExW(L"nvEncodeAPI64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!library_)
@@ -147,7 +154,8 @@ class NvEncH264Encoder::Session final {
     Require(api_.nvEncOpenEncodeSessionEx(&open, &encoder_), "nvenc-open-session");
 
     init_.version = NV_ENC_INITIALIZE_PARAMS_VER;
-    init_.encodeGUID = NV_ENC_CODEC_H264_GUID;
+    // A GPU without AV1 encoding rejects the AV1 preset or initialization below.
+    init_.encodeGUID = codec_ == OutputKind::av1 ? NV_ENC_CODEC_AV1_GUID : NV_ENC_CODEC_H264_GUID;
     init_.presetGUID = NV_ENC_PRESET_P5_GUID;
     init_.tuningInfo = NV_ENC_TUNING_INFO_LOW_LATENCY;
     init_.encodeWidth = init_.darWidth = profile.width;
@@ -163,7 +171,8 @@ class NvEncH264Encoder::Session final {
     Require(api_.nvEncGetEncodePresetConfigEx(encoder_, init_.encodeGUID,
         init_.presetGUID, init_.tuningInfo, &preset), "nvenc-preset");
     config_ = preset.presetCfg;
-    config_.profileGUID = NV_ENC_H264_PROFILE_HIGH_GUID;
+    config_.profileGUID = codec_ == OutputKind::av1 ? NV_ENC_AV1_PROFILE_MAIN_GUID
+                                                     : NV_ENC_H264_PROFILE_HIGH_GUID;
     config_.frameIntervalP = 1;
     config_.gopLength = profile.gop_frames();
     auto& rate = config_.rcParams;
@@ -171,27 +180,50 @@ class NvEncH264Encoder::Session final {
     rate.multiPass = NV_ENC_TWO_PASS_QUARTER_RESOLUTION;
     rate.enableAQ = 1;
     rate.aqStrength = 4;
-    rate.enableTemporalAQ = 1;
+    // Temporal AQ is documented for H.264/HEVC; AV1 keeps spatial AQ only.
+    rate.enableTemporalAQ = codec_ == OutputKind::h264 ? 1 : 0;
     rate.enableLookahead = 0;
     rate.strictGOPTarget = 0;
     SetRate(rate, std::min<UINT32>(profile.bit_rate, kMaxVideoBitrate), profile.frame_rate);
 
-    auto& h264 = config_.encodeCodecConfig.h264Config;
-    h264.level = NV_ENC_LEVEL_H264_52;
-    h264.idrPeriod = config_.gopLength;
-    h264.repeatSPSPPS = 1;
-    h264.disableSPSPPS = 0;
-    h264.enableFillerDataInsertion = 0;
-    auto& vui = h264.h264VUIParameters;
-    // Use H.264 VUI codepoints for the converter's canonical SDR color space.
+    // Both codecs use the converter's canonical SDR color space.
     static_assert(kSdrVideoColor == DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601);
-    vui.videoSignalTypePresentFlag = 1;
-    vui.videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;
-    vui.videoFullRangeFlag = 0;
-    vui.colourDescriptionPresentFlag = 1;
-    vui.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES_SMPTE170M;
-    vui.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
-    vui.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS_SMPTE170M;
+    if (codec_ == OutputKind::av1) {
+      auto& av1 = config_.encodeCodecConfig.av1Config;
+      av1.level = NV_ENC_LEVEL_AV1_AUTOSELECT;
+      av1.tier = NV_ENC_TIER_AV1_0;
+      av1.outputAnnexBFormat = 0;
+      av1.disableSeqHdr = 0;
+      av1.repeatSeqHdr = 1;
+      av1.enableIntraRefresh = 0;
+      av1.chromaFormatIDC = 1;
+      av1.enableBitstreamPadding = 0;
+      av1.inputPixelBitDepthMinus8 = 0;
+      av1.pixelBitDepthMinus8 = 0;
+      av1.idrPeriod = config_.gopLength;
+      av1.maxTemporalLayersMinus1 = 0;
+      av1.colorPrimaries = NV_ENC_VUI_COLOR_PRIMARIES_SMPTE170M;
+      av1.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
+      av1.matrixCoefficients = NV_ENC_VUI_MATRIX_COEFFS_SMPTE170M;
+      av1.colorRange = 0;
+      // Left-sited 4:2:0: horizontally collocated with luma, between rows.
+      av1.chromaSamplePosition = 1;
+    } else {
+      auto& h264 = config_.encodeCodecConfig.h264Config;
+      h264.level = NV_ENC_LEVEL_H264_52;
+      h264.idrPeriod = config_.gopLength;
+      h264.repeatSPSPPS = 1;
+      h264.disableSPSPPS = 0;
+      h264.enableFillerDataInsertion = 0;
+      auto& vui = h264.h264VUIParameters;
+      vui.videoSignalTypePresentFlag = 1;
+      vui.videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;
+      vui.videoFullRangeFlag = 0;
+      vui.colourDescriptionPresentFlag = 1;
+      vui.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES_SMPTE170M;
+      vui.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
+      vui.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS_SMPTE170M;
+    }
 
     init_.encodeConfig = &config_;
     Require(api_.nvEncInitializeEncoder(encoder_, &init_), "nvenc-initialize");
@@ -235,7 +267,8 @@ class NvEncH264Encoder::Session final {
     picture.inputHeight = init_.encodeHeight;
     picture.inputTimeStamp = timestamp100ns;
     picture.outputBitstream = output_;
-    if (force_key_frame || !profile_level_id_)
+    const bool started = codec_ == OutputKind::av1 ? av1_.started() : !!profile_level_id_;
+    if (force_key_frame || !started)
       picture.encodePicFlags = NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
     Require(api_.nvEncEncodePicture(encoder_, &picture), "nvenc-encode");
 
@@ -259,6 +292,13 @@ class NvEncH264Encoder::Session final {
     registered_ = nullptr;
     texture_.Reset();
 
+    if (codec_ == OutputKind::av1) {
+      const bool key = av1_.Normalize(bytes);
+      if (picture.encodePicFlags && !key)
+        Fail("bitstream-recovery-unit", "NVENC did not emit the requested AV1 key frame");
+      RequireEncoderTime(deadline);
+      return {timestamp100ns, key, std::move(bytes)};
+    }
     StripH264Filler(bytes);
     const auto nal = InspectAnnexB(bytes);
     if (!nal.annex_b) Fail("bitstream-annexb", "NVENC output is not Annex-B H264");
@@ -278,7 +318,7 @@ class NvEncH264Encoder::Session final {
   }
 
   UINT32 SetBitrate(UINT32 bitrate) {
-    if (!bitrate) Fail("nvenc-bitrate", "NVENC H264 bitrate must be positive");
+    if (!bitrate) Fail("nvenc-bitrate", "NVENC bitrate must be positive");
     bitrate = std::min<UINT32>(bitrate, kMaxVideoBitrate);
     if (bitrate == config_.rcParams.averageBitRate) return bitrate;
     auto next = config_;
@@ -313,23 +353,25 @@ class NvEncH264Encoder::Session final {
   NV_ENC_REGISTERED_PTR registered_ = nullptr;
   NV_ENC_INPUT_PTR mapped_ = nullptr;
   bool locked_ = false;
+  OutputKind codec_ = OutputKind::h264;
   std::optional<std::string> profile_level_id_;
+  Av1Stream av1_;
 };
 
-NvEncH264Encoder::NvEncH264Encoder(ID3D11Device* device, const VideoProfile& profile)
-    : VideoEncoder(OutputKind::h264, kNvencName, kNvencIdentity),
+NvEncEncoder::NvEncEncoder(ID3D11Device* device, const VideoProfile& profile, OutputKind codec)
+    : VideoEncoder(codec, NvencName(codec), NvencIdentity(codec)),
       session_(std::make_unique<Session>()) {
-  session_->Open(device, profile);
+  session_->Open(device, profile, codec);
 }
 
-NvEncH264Encoder::~NvEncH264Encoder() = default;
+NvEncEncoder::~NvEncEncoder() = default;
 
-EncodedAccessUnit NvEncH264Encoder::Encode(ID3D11Texture2D* texture,
+EncodedAccessUnit NvEncEncoder::Encode(ID3D11Texture2D* texture,
     UINT64 timestamp100ns, bool force_key_frame, EncoderClock::time_point deadline) {
   return session_->Encode(texture, timestamp100ns, force_key_frame, deadline);
 }
 
-UINT32 NvEncH264Encoder::SetBitrate(UINT32 bitrate) {
+UINT32 NvEncEncoder::SetBitrate(UINT32 bitrate) {
   return session_->SetBitrate(bitrate);
 }
 
@@ -356,15 +398,19 @@ void StripH264Filler(std::vector<UINT8>& bytes) {
   bytes.resize(write);
 }
 
-H264Backend ReadH264Backend() {
-  wchar_t value[6]{};
-  const auto length = GetEnvironmentVariableW(L"PIIK_WINDOWS_H264_BACKEND", value, ARRAYSIZE(value));
-  if (!length) return H264Backend::automatic;
+EncoderBackend ReadEncoderBackend(OutputKind codec) {
+  const bool av1 = codec == OutputKind::av1;
+  wchar_t value[9]{};
+  const auto length = GetEnvironmentVariableW(
+      av1 ? L"PIIK_WINDOWS_AV1_BACKEND" : L"PIIK_WINDOWS_H264_BACKEND", value, ARRAYSIZE(value));
+  if (!length) return EncoderBackend::automatic;
   if (length < ARRAYSIZE(value)) {
-    if (_wcsicmp(value, L"auto") == 0) return H264Backend::automatic;
-    if (_wcsicmp(value, L"mft") == 0) return H264Backend::mft;
-    if (_wcsicmp(value, L"nvenc") == 0) return H264Backend::nvenc;
+    if (_wcsicmp(value, L"auto") == 0) return EncoderBackend::automatic;
+    if (_wcsicmp(value, L"mft") == 0) return EncoderBackend::mft;
+    if (_wcsicmp(value, L"nvenc") == 0) return EncoderBackend::nvenc;
+    if (av1 && _wcsicmp(value, L"software") == 0) return EncoderBackend::software;
   }
+  if (av1) Fail("av1-backend-config", "PIIK_WINDOWS_AV1_BACKEND must be auto, mft, nvenc, or software");
   Fail("h264-backend-config", "PIIK_WINDOWS_H264_BACKEND must be auto, mft, or nvenc");
 }
 
@@ -372,30 +418,32 @@ bool IsNvidiaAdapter(const Adapter& adapter) {
   return adapter.description.VendorId == 0x10de;
 }
 
-std::unique_ptr<VideoEncoder> CreateH264Encoder(const Adapter& adapter,
+std::unique_ptr<VideoEncoder> CreateHardwareEncoder(const Adapter& adapter,
     const DeviceContext& device, UINT mft_index, VideoProfile profile,
-    H264Backend backend, const H264Probe& probe) {
+    EncoderBackend backend, OutputKind codec, const EncoderProbe& probe) {
+  if (backend == EncoderBackend::software)
+    Fail("encoder-backend", "The software AV1 test backend is not a hardware encoder");
   profile.bit_rate = std::min<UINT32>(profile.bit_rate, kMaxVideoBitrate);
-  if (backend == H264Backend::nvenc && !IsNvidiaAdapter(adapter))
+  if (backend == EncoderBackend::nvenc && !IsNvidiaAdapter(adapter))
     Fail("nvenc-adapter", "NVENC requires an NVIDIA adapter");
-  if (backend != H264Backend::mft && IsNvidiaAdapter(adapter)) {
+  if (backend != EncoderBackend::mft && IsNvidiaAdapter(adapter)) {
     try {
-      auto encoder = std::make_unique<NvEncH264Encoder>(device.device.Get(), profile);
+      auto encoder = std::make_unique<NvEncEncoder>(device.device.Get(), profile, codec);
       if (probe) probe(*encoder);
-      LogSelected("nvenc", adapter.index, profile);
-      if (backend == H264Backend::automatic)
+      LogSelected(codec, "nvenc", adapter.index, profile);
+      if (backend == EncoderBackend::automatic)
         return std::make_unique<AutoNvEnc>(std::move(encoder), adapter, device.manager,
             mft_index, profile);
       return encoder;
     } catch (const GateFailure& error) {
-      if (backend == H264Backend::nvenc) throw;
-      LogFallback(adapter.index, error);
+      if (backend == EncoderBackend::nvenc) throw;
+      LogFallback(codec, adapter.index, error);
     }
   }
 
-  auto encoder = CreateMftH264(adapter, device.manager.Get(), mft_index, profile);
+  auto encoder = CreateMft(adapter, device.manager.Get(), mft_index, profile, codec);
   if (probe) probe(*encoder);
-  LogSelected("mft", adapter.index, profile);
+  LogSelected(codec, "mft", adapter.index, profile);
   return encoder;
 }
 

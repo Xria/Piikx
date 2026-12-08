@@ -8,19 +8,24 @@ using namespace piik::capture::windows;
 namespace {
 
 constexpr wchar_t kBackendVariable[] = L"PIIK_WINDOWS_H264_BACKEND";
+constexpr wchar_t kAv1BackendVariable[] = L"PIIK_WINDOWS_AV1_BACKEND";
 
-void CheckBackend(const wchar_t* value, H264Backend expected) {
-  assert(SetEnvironmentVariableW(kBackendVariable, value));
-  assert(ReadH264Backend() == expected);
+void CheckBackend(const wchar_t* value, EncoderBackend expected,
+                  piik::capture::OutputKind codec = piik::capture::OutputKind::h264) {
+  assert(SetEnvironmentVariableW(
+      codec == piik::capture::OutputKind::av1 ? kAv1BackendVariable : kBackendVariable, value));
+  assert(ReadEncoderBackend(codec) == expected);
 }
 
-void CheckInvalidBackend(const wchar_t* value) {
-  assert(SetEnvironmentVariableW(kBackendVariable, value));
+void CheckInvalidBackend(const wchar_t* value,
+                         piik::capture::OutputKind codec = piik::capture::OutputKind::h264) {
+  const bool av1 = codec == piik::capture::OutputKind::av1;
+  assert(SetEnvironmentVariableW(av1 ? kAv1BackendVariable : kBackendVariable, value));
   try {
-    ReadH264Backend();
+    ReadEncoderBackend(codec);
     assert(false);
   } catch (const GateFailure& error) {
-    assert(error.stage() == "h264-backend-config");
+    assert(error.stage() == (av1 ? "av1-backend-config" : "h264-backend-config"));
   }
 }
 
@@ -32,13 +37,24 @@ void CheckFiller(std::vector<UINT8> bytes, std::initializer_list<UINT8> expected
 }  // namespace
 
 int main() {
-  CheckBackend(L"AuTo", H264Backend::automatic);
-  CheckBackend(nullptr, H264Backend::automatic);
-  CheckBackend(L"", H264Backend::automatic);
-  CheckBackend(L"MfT", H264Backend::mft);
-  CheckBackend(L"NVENC", H264Backend::nvenc);
+  CheckBackend(L"AuTo", EncoderBackend::automatic);
+  CheckBackend(nullptr, EncoderBackend::automatic);
+  CheckBackend(L"", EncoderBackend::automatic);
+  CheckBackend(L"MfT", EncoderBackend::mft);
+  CheckBackend(L"NVENC", EncoderBackend::nvenc);
   CheckInvalidBackend(L"bad");
   CheckInvalidBackend(L"nvenc-disabled");
+  // The software test encoder exists only for AV1, under its own variable.
+  CheckInvalidBackend(L"software");
+  assert(SetEnvironmentVariableW(kBackendVariable, nullptr));
+  const auto av1 = piik::capture::OutputKind::av1;
+  CheckBackend(nullptr, EncoderBackend::automatic, av1);
+  CheckBackend(L"SOFTWARE", EncoderBackend::software, av1);
+  CheckBackend(L"nvenc", EncoderBackend::nvenc, av1);
+  CheckBackend(L"mft", EncoderBackend::mft, av1);
+  CheckInvalidBackend(L"libaom", av1);
+  CheckInvalidBackend(L"software-1", av1);
+  assert(SetEnvironmentVariableW(kAv1BackendVariable, nullptr));
 
   static_assert(NvEncVbvBufferBits(20'000'000, 60) == 1'000'000);
   static_assert(NvEncVbvBufferBits(100'000, 60) == 5'000);

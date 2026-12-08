@@ -48,7 +48,7 @@ func TestPublicationStopsNACKAfterRTXRepair(t *testing.T) {
 }
 
 func TestMediaOnePublicationTwoSubscribersAndExactRetirement(t *testing.T) {
-	for _, codec := range []string{"vp8", "h264"} {
+	for _, codec := range []string{"vp8", "h264", "av1"} {
 		for _, layerCount := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s/layers=%d", codec, layerCount), func(t *testing.T) {
 				runMediaFanout(t, codec, layerCount)
@@ -272,6 +272,12 @@ func runMediaFanout(t *testing.T, codec string, layerCount int) {
 			videoData = append(videoData, nal...)
 		}
 	}
+	if codec == "av1" {
+		capability.MimeType = webrtc.MimeTypeAV1
+		capability.SDPFmtpLine = "level-idx=5;profile=0;tier=0"
+		// Temporal delimiter, sequence header and one shown key frame OBU.
+		videoData = []byte{0x12, 0, 0x0a, 4, 0, 0, 0, 0x0a, 0x32, 3, 0x10, 0x01, 0x02}
+	}
 	var videos []*webrtc.TrackLocalStaticRTP
 	var packetizers []rtp.Packetizer
 	for _, rid := range metadata.RIDs {
@@ -281,6 +287,9 @@ func runMediaFanout(t *testing.T, codec string, layerCount int) {
 		var payloader rtp.Payloader = &codecs.VP8Payloader{EnablePictureID: true}
 		if codec == "h264" {
 			payloader = &codecs.H264Payloader{}
+		}
+		if codec == "av1" {
+			payloader = &codecs.AV1Payloader{}
 		}
 		packetizers = append(packetizers, rtp.NewPacketizer(1200, 96, uint32(len(videos)),
 			payloader, rtp.NewRandomSequencer(), 90_000))

@@ -24,6 +24,9 @@ const h264PayloadType = 102
 // Receivers also accept Constrained Baseline offers; forwarding rewrites to h264PayloadType.
 const h264BaselinePayloadType = 104
 const vp8PayloadType = 96
+
+// Browser-standard AV1 payload type; its RTX pair (46) stays clear of the others.
+const av1PayloadType = 45
 const allRecoveryLayers = ^uint32(0)
 
 var ErrSourceCapacity = errors.New("native media source capacity is exhausted")

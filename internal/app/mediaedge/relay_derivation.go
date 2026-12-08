@@ -374,7 +374,7 @@ func (run *relayRun) read(stream *nativecapture.Stream) {
 				}
 			}
 		case nativecapture.FrameH264, nativecapture.FrameVP8:
-			if frame.Layer > source.outputGroupCapacity() || (frame.Kind == nativecapture.FrameH264) != (source.codec == "h264") {
+			if frame.Layer > source.outputGroupCapacity() || frame.Kind.VideoCodec() != source.codec {
 				err = errors.New("native relay output does not match its source")
 				break
 			}

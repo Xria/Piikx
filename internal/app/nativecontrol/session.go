@@ -166,7 +166,7 @@ func (session *Session) Handle(ctx context.Context, payload []byte) (result any,
 		}
 		return captureOptionsResponse{
 			responseEnvelope: response(envelope, "capture-options"),
-			Adapters:         session.capabilities.Adapters,
+			Adapters:         captureOptionAdapters(session.capabilities.Adapters),
 		}, nil
 	case "capture-debug-snapshot":
 		var request captureDebugSnapshotRequest
@@ -256,7 +256,7 @@ func (session *Session) Handle(ctx context.Context, payload []byte) (result any,
 			!identityPattern.MatchString(request.ShareID) ||
 			!request.Source.Valid() || !validUploadLimit(request.MaxVideoBitratePerEdge) ||
 			request.EdgeCapacity < 1 || request.EdgeCapacity > maxEdgeCapacity ||
-			(request.Codec != "auto" && request.Codec != "h264" && request.Codec != "vp8") {
+			(request.Codec != "auto" && request.Codec != "h264" && request.Codec != "vp8" && request.Codec != "av1") {
 			return nil, protocolViolation("native start-share request is invalid")
 		}
 		if !nativeQualityProfile(request.Profile).Valid() {
@@ -781,6 +781,9 @@ func (session *Session) startShare(
 	}
 	if request.Codec == "vp8" && !session.capabilities.SoftwareVP8 {
 		return nil, errors.New("native VP8 encoding is unavailable")
+	}
+	if request.Codec == "av1" && !session.capabilities.Summary().HardwareAV1 {
+		return nil, errors.New("native AV1 encoding is unavailable")
 	}
 	session.mu.Lock()
 	if session.closed || ctx.Err() != nil || session.host != nil || session.viewer != nil {
@@ -1424,4 +1427,15 @@ func (session *Session) traceRequest(request requestEnvelope, payload []byte) fu
 		logger.Debug("piik-client", "event", "native-request-ended", "durationMs", time.Since(started).Milliseconds(),
 			"failed", err != nil || rejected, "code", failure.Code, diagnostics.Error(err))
 	}
+}
+
+// The strict capture-options adapter schema predates AV1. Pages learn AV1 from
+// nativeMedia.hardwareAV1, and the capture helper tries every AV1 encoder itself.
+func captureOptionAdapters(adapters []nativecapture.Adapter) []nativecapture.Adapter {
+	listed := make([]nativecapture.Adapter, len(adapters))
+	for index, adapter := range adapters {
+		adapter.HardwareAV1 = nil
+		listed[index] = adapter
+	}
+	return listed
 }

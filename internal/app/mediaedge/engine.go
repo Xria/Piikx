@@ -48,9 +48,19 @@ var vp8Capability = webrtc.RTPCodecCapability{
 	RTCPFeedback: videoFeedback,
 }
 
+// AV1 Main uses the Browser-standard fmtp. Pion matches AV1 by profile only,
+// and receivers decode the actual sequence-header level.
+var av1Capability = webrtc.RTPCodecCapability{
+	MimeType:     webrtc.MimeTypeAV1,
+	ClockRate:    videoClockRate,
+	SDPFmtpLine:  "level-idx=5;profile=0;tier=0",
+	RTCPFeedback: videoFeedback,
+}
+
 var videoCodecs = map[string]webrtc.RTPCodecParameters{
 	"h264": {RTPCodecCapability: h264Capability, PayloadType: h264PayloadType},
 	"vp8":  {RTPCodecCapability: vp8Capability, PayloadType: vp8PayloadType},
+	"av1":  {RTPCodecCapability: av1Capability, PayloadType: av1PayloadType},
 }
 
 type EngineOptions struct {
@@ -96,7 +106,7 @@ func NewEngine(options EngineOptions) (*Engine, error) {
 	mediaEngine := &webrtc.MediaEngine{}
 	receiveCodecs := []webrtc.RTPCodecParameters{videoCodecs["h264"], {
 		RTPCodecCapability: h264Profile(h264ConstrainedBaselineProfileLevelID), PayloadType: h264BaselinePayloadType,
-	}, videoCodecs["vp8"]}
+	}, videoCodecs["vp8"], videoCodecs["av1"]}
 	for _, primary := range receiveCodecs {
 		if err := mediaEngine.RegisterCodec(primary, webrtc.RTPCodecTypeVideo); err != nil {
 			return nil, err
@@ -205,7 +215,9 @@ func (engine *Engine) newSource(codec string, capacity, layers int, relay *Relay
 		source.recoveryRequests = make(chan struct{}, 1)
 		source.recoveryStopped = make(chan struct{})
 	}
-	if relay != nil {
+	// AV1 relays forward the received representation; deriving a lower AV1
+	// output (decode plus AV1 encode) is not available yet.
+	if relay != nil && codec != "av1" {
 		source.relay = &relayDerivation{source: source, options: *relay}
 	}
 	media, err := forwarding.NewEncodedSource(forwarding.SourceOptions{

@@ -65,6 +65,7 @@ func (catalog encoderCapabilities) mediaCapabilities() loopback.NativeMediaCapab
 		SystemAudio:                  native.SystemAudio,
 		ShareVolume:                  native.SystemAudio,
 		ReceiverReuse:                true,
+		AV1Receive:                   true,
 		MaxRelayChildren:             protocol.MaxViewersPerRoomLimit,
 		MaxAudioBitrate:              nativeaudio.MaxSendBitrate,
 		MaxVideoResolution:           protocol.QualityResolution{Width: nativecapture.MaxVideoDimension, Height: nativecapture.MaxVideoDimension},

@@ -7,12 +7,15 @@
 
 namespace piik::capture::windows {
 
-class NvEncH264Encoder final : public VideoEncoder {
+// Direct NVENC session for H.264 or AV1, using the codec-specific bitstream
+// checks shared with the Media Foundation path.
+class NvEncEncoder final : public VideoEncoder {
  public:
   // The caller supplies a multithread-protected D3D11 device and serializes
   // each session, as with LiveEncoder.
-  NvEncH264Encoder(ID3D11Device* device, const VideoProfile& profile);
-  ~NvEncH264Encoder() override;
+  NvEncEncoder(ID3D11Device* device, const VideoProfile& profile,
+               OutputKind codec = OutputKind::h264);
+  ~NvEncEncoder() override;
 
   EncodedAccessUnit Encode(ID3D11Texture2D* texture, UINT64 timestamp100ns,
       bool force_key_frame,
@@ -32,14 +35,17 @@ constexpr UINT32 NvEncVbvBufferBits(UINT32 bitrate, UINT32 fps) {
   return static_cast<UINT32>((UINT64{bitrate} * frames + fps - 1) / fps);
 }
 
-enum class H264Backend { automatic, mft, nvenc };
+// PIIK_WINDOWS_H264_BACKEND and PIIK_WINDOWS_AV1_BACKEND select auto, mft or
+// nvenc. AV1 also accepts software: WebRTC's libaom, for tests on machines
+// without an AV1 hardware encoder; it is never chosen otherwise.
+enum class EncoderBackend { automatic, mft, nvenc, software };
 
-H264Backend ReadH264Backend();
+EncoderBackend ReadEncoderBackend(OutputKind codec);
 bool IsNvidiaAdapter(const Adapter& adapter);
 
-using H264Probe = std::function<void(VideoEncoder&)>;
-std::unique_ptr<VideoEncoder> CreateH264Encoder(const Adapter& adapter,
+using EncoderProbe = std::function<void(VideoEncoder&)>;
+std::unique_ptr<VideoEncoder> CreateHardwareEncoder(const Adapter& adapter,
     const DeviceContext& device, UINT mft_index, VideoProfile profile,
-    H264Backend backend, const H264Probe& probe = {});
+    EncoderBackend backend, OutputKind codec, const EncoderProbe& probe = {});
 
 }  // namespace piik::capture::windows

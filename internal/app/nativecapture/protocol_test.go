@@ -97,6 +97,23 @@ func TestReadSnapshotEnvelope(t *testing.T) {
 	}
 }
 
+func TestReadFrameAcceptsAV1Video(t *testing.T) {
+	var buffer bytes.Buffer
+	frame := Frame{Kind: FrameAV1, KeyFrame: true, Layer: 1, Width: 1280, Height: 720,
+		Timestamp: time.Second, Duration: 16 * time.Millisecond, Data: []byte{0x12, 0x00}}
+	if err := writeFrame(&buffer, frame); err != nil {
+		t.Fatal(err)
+	}
+	read, err := readFrame(&buffer)
+	if err != nil || read.Kind != FrameAV1 || !read.KeyFrame || read.Layer != 1 ||
+		read.Kind.VideoCodec() != "av1" {
+		t.Fatalf("AV1 frame = %+v, %v", read, err)
+	}
+	if FrameH264.VideoCodec() != "h264" || FrameVP8.VideoCodec() != "vp8" || FramePCM.VideoCodec() != "" {
+		t.Fatal("frame codec names changed")
+	}
+}
+
 func TestReadFrameRejectsInvalidKindsFlagsAndBounds(t *testing.T) {
 	base := make([]byte, envelopeHeaderBytes+1)
 	copy(base, "SMED")
@@ -108,7 +125,7 @@ func TestReadFrameRejectsInvalidKindsFlagsAndBounds(t *testing.T) {
 	binary.BigEndian.PutUint32(base[28:32], 1)
 	for _, mutate := range []func([]byte){
 		func(value []byte) { value[4] = 1 },
-		func(value []byte) { value[5] = 9 },
+		func(value []byte) { value[5] = 10 },
 		func(value []byte) { value[6] = 2 },
 		func(value []byte) { value[7] = maxOutputs },
 		func(value []byte) { binary.BigEndian.PutUint16(value[24:26], 1279) },

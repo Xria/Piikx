@@ -54,10 +54,111 @@ class AnnexBEncoder final : public piik::capture::windows::VideoEncoder {
   UINT32 SetBitrate(UINT32 bitrate) override { return bitrate; }
 };
 
+class Av1Encoder final : public piik::capture::windows::VideoEncoder {
+ public:
+  Av1Encoder() : VideoEncoder(piik::capture::OutputKind::av1, "fixture-av1", "fixture-av1") {}
+  EncodedAccessUnit Encode(ID3D11Texture2D*, UINT64 timestamp, bool key,
+      EncoderClock::time_point) override {
+    // Temporal delimiter, then a sequence header and a key or inter frame OBU.
+    if (key) return {timestamp, true, {0x12, 0, 0x0a, 1, 0, 0x32, 2, 0x10, 0x01}};
+    return {timestamp, false, {0x12, 0, 0x32, 2, 0x30, 0x01}};
+  }
+  UINT32 SetBitrate(UINT32 bitrate) override { return bitrate; }
+};
+
+ComPtr<ID3D11Texture2D> Nv12(ID3D11Device* device, UINT32 width, UINT32 height) {
+  D3D11_TEXTURE2D_DESC description{};
+  description.Width = width;
+  description.Height = height;
+  description.MipLevels = 1;
+  description.ArraySize = 1;
+  description.Format = DXGI_FORMAT_NV12;
+  description.SampleDesc.Count = 1;
+  description.Usage = D3D11_USAGE_STAGING;
+  description.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+  ComPtr<ID3D11Texture2D> texture;
+  Check(device->CreateTexture2D(&description, nullptr, &texture), "fixture-nv12");
+  return texture;
+}
+
+void CheckAv1Hardware(ID3D11Device* device) {
+  const VideoProfile ceiling{1280, 720, 30, 2'500'000};
+  std::vector<std::pair<UINT32, UINT32>> factory_sizes;
+  AdaptiveEncoder encoder(piik::capture::OutputKind::av1, ceiling, device,
+      [&](const VideoProfile& profile) {
+        factory_sizes.emplace_back(profile.width, profile.height);
+        return std::make_unique<Av1Encoder>();
+      });
+  // AV1 hardware keeps the larger AV1 minimum surface.
+  const auto output = encoder.Encode([&](UINT32 width, UINT32 height) {
+    assert(width == 256 && height == 144);
+    return Nv12(device, width, height);
+  }, 160, 90, 1'000'000, true, ceiling.bit_rate);
+  assert(output && output->access_unit.key_frame && output->width == 256);
+  assert(factory_sizes == (std::vector<std::pair<UINT32, UINT32>>{{256, 144}}));
+
+  const auto env = webrtc::CreateEnvironment();
+  Failure failure;
+  HardwareEncoder hardware(env, ceiling, [](const VideoProfile&) {
+    return std::make_unique<Av1Encoder>();
+  }, nullptr, failure, nullptr, piik::capture::OutputKind::av1);
+  webrtc::VideoCodec config{};
+  config.codecType = webrtc::kVideoCodecH264;
+  config.width = 640;
+  config.height = 360;
+  config.maxFramerate = 30;
+  config.startBitrate = 1000;
+  const webrtc::VideoEncoder::Settings settings(webrtc::VideoEncoder::Capabilities(false), 1, 1200);
+  assert(hardware.InitEncode(&config, settings) == WEBRTC_VIDEO_CODEC_ENCODER_FAILURE);
+  try {
+    failure.Rethrow();
+    assert(false);
+  } catch (const GateFailure& error) {
+    assert(error.stage() == "adaptive-av1-config");
+  }
+  Failure fresh;
+  HardwareEncoder av1(env, ceiling, [](const VideoProfile&) {
+    return std::make_unique<Av1Encoder>();
+  }, nullptr, fresh, nullptr, piik::capture::OutputKind::av1);
+  config.codecType = webrtc::kVideoCodecAV1;
+  config.SetScalabilityMode(webrtc::ScalabilityMode::kL1T3);
+  assert(av1.InitEncode(&config, settings) == WEBRTC_VIDEO_CODEC_ENCODER_FAILURE);
+  config.SetScalabilityMode(webrtc::ScalabilityMode::kL1T1);
+  Failure accepted;
+  HardwareEncoder single(env, ceiling, [](const VideoProfile&) {
+    return std::make_unique<Av1Encoder>();
+  }, nullptr, accepted, nullptr, piik::capture::OutputKind::av1);
+  assert(single.InitEncode(&config, settings) == WEBRTC_VIDEO_CODEC_OK);
+  const auto info = single.GetEncoderInfo();
+  assert(info.implementation_name == "fixture-av1" && !info.is_qp_trusted.value_or(true));
+  assert(!info.scaling_settings.thresholds);
+}
+
+void CheckAv1Software(ID3D11Device* device) {
+  // The test backend runs WebRTC's libaom through the same adaptation pipeline.
+  const VideoProfile ceiling{320, 180, 30, 600'000};
+  AdaptiveEncoder encoder(piik::capture::OutputKind::av1, ceiling, device, nullptr);
+  Av1Stream stream;
+  bool key = false;
+  for (UINT64 frame = 1; frame <= 3; ++frame) {
+    const auto output = encoder.Encode([&](UINT32 width, UINT32 height) {
+      return Nv12(device, width, height);
+    }, 320, 180, frame * 333'333, frame == 1, ceiling.bit_rate);
+    if (!output) continue;
+    auto bytes = output->access_unit.bytes;
+    const bool normalized_key = stream.Normalize(bytes);
+    assert(normalized_key == output->access_unit.key_frame);
+    // libaom already carries the sequence header on its key frame.
+    assert(bytes == output->access_unit.bytes);
+    key = key || normalized_key;
+  }
+  assert(key);
+}
+
 void CheckH264BitrateCompensation() {
   constexpr UINT32 ceiling = 20'000'000;
   const auto at_fps = [=](UINT32 bitrate, double fps) {
-    return H264BitrateForCadence(bitrate, 60, fps, ceiling);
+    return HardwareBitrateForCadence(bitrate, 60, fps, ceiling);
   };
   assert(at_fps(14'840'000, 1) == 18'550'000);
   assert(at_fps(6'960'000, 1) == 8'700'000);
@@ -69,8 +170,8 @@ void CheckH264BitrateCompensation() {
   assert(at_fps(ceiling, 30) == ceiling);
   assert(at_fps(ceiling, 55) == ceiling);
   assert(at_fps(ceiling, 60) == ceiling);
-  assert(H264BitrateForCadence(220'000'000, 60, 1, 300'000'000) == 240'000'000);
-  assert(H264BitrateForCadence(300'000'000, 60, 60, 300'000'000) == 240'000'000);
+  assert(HardwareBitrateForCadence(220'000'000, 60, 1, 300'000'000) == 240'000'000);
+  assert(HardwareBitrateForCadence(300'000'000, 60, 60, 300'000'000) == 240'000'000);
 }
 
 void CheckH264EncodeSize(ID3D11Device* device) {
@@ -179,13 +280,15 @@ int main() {
   assert(bitrate_stats.applied_bitrate_bps.load() == 0);
   try {
     CheckH264EncodeSize(device.Get());
+    CheckAv1Hardware(device.Get());
+    CheckAv1Software(device.Get());
   } catch (const GateFailure& error) {
-    std::cerr << "CheckH264EncodeSize failed: stage=" << error.stage()
+    std::cerr << "Adaptive encoder check failed: stage=" << error.stage()
               << " hr=0x" << std::hex << static_cast<UINT32>(error.result())
               << std::dec << " detail=" << error.what() << '\n';
     return 1;
   } catch (const std::exception& error) {
-    std::cerr << "CheckH264EncodeSize failed: " << error.what() << '\n';
+    std::cerr << "Adaptive encoder check failed: " << error.what() << '\n';
     return 1;
   }
 }

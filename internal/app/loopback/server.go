@@ -108,6 +108,8 @@ type NativeMediaCapabilities struct {
 	ProcessAudioExclusion        bool                       `json:"processAudioExclusion,omitempty"`
 	SystemAudio                  bool                       `json:"systemAudio"`
 	HardwareH264                 bool                       `json:"hardwareH264"`
+	HardwareAV1                  bool                       `json:"hardwareAV1,omitempty"`
+	AV1Receive                   bool                       `json:"av1Receive,omitempty"` // Receives and forwards AV1-only offers.
 	SoftwareVP8                  bool                       `json:"softwareVP8"`
 	EncoderQualityPreference     bool                       `json:"encoderQualityPreference,omitempty"`
 	SingleOutput                 bool                       `json:"singleOutput,omitempty"`

@@ -19,6 +19,7 @@ func TestRuntimeCapabilities(t *testing.T) {
 		{`{"sfu":true,"extra":{"enabled":true}}`, RuntimeCapabilities{Sfu: true}},
 		{`{"sfu":true,"sfuOnly":true}`, RuntimeCapabilities{Sfu: true, SfuOnly: true}},
 		{`{"sfu":true,"agoraRelay":true}`, RuntimeCapabilities{Sfu: true, AgoraRelay: true}},
+		{`{"sfu":true,"sfuAv1":true}`, RuntimeCapabilities{Sfu: true, SfuAV1: true}},
 		{`{"natPrediction":true,"SFU":true}`, RuntimeCapabilities{NatPrediction: true}},
 		{`{"sfu":true,"natPrediction":true}`, RuntimeCapabilities{Sfu: true, NatPrediction: true}},
 		{`{"sfu":"ignored duplicate","sfu":true}`, RuntimeCapabilities{Sfu: true}},

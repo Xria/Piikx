@@ -19,6 +19,28 @@ func TestDecodeProbeSeparatesCaptureAudioAndHardwareEncode(t *testing.T) {
 	}
 }
 
+func TestDecodeProbeReadsOptionalHardwareAV1(t *testing.T) {
+	capabilities, err := decodeProbe([]byte(validProbe))
+	if err != nil || capabilities.Summary().HardwareAV1 {
+		t.Fatal("a probe without AV1 encoders advertised AV1", err)
+	}
+	withAV1 := strings.Replace(validProbe, `"identity":"{encoder}"}]}`,
+		`"identity":"{encoder}"}],"hardwareAV1":[{"index":0,"name":"AV1","identity":"{av1}"}]}`, 1)
+	capabilities, err = decodeProbe([]byte(withAV1))
+	if err != nil || !capabilities.Summary().HardwareAV1 || !capabilities.Summary().HardwareH264 {
+		t.Fatal("hardware AV1 encoder was not reported", err)
+	}
+	for _, invalid := range []string{
+		strings.Replace(withAV1, `"hardwareAV1":[{"index":0,"name":"AV1","identity":"{av1}"}]`,
+			`"hardwareAV1":[{"index":0,"name":"AV1","identity":"{av1}"},{"index":0,"name":"AV1 2","identity":"{av2}"}]`, 1),
+		strings.Replace(withAV1, `"name":"AV1"`, `"name":""`, 1),
+	} {
+		if _, err := decodeProbe([]byte(invalid)); err == nil {
+			t.Fatalf("invalid AV1 encoder list was accepted: %s", invalid)
+		}
+	}
+}
+
 func TestDecodeProbeRejectsUnknownTrailingAndDuplicateData(t *testing.T) {
 	tests := []string{
 		strings.Replace(validProbe, `"protocol":7`, `"protocol":7,"extra":true`, 1),

@@ -301,7 +301,7 @@ func TestPortMappingCandidateUsesObservedPublicAddress(t *testing.T) {
 }
 
 func TestOneEncodedSourceFeedsTwoIndependentEdges(t *testing.T) {
-	for _, codec := range []string{"h264", "vp8"} {
+	for _, codec := range []string{"h264", "vp8", "av1"} {
 		t.Run(codec, func(t *testing.T) { testEncodedSourceFanout(t, codec) })
 	}
 }
@@ -354,6 +354,10 @@ func testEncodedSourceFanout(t *testing.T, codec string) {
 	if codec == "vp8" {
 		accessUnit = []byte{0x10, 0, 0, 0x9d, 0x01, 0x2a, 0x80, 0x02, 0xe0, 0x01, 0}
 	}
+	if codec == "av1" {
+		// Temporal delimiter, sequence header and a shown key frame OBU.
+		accessUnit = []byte{0x12, 0, 0x0a, 4, 0, 0, 0, 0x0a, 0x32, 3, 0x10, 0x01, 0x02}
+	}
 	if err = writeSourceFrame(source, accessUnit, time.Second, time.Second/30); err != nil {
 		t.Fatal(err)
 	}
@@ -365,6 +369,11 @@ func testEncodedSourceFanout(t *testing.T, codec string) {
 		if parseErr != nil || string(payload) != string(accessUnit) || packet.S != 1 {
 			t.Fatalf("VP8 packetizer changed its encoded source: %v", parseErr)
 		}
+	}
+	// The sequence header starts a new coded video sequence (N=1, Z=0), which
+	// LiveKit and receivers treat as the AV1 key frame.
+	if codec == "av1" && (first.PayloadType != av1PayloadType || first.Payload[0]&0x88 != 0x08) {
+		t.Fatalf("AV1 key frame packet = pt %d header %#x", first.PayloadType, first.Payload[0])
 	}
 	// Verify feedback delivery independently of the upstream bootstrap throttle.
 	source.media.GetAllBuffers()[0].SetPLIThrottle(0)
@@ -863,7 +872,7 @@ func newAudioReceiver(t *testing.T) *webrtc.PeerConnection {
 func newReceiverWithAudio(t *testing.T, includeAudio bool, bindAddress string) *webrtc.PeerConnection {
 	t.Helper()
 	mediaEngine := &webrtc.MediaEngine{}
-	for _, codec := range []string{"h264", "vp8"} {
+	for _, codec := range []string{"h264", "vp8", "av1"} {
 		if err := mediaEngine.RegisterCodec(videoCodecs[codec], webrtc.RTPCodecTypeVideo); err != nil {
 			t.Fatal(err)
 		}

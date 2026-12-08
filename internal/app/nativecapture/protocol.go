@@ -75,13 +75,29 @@ const (
 	FrameLayerUnavailable FrameKind = 6
 	FrameControl          FrameKind = 7
 	FrameSnapshot         FrameKind = 8
+	FrameAV1              FrameKind = 9
 )
 
 const FrameFlagHDR = 1
 
+// VideoCodec names an encoded video frame's codec, or "" for other frames.
+func (kind FrameKind) VideoCodec() string {
+	switch kind {
+	case FrameH264:
+		return "h264"
+	case FrameVP8:
+		return "vp8"
+	case FrameAV1:
+		return "av1"
+	default:
+		return ""
+	}
+}
+
 type Frame struct {
 	Kind FrameKind
-	// KeyFrame denotes independent recovery, including H264 SPS/PPS when needed.
+	// KeyFrame denotes independent recovery, including H264 SPS/PPS or the AV1
+	// sequence header when needed.
 	KeyFrame    bool
 	Layer       int
 	Width       uint32
@@ -129,7 +145,7 @@ func parseFrameHeader(header []byte) (Frame, uint32, error) {
 	kind := FrameKind(header[5])
 	size := binary.BigEndian.Uint32(header[28:32])
 	if string(header[:4]) != "SMED" || header[4] != 2 ||
-		kind < FramePCM || kind > FrameSnapshot || size > uint32(maxFrameBytes(kind)) ||
+		kind < FramePCM || kind > FrameAV1 || size > uint32(maxFrameBytes(kind)) ||
 		(kind != FrameSnapshot && (kind == FrameBegin) != (size == 0)) {
 		return Frame{}, 0, errors.New("native capture frame header is invalid")
 	}
@@ -140,7 +156,7 @@ func parseFrameHeader(header []byte) (Frame, uint32, error) {
 	if kind == FrameSnapshot {
 		seq := binary.LittleEndian.Uint64(header[8:16])
 		flags := header[6]
-		if seq == 0 || duration100ns != 0 || layer != 0 || flags &^ FrameFlagHDR != 0 ||
+		if seq == 0 || duration100ns != 0 || layer != 0 || flags&^FrameFlagHDR != 0 ||
 			width > MaxVideoDimension || height > MaxVideoDimension ||
 			(size == 0 && (flags != 0 || width != 0 || height != 0)) ||
 			(size != 0 && (width == 0 || height == 0)) {
@@ -149,7 +165,7 @@ func parseFrameHeader(header []byte) (Frame, uint32, error) {
 		return Frame{Kind: kind, Width: width, Height: height, SnapshotSeq: seq, HDR: flags == FrameFlagHDR}, size, nil
 	}
 	timestamp100ns := binary.BigEndian.Uint64(header[8:16])
-	isVideo := kind == FrameH264 || kind == FrameVP8
+	isVideo := kind == FrameH264 || kind == FrameVP8 || kind == FrameAV1
 	isTimed := isVideo || kind == FramePCM || kind == FrameBegin
 	const maxTime100ns = uint64(1<<63-1) / 100
 	if timestamp100ns > maxTime100ns || duration100ns > maxTime100ns ||

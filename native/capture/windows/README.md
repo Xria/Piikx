@@ -7,8 +7,9 @@ its PID and process creation time, and has independent modes for:
 - capability discovery (`--probe`);
 - process-tree inclusion/exclusion or default-device loopback PCM
   (`--capture-audio`); or
-- WGC/D3D11 screen/window video with adapter-bound Media Foundation H.264 or
-  libvpx VP8 output (`--capture-video --codec auto|h264|vp8`).
+- WGC/D3D11 screen/window video with adapter-bound hardware H.264 or AV1
+  (direct NVENC on NVIDIA, otherwise Media Foundation) or libvpx VP8 output
+  (`--capture-video --codec auto|h264|vp8|av1`).
 - bounded 320x180 BMP source previews (`--preview`), delivered once per target
   over the local control connection rather than the media route.
 
@@ -42,8 +43,16 @@ owns selection and failure behavior.
 
 Auto measures delivered frame cadence through the target-profile encoding
 pipeline within a four-second selection budget; H.264 that sustains the target
-needs no software comparison. The selected codec remains fixed across profile
-and source changes. VP8 reads the existing
+needs no software comparison. Auto never selects AV1. Explicit H.264 or AV1
+validates one actual output frame and never changes codec on failure. AV1
+output must be low-overhead Main-profile OBUs; a key frame lacking a sequence
+header receives the stream's latest one. The probe lists `hardwareAV1` encoders
+per adapter, and AV1 frames use output kind 9. `PIIK_WINDOWS_H264_BACKEND` and
+`PIIK_WINDOWS_AV1_BACKEND` select `auto`, `mft` or `nvenc`; AV1 also accepts
+`software`, a test-only libaom encoder from the pinned WebRTC SDK for machines
+without an AV1 hardware encoder. AV1 adapts through rate control without QP
+quality scaling, because WebRTC m152 has no AV1 QP parser. The selected codec
+remains fixed across profile and source changes. VP8 reads the existing
 NV12 surface through one staging texture and uses the same encoded-frame
 boundary. The process has no network fallback. The App
 consumes the selected process or system-audio stream through its native media

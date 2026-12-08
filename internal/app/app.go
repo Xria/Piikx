@@ -182,6 +182,7 @@ func Run(ctx context.Context, options Options) (returnedErr error) {
 		slog.Debug("piik-client", "event", "native-capabilities",
 			"video", nativeMedia.capabilities.Video, "processAudio", nativeMedia.capabilities.ProcessAudio,
 			"systemAudio", nativeMedia.capabilities.SystemAudio, "hardwareH264", nativeMedia.capabilities.HardwareH264,
+			"hardwareAV1", nativeMedia.capabilities.HardwareAV1,
 			"softwareVP8", nativeMedia.capabilities.SoftwareVP8, "agoraPublish", nativeMedia.capabilities.AgoraPublish,
 			diagnostics.Error(nativeMedia.discoveryErr))
 	}
@@ -737,7 +738,7 @@ func discoverNativeMedia(ctx context.Context, configuredPath, configuredAgoraPat
 	capabilities, err := nativecapture.Discover(ctx, path)
 	if err != nil {
 		return nativeRuntime{captureProcess: path, discoveryErr: err,
-			capabilities: loopback.NativeMediaCapabilities{ReceiverReuse: true, MaxRelayChildren: mediaedge.MaxRelayChildren}}
+			capabilities: loopback.NativeMediaCapabilities{ReceiverReuse: true, AV1Receive: true, MaxRelayChildren: mediaedge.MaxRelayChildren}}
 	}
 	summary := capabilities.Summary()
 	agoraPath := discoverAgoraProcess(summary, configuredAgoraPath)
@@ -767,6 +768,8 @@ func discoverNativeMedia(ctx context.Context, configuredPath, configuredAgoraPat
 			CaptureFailureDetails:        true,
 			SystemAudio:                  summary.SystemAudio,
 			HardwareH264:                 summary.HardwareH264,
+			HardwareAV1:                  summary.HardwareAV1,
+			AV1Receive:                   true,
 			SoftwareVP8:                  summary.SoftwareVP8,
 			EncoderQualityPreference:     summary.Video && capabilities.EncoderQualityPreference,
 			SingleOutput:                 summary.Video,

@@ -193,7 +193,20 @@ struct HardwareBitrateStats {
   std::atomic<UINT32> applied_bitrate_bps{0};
 };
 
-UINT32 H264BitrateForCadence(UINT64 bitrate, UINT32 configured_fps,
+webrtc::VideoCodecType CodecType(OutputKind kind) {
+  switch (kind) {
+    case OutputKind::h264: return webrtc::kVideoCodecH264;
+    case OutputKind::vp8: return webrtc::kVideoCodecVP8;
+    case OutputKind::av1: return webrtc::kVideoCodecAV1;
+    default: Fail("adaptive-codec", "Unsupported adaptive encoder codec");
+  }
+}
+
+const char* CodecLabel(OutputKind kind) {
+  return kind == OutputKind::h264 ? "h264" : kind == OutputKind::av1 ? "av1" : "vp8";
+}
+
+UINT32 HardwareBitrateForCadence(UINT64 bitrate, UINT32 configured_fps,
     double requested_fps, UINT32 ceiling) {
   // Like Chromium's MFT adapter, compensate for the fixed encoder cadence.
   // Cap compensation at 25% and the share ceiling to bound the target on
@@ -205,15 +218,17 @@ UINT32 H264BitrateForCadence(UINT64 bitrate, UINT32 configured_fps,
       1.0, static_cast<double>(limit)));
 }
 
+// One H.264 or AV1 hardware encoder behind WebRTC's adaptation pipeline.
 class HardwareEncoder final : public webrtc::VideoEncoder {
  public:
   HardwareEncoder(const webrtc::Environment& env, VideoProfile ceiling,
                   AdaptiveEncoder::Factory create,
                   std::unique_ptr<piik::capture::windows::VideoEncoder> initial,
-                  Failure& failure, HardwareBitrateStats* bitrate_stats = nullptr)
-      : env_(env), ceiling_(ceiling), create_(std::move(create)),
+                  Failure& failure, HardwareBitrateStats* bitrate_stats = nullptr,
+                  OutputKind kind = OutputKind::h264)
+      : env_(env), ceiling_(ceiling), kind_(kind), create_(std::move(create)),
         initial_(std::move(initial)), failure_(failure), bitrate_stats_(bitrate_stats) {
-    Check(CoInitializeEx(nullptr, COINIT_MULTITHREADED), "adaptive-h264-apartment");
+    Check(CoInitializeEx(nullptr, COINIT_MULTITHREADED), Stage("apartment"));
   }
   ~HardwareEncoder() override {
     initial_.reset();
@@ -224,19 +239,22 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
   int32_t InitEncode(const webrtc::VideoCodec* config, const Settings&) override {
     Release();
     try {
-      if (!config || config->codecType != webrtc::kVideoCodecH264 ||
+      if (!config || config->codecType != CodecType(kind_) ||
           config->width == 0 || config->height == 0 || (config->width & 1) ||
           (config->height & 1) || config->width > ceiling_.width ||
           config->height > ceiling_.height || config->maxFramerate == 0 ||
           config->maxFramerate > ceiling_.frame_rate || config->startBitrate == 0 ||
-          config->numberOfSimulcastStreams > 1 || config->H264().numberOfTemporalLayers > 1) {
-        Fail("adaptive-h264-config", "WebRTC requested an unsupported H264 configuration");
+          config->numberOfSimulcastStreams > 1 ||
+          (kind_ == OutputKind::h264 && config->H264().numberOfTemporalLayers > 1) ||
+          (kind_ == OutputKind::av1 && config->GetScalabilityMode().value_or(
+              webrtc::ScalabilityMode::kL1T1) != webrtc::ScalabilityMode::kL1T1)) {
+        Fail(Stage("config"), "WebRTC requested an unsupported hardware encoder configuration");
       }
       profile_ = ceiling_;
       profile_.width = config->width;
       profile_.height = config->height;
       profile_.frame_rate = config->maxFramerate;
-      profile_.bit_rate = H264BitrateForCadence(UINT64{config->startBitrate} * 1000,
+      profile_.bit_rate = HardwareBitrateForCadence(UINT64{config->startBitrate} * 1000,
           profile_.frame_rate, profile_.frame_rate, ceiling_.bit_rate);
       applied_bitrate_ = profile_.bit_rate;
       if (initial_ && profile_.width == ceiling_.width &&
@@ -247,8 +265,8 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
         initial_.reset();
         encoder_ = create_(profile_);
       }
-      if (!encoder_ || encoder_->kind != OutputKind::h264)
-        Fail("adaptive-h264-create", "The native H264 encoder is unavailable");
+      if (!encoder_ || encoder_->kind != kind_)
+        Fail(Stage("create"), "The native hardware encoder is unavailable");
       if (bitrate_stats_) {
         bitrate_stats_->adjusted_bitrate_bps.store(profile_.bit_rate, std::memory_order_relaxed);
         bitrate_stats_->applied_bitrate_bps.store(applied_bitrate_, std::memory_order_relaxed);
@@ -256,7 +274,7 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
       return WEBRTC_VIDEO_CODEC_OK;
     } catch (...) {
       if (config) {
-        std::osyncstream(std::cerr) << "event=encoder-initialization-failed codec=h264 width="
+        std::osyncstream(std::cerr) << "event=encoder-initialization-failed codec=" << CodecLabel(kind_) << " width="
             << config->width << " height=" << config->height
             << " fps=" << config->maxFramerate << " bitrate=" << config->startBitrate * 1000 << '\n';
       }
@@ -288,7 +306,7 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
       const UINT32 bitrate = rates.bitrate.get_sum_bps();
       if (bitrate != rates.bitrate.GetBitrate(0, 0) ||
           !std::isfinite(rates.framerate_fps))
-        Fail("adaptive-h264-rates", "WebRTC supplied unsupported H264 rates");
+        Fail(Stage("rates"), "WebRTC supplied unsupported hardware encoder rates");
       if (bitrate_stats_)
         bitrate_stats_->adjusted_bitrate_bps.store(bitrate, std::memory_order_relaxed);
       if (bitrate == 0) {
@@ -296,7 +314,7 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
         paused_ = true;
         return;
       }
-      const auto next = H264BitrateForCadence(bitrate, profile_.frame_rate,
+      const auto next = HardwareBitrateForCadence(bitrate, profile_.frame_rate,
           rates.framerate_fps, ceiling_.bit_rate);
       if (next != applied_bitrate_) {
         applied_bitrate_ = encoder_->SetBitrate(next);
@@ -315,7 +333,7 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
     try {
       failure_.Rethrow();
       if (!encoder_ || !callback_)
-        Fail("adaptive-h264-encode", "The H264 encoder is not initialized");
+        Fail(Stage("encode"), "The hardware encoder is not initialized");
       key_frame_pending_ = key_frame_pending_ ||
           (requested && std::find(requested->begin(), requested->end(),
               webrtc::VideoFrameType::kVideoFrameKey) != requested->end());
@@ -327,7 +345,7 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
       const auto* native = dynamic_cast<NativeVideoFrameBuffer*>(frame.video_frame_buffer().get());
       if (!native || frame.width() != static_cast<int>(profile_.width) ||
           frame.height() != static_cast<int>(profile_.height))
-        Fail("adaptive-h264-input", "H264 requires the selected native NV12 surface");
+        Fail(Stage("input"), "The hardware encoder requires the selected native NV12 surface");
       const auto began = env_.clock().TimeInMilliseconds();
       const auto access_unit = encoder_->Encode(native->texture(), native->timestamp100ns(),
                                                 key_frame_pending_, native->deadline());
@@ -352,13 +370,15 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
                                              : webrtc::VideoFrameType::kVideoFrameDelta);
       image.SetEncodeTime(began, env_.clock().TimeInMilliseconds());
       webrtc::CodecSpecificInfo info;
-      info.codecType = webrtc::kVideoCodecH264;
-      info.codecSpecific.H264 = {};
-      info.codecSpecific.H264.packetization_mode = webrtc::H264PacketizationMode::NonInterleaved;
-      info.codecSpecific.H264.idr_frame = access_unit.key_frame;
+      info.codecType = CodecType(kind_);
+      if (kind_ == OutputKind::h264) {
+        info.codecSpecific.H264 = {};
+        info.codecSpecific.H264.packetization_mode = webrtc::H264PacketizationMode::NonInterleaved;
+        info.codecSpecific.H264.idr_frame = access_unit.key_frame;
+      }
       info.scalability_mode = webrtc::ScalabilityMode::kL1T1;
       if (callback_->OnEncodedImage(image, &info).error != webrtc::EncodedImageCallback::Result::OK)
-        Fail("adaptive-h264-callback", "WebRTC rejected the encoded H264 frame");
+        Fail(Stage("callback"), "WebRTC rejected the encoded hardware frame");
       return WEBRTC_VIDEO_CODEC_OK;
     } catch (...) {
       failure_.Capture();
@@ -369,13 +389,21 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
   EncoderInfo GetEncoderInfo() const override {
     EncoderInfo info;
     const auto* active = encoder_ ? encoder_.get() : initial_.get();
-    info.implementation_name = active ? active->ImplementationName() : "Windows Hardware H264";
+    info.implementation_name = active ? active->ImplementationName()
+        : kind_ == OutputKind::av1 ? "Windows Hardware AV1" : "Windows Hardware H264";
     info.is_hardware_accelerated = true;
     info.enable_cpu_overuse_detection = true;
     info.has_trusted_rate_controller = false;
-    // VSE parses H264 slice QP; use upstream H264 quality-scaler thresholds.
-    info.is_qp_trusted = true;
-    info.scaling_settings = ScalingSettings(24, 37);
+    if (kind_ == OutputKind::h264) {
+      // VSE parses H264 slice QP; use upstream H264 quality-scaler thresholds.
+      info.is_qp_trusted = true;
+      info.scaling_settings = ScalingSettings(24, 37);
+    } else {
+      // WebRTC m152 has no AV1 QP parser and the encoders' per-frame QP units
+      // are unverified, so AV1 adapts through rate control without QP scaling.
+      info.is_qp_trusted = false;
+      info.scaling_settings = ScalingSettings::kOff;
+    }
     info.requested_resolution_alignment = 2;
     info.supports_native_handle = true;
     info.supports_simulcast = false;
@@ -384,8 +412,13 @@ class HardwareEncoder final : public webrtc::VideoEncoder {
   }
 
  private:
+  std::string Stage(const char* name) const {
+    return std::string("adaptive-") + CodecLabel(kind_) + "-" + name;
+  }
+
   const webrtc::Environment env_;
   const VideoProfile ceiling_;
+  const OutputKind kind_;
   AdaptiveEncoder::Factory create_;
   std::unique_ptr<piik::capture::windows::VideoEncoder> initial_, encoder_;
   Failure& failure_;
@@ -464,7 +497,7 @@ class AdaptiveEncoder::Impl final : public webrtc::VideoSourceInterface<webrtc::
       encoder_->SetSource(this, Preference(ceiling_.preference));
       encoder_->SetStartBitrate(static_cast<int>(ceiling_.bit_rate));
       webrtc::VideoEncoderConfig config;
-      config.codec_type = kind_ == OutputKind::h264 ? webrtc::kVideoCodecH264 : webrtc::kVideoCodecVP8;
+      config.codec_type = CodecType(kind_);
       config.video_format = format;
       config.content_type = webrtc::VideoEncoderConfig::ContentType::kRealtimeVideo;
       config.number_of_streams = 1;
@@ -476,6 +509,8 @@ class AdaptiveEncoder::Impl final : public webrtc::VideoSourceInterface<webrtc::
       config.simulcast_layers[0].max_framerate = static_cast<int>(ceiling_.frame_rate);
       config.simulcast_layers[0].max_bitrate_bps = static_cast<int>(ceiling_.bit_rate);
       config.simulcast_layers[0].num_temporal_layers = 1;
+      if (kind_ == OutputKind::av1)
+        config.simulcast_layers[0].scalability_mode = webrtc::ScalabilityMode::kL1T1;
       if (kind_ == OutputKind::vp8) {
         auto vp8 = webrtc::VideoEncoder::GetDefaultVp8Settings();
         vp8.automaticResizeOn = true;
@@ -525,10 +560,13 @@ class AdaptiveEncoder::Impl final : public webrtc::VideoSourceInterface<webrtc::
         source_sink_->OnDiscardedFrame();
         return;
       }
-      if (kind_ == OutputKind::h264) {
+      if (kind_ != OutputKind::vp8) {
+        const SIZE minimum = kind_ == OutputKind::av1
+            ? SIZE{kMinHardwareAv1Width, kMinHardwareAv1Height}
+            : SIZE{kMinHardwareH264Width, kMinHardwareH264Height};
         const SIZE size = ClampEncodeFrameSize({width, height},
             {static_cast<LONG>(source_width), static_cast<LONG>(source_height)},
-            {kMinHardwareH264Width, kMinHardwareH264Height},
+            minimum,
             {static_cast<LONG>(ceiling_.width), static_cast<LONG>(ceiling_.height)});
         width = size.cx;
         height = size.cy;
@@ -575,20 +613,23 @@ class AdaptiveEncoder::Impl final : public webrtc::VideoSourceInterface<webrtc::
 
   std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override {
     if (kind_ == OutputKind::vp8) return {webrtc::SdpVideoFormat("VP8")};
+    if (kind_ == OutputKind::av1) return {webrtc::SdpVideoFormat::AV1Profile0()};
     return {webrtc::SdpVideoFormat("H264", {{"profile-level-id", kH264ProfileLevelId},
         {"packetization-mode", "1"}, {"level-asymmetry-allowed", "1"}})};
   }
   std::unique_ptr<webrtc::VideoEncoder> Create(const webrtc::Environment& env,
                                             const webrtc::SdpVideoFormat& format) override {
     try {
-      if (kind_ == OutputKind::vp8) {
+      // VP8 and the AV1 software test backend use WebRTC's libvpx/libaom.
+      if (kind_ == OutputKind::vp8 || (kind_ == OutputKind::av1 && !create_)) {
         initial_.reset();
         auto encoder = builtin_->Create(env, format);
-        if (!encoder) Fail("adaptive-vp8-create", "WebRTC VP8 encoder is unavailable");
+        if (!encoder) Fail(std::string("adaptive-") + CodecLabel(kind_) + "-create",
+                           "WebRTC software encoder is unavailable");
         return encoder;
       }
       return std::make_unique<HardwareEncoder>(
-          env, ceiling_, create_, std::move(initial_), failure_, &hardware_bitrate_stats_);
+          env, ceiling_, create_, std::move(initial_), failure_, &hardware_bitrate_stats_, kind_);
     } catch (...) {
       failure_.Capture();
       return nullptr;
@@ -638,7 +679,7 @@ class AdaptiveEncoder::Impl final : public webrtc::VideoSourceInterface<webrtc::
     const auto stats = stats_->GetStats();
     std::osyncstream line(std::cerr);
     line << "event=encoder-stats output=" << output_index_
-         << " codec=" << (kind_ == OutputKind::h264 ? "h264" : "vp8")
+         << " codec=" << CodecLabel(kind_)
          << " ceilingWidth=" << ceiling_.width << " ceilingHeight=" << ceiling_.height
          << " ceilingFps=" << ceiling_.frame_rate << " ceilingBitrate=" << ceiling_.bit_rate
          << " inputFps=" << stats.input_frame_rate << " encodeFps=" << stats.encode_frame_rate
@@ -648,7 +689,7 @@ class AdaptiveEncoder::Impl final : public webrtc::VideoSourceInterface<webrtc::
          << " encodeUsagePercent=" << stats.encode_usage_percent
          << " targetBitrate=" << stats.target_media_bitrate_bps
          << " encodedBitrate=" << stats.media_bitrate_bps;
-    if (kind_ == OutputKind::h264) {
+    if (create_) {
       line << " adjustedBitrate=" << hardware_bitrate_stats_.adjusted_bitrate_bps.load(std::memory_order_relaxed)
            << " appliedBitrate=" << hardware_bitrate_stats_.applied_bitrate_bps.load(std::memory_order_relaxed);
     }
@@ -710,7 +751,7 @@ class AdaptiveEncoder::Impl final : public webrtc::VideoSourceInterface<webrtc::
 
 AdaptiveEncoder::AdaptiveEncoder(OutputKind kind, VideoProfile ceiling, ID3D11Device* device,
     Factory create, std::unique_ptr<VideoEncoder> initial, int output_index) {
-  if ((kind != OutputKind::vp8 && kind != OutputKind::h264) || !device ||
+  if ((kind != OutputKind::vp8 && kind != OutputKind::h264 && kind != OutputKind::av1) || !device ||
       (kind == OutputKind::h264 && !create) ||
       ceiling.width == 0 || ceiling.height == 0 || (ceiling.width & 1) || (ceiling.height & 1) ||
       static_cast<UINT64>(ceiling.width) * ceiling.height > std::numeric_limits<int>::max() ||

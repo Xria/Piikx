@@ -48,6 +48,7 @@
 #include "capture_output.h"
 #include "output_mailbox.h"
 #include "vp8_decoder.h"
+#include <aom/aom_codec.h>
 #include <vpx/vpx_codec.h>
 #endif
 
@@ -1134,7 +1135,7 @@ ProductArguments ParseProductArguments(int count, wchar_t** values) {
     arguments.profile.bit_rate = ParseIndex(values[17], "argument-bitrate");
     arguments.profile.preference = ParseDegradationPreference(values[19]);
     const std::wstring codec(values[21]);
-    if (codec != L"auto" && codec != L"h264" && codec != L"vp8") {
+    if (codec != L"auto" && codec != L"h264" && codec != L"vp8" && codec != L"av1") {
       Fail("argument-codec", "video codec is unsupported");
     }
     arguments.codec = NarrowAscii(codec);
@@ -1286,8 +1287,45 @@ class AudioCapabilityProbe final {
   const Clock::time_point deadline_;
 };
 
+// Lists one adapter's encoders for a hardware codec. MF indexes come first;
+// NVENC takes index 0 only when Media Foundation exposes no encoder there.
+void AppendHardwareEncoders(std::ostream& output, const Adapter& adapter, OutputKind codec,
+                            EncoderBackend backend) {
+  if (backend == EncoderBackend::software) {
+    output << "{\"index\":0,\"name\":\"libaom AV1 software test encoder\",\"identity\":"
+           << JSONString(std::string("libaom/") + aom_codec_version_str()) << '}';
+    return;
+  }
+  const auto encoders = backend == EncoderBackend::nvenc
+      ? ActivationList{} : EnumerateHardwareEncoders(adapter, false, codec);
+  if (encoders.count == 0 && backend != EncoderBackend::mft && IsNvidiaAdapter(adapter)) {
+    try {
+      const auto device = CreateDevice(adapter);
+      const NvEncEncoder encoder(device.device.Get(), kDefaultVideoProfile, codec);
+      output << "{\"index\":0,\"name\":" << JSONString(encoder.name)
+             << ",\"identity\":" << JSONString(encoder.identity) << '}';
+    } catch (const GateFailure&) {
+      // Capabilities are optional. The live selection reports detailed failures.
+    }
+  }
+  for (UINT32 encoder_index = 0; encoder_index < encoders.count;
+       ++encoder_index) {
+    if (encoder_index != 0) output << ',';
+    IMFActivate* encoder = encoders.values[encoder_index];
+    std::wstring name =
+        GetOptionalString(encoder, MFT_FRIENDLY_NAME_Attribute);
+    GUID clsid = {};
+    Check(encoder->GetGUID(MFT_TRANSFORM_CLSID_Attribute, &clsid),
+          "mft-probe-clsid");
+    output << "{\"index\":" << encoder_index << ",\"name\":"
+           << JSONString(NarrowAscii(name)) << ",\"identity\":"
+           << JSONString(GuidString(clsid)) << '}';
+  }
+}
+
 void WriteCapabilityProbe(AudioCapabilityProbe audio = AudioCapabilityProbe()) {
-  const auto backend = ReadH264Backend();
+  const auto h264_backend = ReadEncoderBackend(OutputKind::h264);
+  const auto av1_backend = ReadEncoderBackend(OutputKind::av1);
   const UINT32 build = WindowsBuild();
   bool window_capture = false;
   try {
@@ -1314,36 +1352,14 @@ void WriteCapabilityProbe(AudioCapabilityProbe audio = AudioCapabilityProbe()) {
        ++adapter_index) {
     if (adapter_index != 0) output << ',';
     const Adapter& adapter = adapters[adapter_index];
-    const auto encoders = backend == H264Backend::nvenc
-        ? ActivationList{} : EnumerateHardwareEncoders(adapter, false);
     output << "{\"index\":" << adapter.index << ",\"name\":"
            << JSONString(NarrowAscii(adapter.description.Description))
            << ",\"identity\":"
            << JSONString(LuidString(adapter.description.AdapterLuid))
            << ",\"hardwareH264\":[";
-    if (encoders.count == 0 && backend != H264Backend::mft && IsNvidiaAdapter(adapter)) {
-      try {
-        const auto device = CreateDevice(adapter);
-        const NvEncH264Encoder encoder(device.device.Get(), kDefaultVideoProfile);
-        output << "{\"index\":0,\"name\":" << JSONString(encoder.name)
-               << ",\"identity\":" << JSONString(encoder.identity) << '}';
-      } catch (const GateFailure&) {
-        // Capabilities are optional. The live selection reports detailed failures.
-      }
-    }
-    for (UINT32 encoder_index = 0; encoder_index < encoders.count;
-         ++encoder_index) {
-      if (encoder_index != 0) output << ',';
-      IMFActivate* encoder = encoders.values[encoder_index];
-      std::wstring name =
-          GetOptionalString(encoder, MFT_FRIENDLY_NAME_Attribute);
-      GUID clsid = {};
-      Check(encoder->GetGUID(MFT_TRANSFORM_CLSID_Attribute, &clsid),
-            "mft-probe-clsid");
-      output << "{\"index\":" << encoder_index << ",\"name\":"
-             << JSONString(NarrowAscii(name)) << ",\"identity\":"
-             << JSONString(GuidString(clsid)) << '}';
-    }
+    AppendHardwareEncoders(output, adapter, OutputKind::h264, h264_backend);
+    output << "],\"hardwareAV1\":[";
+    AppendHardwareEncoders(output, adapter, OutputKind::av1, av1_backend);
     output << "]}";
   }
   const auto capabilities = audio.Snapshot();
@@ -1445,8 +1461,9 @@ bool SustainsEncodedCadence(VideoEncoder& hardware, ID3D11Device* device,
 
 struct VideoEncoderSelection final {
   OutputKind kind = OutputKind::vp8;
+  // Null for VP8 and the AV1 software test backend, which use WebRTC encoders.
   std::unique_ptr<VideoEncoder> initial;
-  H264Backend backend = H264Backend::automatic;
+  EncoderBackend backend = EncoderBackend::automatic;
 };
 
 using EncoderCandidate = std::pair<UINT, UINT>;
@@ -1483,16 +1500,22 @@ EncoderCandidate SelectEncoderCandidate(std::vector<EncoderCandidate> candidates
     }
   }
   if (failure) std::rethrow_exception(failure);
-  Fail("mft-hardware-enumeration", "no usable hardware H264 encoder was found");
+  Fail("mft-hardware-enumeration", "no usable hardware encoder was found");
 }
 
 VideoEncoderSelection SelectVideoEncoder(
     ProductArguments& arguments, const std::vector<Adapter>& adapters,
     DeviceContext& device) {
-  const auto backend = ReadH264Backend();
+  // Auto proves H264 or uses VP8; explicit H264 and AV1 never change codec.
+  const OutputKind kind = arguments.codec == "av1" ? OutputKind::av1 : OutputKind::h264;
+  const auto backend = ReadEncoderBackend(kind);
   if (arguments.codec == "vp8") {
     device = CreateDevice(SelectAdapter(adapters, arguments.adapter_index));
     return {};
+  }
+  if (backend == EncoderBackend::software) {
+    device = CreateDevice(SelectAdapter(adapters, arguments.adapter_index));
+    return {OutputKind::av1, nullptr, backend};
   }
   const auto deadline = EncoderClock::now() + std::chrono::seconds(4);
   std::unique_ptr<VideoEncoder> hardware;
@@ -1503,12 +1526,12 @@ VideoEncoderSelection SelectVideoEncoder(
     std::vector<EncoderCandidate> candidates;
     for (const auto& adapter : adapters) {
       RequireEncoderTime(deadline);
-      const bool try_nvenc = backend != H264Backend::mft && IsNvidiaAdapter(adapter);
+      const bool try_nvenc = backend != EncoderBackend::mft && IsNvidiaAdapter(adapter);
       const UINT preferred_mft = primary_mft_index(adapter.index);
       if (try_nvenc) candidates.emplace_back(adapter.index, preferred_mft);
-      if (backend == H264Backend::nvenc) continue;
+      if (backend == EncoderBackend::nvenc) continue;
       try {
-        const auto encoders = EnumerateHardwareEncoders(adapter, false);
+        const auto encoders = EnumerateHardwareEncoders(adapter, false, kind);
         for (UINT index = 0; index < encoders.count; ++index) {
           if (!try_nvenc || index != preferred_mft)
             candidates.emplace_back(adapter.index, index);
@@ -1517,7 +1540,7 @@ VideoEncoderSelection SelectVideoEncoder(
         LogEncoderRejection({adapter.index, 0}, error);
       }
     }
-    if (backend == H264Backend::nvenc && candidates.empty())
+    if (backend == EncoderBackend::nvenc && candidates.empty())
       Fail("nvenc-adapter", "NVENC requires an NVIDIA adapter");
     const auto chosen = SelectEncoderCandidate(candidates,
         {arguments.adapter_index, arguments.mft_index}, deadline,
@@ -1526,7 +1549,7 @@ VideoEncoderSelection SelectVideoEncoder(
           auto next_device = CreateDevice(adapter);
           try {
             const auto candidate_backend = candidate.second == primary_mft_index(adapter.index)
-                ? backend : H264Backend::mft;
+                ? backend : EncoderBackend::mft;
             // Share the same converter surfaces between backend probes.
             EncoderProbeTextures textures;
             const auto probe = [&](VideoEncoder& encoder) {
@@ -1538,8 +1561,8 @@ VideoEncoderSelection SelectVideoEncoder(
                 if (!SustainsEncodedCadence(encoder, next_device.device.Get(),
                         arguments.profile, deadline, textures))
                   Fail("codec-probe-cadence", "hardware H264 did not sustain the target frame rate");
-              } else if (arguments.codec == "h264") {
-                // Explicit H264 validates output without Auto's cadence measurement.
+              } else {
+                // Explicit H264/AV1 validates output without Auto's cadence measurement.
                 if (!textures.front()) {
                   FrameConverter converter(next_device.device.Get(), arguments.profile);
                   textures.front() = CreateEncoderProbeTexture(
@@ -1549,8 +1572,8 @@ VideoEncoderSelection SelectVideoEncoder(
               }
               RequireEncoderTime(deadline);
             };
-            auto next = CreateH264Encoder(adapter, next_device, candidate.second, arguments.profile,
-                candidate_backend, probe);
+            auto next = CreateHardwareEncoder(adapter, next_device, candidate.second, arguments.profile,
+                candidate_backend, kind, probe);
             RequireEncoderTime(deadline);
             device = std::move(next_device);
             // Keep the proven hardware instance; the probe's VSE is already gone.
@@ -1569,9 +1592,9 @@ VideoEncoderSelection SelectVideoEncoder(
                                     : EncoderClock::duration::zero());
     arguments.adapter_index = chosen.first;
     arguments.mft_index = chosen.second;
-    return {OutputKind::h264, std::move(hardware), backend};
+    return {kind, std::move(hardware), backend};
   } catch (const GateFailure&) {
-    if (arguments.codec == "h264" || backend == H264Backend::nvenc) throw;
+    if (arguments.codec != "auto" || backend == EncoderBackend::nvenc) throw;
     hardware.reset();
   }
   // Without a sustaining hardware candidate, Auto starts the ordinary VP8 path.
@@ -1773,18 +1796,28 @@ void AppendOutputProfiles(std::ostream& output, const std::vector<VideoProfile>&
   output << ']';
 }
 
+const char* CodecName(OutputKind kind) {
+  return kind == OutputKind::h264 ? "h264" : kind == OutputKind::av1 ? "av1" : "vp8";
+}
+
 void WriteVideoStarting(ProtocolWriter& writer, const ProductArguments& arguments,
                         const Adapter& adapter, const VideoEncoderSelection& encoder) {
-  const bool hardware = encoder.kind == OutputKind::h264;
+  // H264 and AV1 never fall back to another codec once selected.
+  const bool hardware = encoder.kind != OutputKind::vp8;
+  const auto name = encoder.initial ? encoder.initial->name
+      : encoder.kind == OutputKind::av1 ? std::string("libaom AV1 software test encoder")
+                                        : std::string("libvpx VP8");
+  const auto identity = encoder.initial ? encoder.initial->identity
+      : encoder.kind == OutputKind::av1 ? std::string("libaom/") + aom_codec_version_str()
+                                        : std::string("libvpx/") + vpx_codec_version_str();
   std::ostringstream status;
   status << "{\"state\":\"starting\",\"hardwareOnly\":" << (hardware ? "true" : "false")
-         << ",\"codec\":" << JSONString(hardware ? "h264" : "vp8")
+         << ",\"codec\":" << JSONString(CodecName(encoder.kind))
          << ",\"adapterIndex\":" << adapter.index
          << ",\"adapterName\":" << JSONString(NarrowAscii(adapter.description.Description))
          << ",\"adapterIdentity\":" << JSONString(LuidString(adapter.description.AdapterLuid))
-         << ",\"encoderName\":" << JSONString(hardware ? encoder.initial->name : "libvpx VP8")
-         << ",\"encoderIdentity\":" << JSONString(hardware ? encoder.initial->identity :
-              std::string("libvpx/") + vpx_codec_version_str());
+         << ",\"encoderName\":" << JSONString(name)
+         << ",\"encoderIdentity\":" << JSONString(identity);
   if (hardware) status << ",\"encoderIndex\":" << arguments.mft_index;
   AppendOutputProfiles(status, arguments.outputs);
   status << '}';
@@ -1792,11 +1825,11 @@ void WriteVideoStarting(ProtocolWriter& writer, const ProductArguments& argument
 }
 
 void WriteVideoActive(ProtocolWriter& writer, const ProductArguments& arguments,
-                      bool hardware, const AdaptiveAccessUnit& output) {
+                      OutputKind kind, const AdaptiveAccessUnit& output) {
   std::ostringstream status;
-  status << "{\"state\":\"active\",\"hardwareOnly\":" << (hardware ? "true" : "false")
-         << ",\"codec\":" << JSONString(hardware ? "h264" : "vp8");
-  if (hardware) {
+  status << "{\"state\":\"active\",\"hardwareOnly\":" << (kind != OutputKind::vp8 ? "true" : "false")
+         << ",\"codec\":" << JSONString(CodecName(kind));
+  if (kind == OutputKind::h264) {
     const auto profile = InspectAnnexB(output.access_unit.bytes).profile_level_id;
     if (!profile) Fail("capture-active-profile", "first H264 output did not carry an SPS profile");
     status << ",\"profileLevelId\":" << JSONString(*profile);
@@ -1814,7 +1847,8 @@ std::vector<std::unique_ptr<OutputWorker>> CreateOutputWorkers(
     const std::function<void(const AdaptiveAccessUnit&)>& on_active,
     const std::function<void(size_t, std::exception_ptr)>& on_failure,
     const std::function<void()>& on_refresh = {}) {
-  const bool hardware = encoder.kind == OutputKind::h264;
+  // VP8 and the AV1 software test backend have no hardware factory.
+  const bool hardware = encoder.kind != OutputKind::vp8 && encoder.backend != EncoderBackend::software;
   const UINT encoder_index = arguments.mft_index;
   const bool capture = arguments.mode == ProductArguments::Mode::video;
   const size_t original_layer = capture ? arguments.original_output : 0;
@@ -1824,9 +1858,9 @@ std::vector<std::unique_ptr<OutputWorker>> CreateOutputWorkers(
     const bool original = layer == original_layer;
     AdaptiveEncoder::Factory create;
     if (hardware) {
-      create = [&adapter, &device, encoder_index, backend = encoder.backend](
+      create = [&adapter, &device, encoder_index, backend = encoder.backend, kind = encoder.kind](
           const VideoProfile& selected_profile) {
-        return CreateH264Encoder(adapter, device, encoder_index, selected_profile, backend);
+        return CreateHardwareEncoder(adapter, device, encoder_index, selected_profile, backend, kind);
       };
     }
     workers.push_back(std::make_unique<OutputWorker>(
@@ -1961,6 +1995,7 @@ void RunEncodedVideo(ProductArguments arguments) {
   auto encoder = SelectVideoEncoder(arguments, adapters, device);
   const auto& adapter = SelectAdapter(adapters, arguments.adapter_index);
   const bool hardware = arguments.codec == "h264";
+  const OutputKind kind = encoder.kind;
   ProtocolWriter writer;
   WriteVideoStarting(writer, arguments, adapter, encoder);
   HANDLE input_thread_handle = nullptr;
@@ -1971,7 +2006,7 @@ void RunEncodedVideo(ProductArguments arguments) {
   std::atomic<size_t> failed{0};
   auto workers = CreateOutputWorkers(arguments, adapter, device, writer, std::move(encoder),
       [&](const AdaptiveAccessUnit& output) {
-        if (!active.exchange(true)) WriteVideoActive(writer, arguments, hardware, output);
+        if (!active.exchange(true)) WriteVideoActive(writer, arguments, kind, output);
       },
       [&](size_t layer, std::exception_ptr error) {
         (void)writer.WriteUnavailable(static_cast<UINT8>(layer), OutputFailureDetail(layer, error));
@@ -2060,7 +2095,7 @@ void RunVideoCapture(ProductArguments arguments) {
   DeviceContext device;
   auto encoder = SelectVideoEncoder(arguments, adapters, device);
   const Adapter& adapter = SelectAdapter(adapters, arguments.adapter_index);
-  const bool hardware = encoder.kind == OutputKind::h264;
+  const OutputKind kind = encoder.kind;
   piik::capture::CapturePresentation presentation(arguments.target_kind,
                                                       arguments.source_id);
   ProtocolWriter writer;
@@ -2172,7 +2207,7 @@ void RunVideoCapture(ProductArguments arguments) {
     WriteVideoStarting(writer, arguments, adapter, encoder);
     workers = CreateOutputWorkers(arguments, adapter, device, writer, std::move(encoder),
       [&](const AdaptiveAccessUnit& output) {
-        if (!active_status_written.exchange(true)) WriteVideoActive(writer, arguments, hardware, output);
+        if (!active_status_written.exchange(true)) WriteVideoActive(writer, arguments, kind, output);
       },
       [&](size_t layer, std::exception_ptr error) {
         if (layer == arguments.original_output) {
