@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { routeRelaySchema, viewerRoutePreferenceSchema } from "../../shared/protocol";
+import { MIN_VIDEO_BITRATE, VIDEO_CAPTURE_LIMITS } from "../media/video-capture-limits";
 import { remoteControlModeSchema, remoteShortcutKeySchema } from "../remote-control/protocol";
 import { MAX_PLAYBACK_BUFFER_TARGET_MS } from "../webrtc/receiver-buffer-target";
 
@@ -27,6 +28,8 @@ const roomPreferencesSchema = z.object({
   screenBufferTargetMs: z.number().min(0).max(MAX_PLAYBACK_BUFFER_TARGET_MS).nullable().default(null),
   routePreference: viewerRoutePreferenceSchema.default("auto"),
   hostRelay: routeRelaySchema.default("server"),
+  hostMaxTotalUploadBitrate: z.number().int().min(MIN_VIDEO_BITRATE).max(VIDEO_CAPTURE_LIMITS.maxVideoBitrate)
+    .nullable().catch(null).default(null),
   overlayEnabled: z.boolean().default(false),
   overlayAppearance: z.object({
     scale: z.number().min(CHAT_OVERLAY_LIMITS.scale[0]).max(CHAT_OVERLAY_LIMITS.scale[1]),

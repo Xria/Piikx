@@ -14,36 +14,18 @@ import { browserDebugEnabled, debugOperation } from "../lib/debug";
 import { debugTrack } from "../lib/debug-webrtc";
 import { applySenderCaptureConstraints, senderCaptureTrack } from "./sender-video-track";
 import { cameraCaptureConstraints } from "./capture-devices";
+import { MIN_VIDEO_BITRATE, VIDEO_CAPTURE_LIMITS, type VideoCaptureLimits } from "./video-capture-limits";
 
 export type {
   DegradationPreference,
   QualityResolution,
   QualitySettings,
 } from "../../shared/protocol";
+export { MIN_VIDEO_BITRATE, VIDEO_CAPTURE_LIMITS, type VideoCaptureLimits } from "./video-capture-limits";
 
 export type QualityProfile = QualitySettings;
 export const STARTUP_VIDEO_ENCODED_FRAMES = 5;
 export const MIN_VIDEO_FRAMERATE = 1;
-export const MIN_VIDEO_BITRATE = 100_000;
-export interface VideoCaptureLimits {
-  maxVideoResolution: QualityResolution;
-  maxVideoPixels: number;
-  maxVideoMacroblocksPerSecond: number;
-  maxVideoFramerate: number;
-  maxVideoBitrate: number;
-}
-
-// Current output boundary, independent of descriptive wire bounds and UI presets.
-// H.264 Level 5.2 bounds frame area, processing rate and bitrate independently.
-// Keep a finite 240 fps scheduling budget; ultrawide/high-refresh inputs need
-// not fit a named preset. Actual output still depends on the source and encoder.
-export const VIDEO_CAPTURE_LIMITS: VideoCaptureLimits = {
-  maxVideoResolution: { width: 8192, height: 8192 },
-  maxVideoPixels: 36_864 * 16 * 16,
-  maxVideoMacroblocksPerSecond: 2_073_600,
-  maxVideoFramerate: 240,
-  maxVideoBitrate: 240_000_000,
-};
 
 export function videoCaptureLimits(advertised?: Partial<VideoCaptureLimits>): VideoCaptureLimits {
   const local = VIDEO_CAPTURE_LIMITS;

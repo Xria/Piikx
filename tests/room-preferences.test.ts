@@ -71,6 +71,22 @@ it("persists a bounded receive buffer target independently from room voice", () 
   expect(readRoomPreferences().screenBufferTargetMs).toBeNull();
 });
 
+it("persists and clears the host upload limit in the browser's room preferences", () => {
+  const values = storage();
+  expect(readRoomPreferences().hostMaxTotalUploadBitrate).toBeNull();
+  for (const bitrate of [100_000, 24_000_000, 240_000_000, null]) {
+    saveRoomPreferences({ hostMaxTotalUploadBitrate: bitrate });
+    expect(readRoomPreferences().hostMaxTotalUploadBitrate).toBe(bitrate);
+  }
+  expect(JSON.parse(values.get("piik:room-preferences:v1")!)).toHaveProperty("hostMaxTotalUploadBitrate", null);
+});
+
+it.each([99_999, 240_000_001, 100_000.5, "24000000"])("falls back to unlimited for an invalid upload limit of %j", (bitrate) => {
+  const values = storage();
+  values.set("piik:room-preferences:v1", JSON.stringify({ hostMaxTotalUploadBitrate: bitrate, pictureFit: "cover" }));
+  expect(readRoomPreferences()).toMatchObject({ hostMaxTotalUploadBitrate: null, pictureFit: "cover" });
+});
+
 it("restores overlay choices in a new room without restoring messages or room authority", () => {
   storage();
   const first = new RoomInteractionSession(() => true);
