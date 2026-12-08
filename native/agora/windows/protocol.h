@@ -33,7 +33,7 @@ inline void SecureZeroString(std::string& value) {
 
 enum class Type : uint8_t {
   Start = 0x01, VideoFrame, AudioPCM, RenewToken, SetPublishState, Stop,
-  State = 0x81, UplinkTarget, IntraRequest, TokenWillExpire, Stats, Error,
+  State = 0x81, UplinkTarget, IntraRequest, TokenWillExpire, Stats, Error, Diagnostic,
 };
 
 template <class Int>

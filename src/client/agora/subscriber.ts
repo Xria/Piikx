@@ -1,5 +1,6 @@
 import type { IAgoraRTCRemoteUser, IRemoteAudioTrack, IRemoteVideoTrack } from "agora-rtc-sdk-ng";
 import type { ClientMessage } from "../../shared/protocol";
+import { browserDebugEnabled, debugEvent } from "../lib/debug";
 import { observeDecodedFrameProof } from "../media/decoded-frame-proof";
 import type { ViewerSubscriberTransport } from "../media/viewer-sfu-route";
 import type { SfuConnectionConfig } from "../sfu/peer";
@@ -11,6 +12,33 @@ import {
   type StatsAccumulator,
 } from "../webrtc/stats";
 import { AgoraSession, type AgoraSessionOptions } from "./client";
+
+// Debug samples while the first picture is pending; the route owner's
+// deadline ends every attempt well inside this bound.
+const FIRST_FRAME_WAIT_INTERVAL_MS = 2_000;
+const FIRST_FRAME_WAIT_SAMPLES = 15;
+const INBOUND_VIDEO_COUNTERS = [
+  "bytesReceived", "packetsReceived", "packetsLost", "framesReceived", "framesDecoded",
+  "keyFramesDecoded", "pliCount", "nackCount", "firCount",
+] as const;
+
+function inboundVideoCounters(report: RTCStatsReport): Record<string, number> {
+  const counters: Record<string, number> = {};
+  report.forEach(stat => {
+    const record = stat as Record<string, unknown>;
+    if (record.type !== "inbound-rtp" || record.kind !== "video") return;
+    for (const key of INBOUND_VIDEO_COUNTERS) {
+      const value = record[key];
+      if (typeof value === "number" && Number.isFinite(value)) counters[key] = (counters[key] ?? 0) + value;
+    }
+  });
+  return counters;
+}
+
+function agoraErrorCode(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" || typeof code === "number" ? String(code) : "unknown";
+}
 
 interface AgoraSubscriberEvents {
   send: (message: ClientMessage) => boolean;
@@ -38,6 +66,10 @@ export class AgoraSubscriber implements ViewerSubscriberTransport {
   private statsPending = false;
   private proofMode: "fresh" | "progress" | null = null;
   private stopProof: (() => void) | null = null;
+  private waitTimer: ReturnType<typeof setInterval> | null = null;
+  private waitStartedAt = 0;
+  private waitSamples = 0;
+  private waitPending = false;
 
   constructor(
     private readonly events: AgoraSubscriberEvents,
@@ -59,6 +91,7 @@ export class AgoraSubscriber implements ViewerSubscriberTransport {
     if (!(await this.session.connect(config))) return false;
     const client = this.session.client;
     if (!client) return false;
+    client.on("user-joined", this.onJoined);
     client.on("user-published", this.onPublished);
     client.on("user-unpublished", this.onUnpublished);
     client.on("user-left", this.onLeft);
@@ -78,6 +111,12 @@ export class AgoraSubscriber implements ViewerSubscriberTransport {
     if (this.active) return true;
     this.active = true;
     this.statsTimer = setInterval(() => void this.reportStats(), 2_000);
+    const publisher = this.publisher();
+    debugEvent("agora", "subscriber-activated", {
+      connectionState: this.session.client.connectionState, remoteUsers: this.session.client.remoteUsers.length,
+      publisher: !!publisher, hasVideo: publisher?.hasVideo ?? false, hasAudio: publisher?.hasAudio ?? false,
+    });
+    this.startFirstFrameWait();
     this.queueSubscription(() => this.syncTracks());
     return true;
   }
@@ -129,11 +168,13 @@ export class AgoraSubscriber implements ViewerSubscriberTransport {
       this.closed = true;
       this.active = false;
       const client = this.session.client;
+      client?.off("user-joined", this.onJoined);
       client?.off("user-published", this.onPublished);
       client?.off("user-unpublished", this.onUnpublished);
       client?.off("user-left", this.onLeft);
       if (this.statsTimer !== null) clearInterval(this.statsTimer);
       this.statsTimer = null;
+      this.stopFirstFrameWait();
       this.stopDecodedFrameProof();
       this.clearTracks();
       this.events.onStream(null);
@@ -145,13 +186,25 @@ export class AgoraSubscriber implements ViewerSubscriberTransport {
     return this.session.client?.remoteUsers.find(user => user.uid === this.session.agora?.publisherUid);
   }
 
+  // Debug records whether a user is the publisher; uids stay out of reports.
+  private debugUser(event: string, user: IAgoraRTCRemoteUser, kind?: string): void {
+    debugEvent("agora", event, {
+      ...(kind === undefined ? {} : { kind }),
+      publisher: user.uid === this.session.agora?.publisherUid, hasVideo: user.hasVideo, hasAudio: user.hasAudio,
+    });
+  }
+
+  private readonly onJoined = (user: IAgoraRTCRemoteUser): void => this.debugUser("user-joined", user);
+
   private readonly onPublished = (user: IAgoraRTCRemoteUser, kind: string): void => {
+    this.debugUser("user-published", user, kind);
     if (user.uid === this.session.agora?.publisherUid && (kind === "video" || kind === "audio")) {
       this.queueSubscription(() => this.syncTracks());
     }
   };
 
   private readonly onUnpublished = (user: IAgoraRTCRemoteUser, kind: string): void => {
+    this.debugUser("user-unpublished", user, kind);
     if (user.uid !== this.session.agora?.publisherUid) return;
     if (kind === "video") this.setVideo(null);
     else if (kind === "audio") {
@@ -161,6 +214,7 @@ export class AgoraSubscriber implements ViewerSubscriberTransport {
   };
 
   private readonly onLeft = (user: IAgoraRTCRemoteUser): void => {
+    this.debugUser("user-left", user);
     if (user.uid === this.session.agora?.publisherUid) this.clearTracks();
   };
 
@@ -175,11 +229,11 @@ export class AgoraSubscriber implements ViewerSubscriberTransport {
     const publisher = this.publisher();
     if (!client || !publisher || !this.isConnected()) return;
     if (publisher.hasVideo && !this.video) {
-      const video = await client.subscribe(publisher, "video");
+      const video = await this.traceSubscribe("video", () => client.subscribe(publisher, "video"));
       if (!this.closed && this.publisher() === publisher && publisher.hasVideo) this.setVideo(video);
     }
     if (!this.closed && this.publisher() === publisher && publisher.hasAudio && !this.audio) {
-      const audio = await client.subscribe(publisher, "audio");
+      const audio = await this.traceSubscribe("audio", () => client.subscribe(publisher, "audio"));
       if (!this.closed && this.publisher() === publisher && publisher.hasAudio) {
         this.audio = audio;
         this.emitStream();
@@ -198,6 +252,7 @@ export class AgoraSubscriber implements ViewerSubscriberTransport {
     this.video = video;
     video?.on("transceiver-updated", this.onTransceiver);
     this.receiver = video?.getRTCRtpTransceiver()?.receiver ?? null;
+    debugEvent("agora", "video-track", { video: !!video, receiver: !!this.receiver });
     this.events.onVideoAvailability(!!video);
     this.emitStream();
     this.startProof();
@@ -205,6 +260,7 @@ export class AgoraSubscriber implements ViewerSubscriberTransport {
 
   private readonly onTransceiver = (transceiver: RTCRtpTransceiver): void => {
     this.receiver = transceiver.receiver;
+    debugEvent("agora", "transceiver-updated", { receiver: !!this.receiver });
     this.emitStream();
     this.startProof();
   };
@@ -232,9 +288,75 @@ export class AgoraSubscriber implements ViewerSubscriberTransport {
       onProof: () => {
         if (!this.isConnected() || !this.events.onFirstDecodedFrame()) return false;
         this.stopDecodedFrameProof();
+        if (this.waitTimer !== null) {
+          debugEvent("agora", "first-frame-proven", { elapsedMs: Date.now() - this.waitStartedAt });
+          this.stopFirstFrameWait();
+        }
         return true;
       },
     });
+  }
+
+  private async traceSubscribe<T>(kind: "video" | "audio", subscribe: () => Promise<T>): Promise<T> {
+    debugEvent("agora", "subscribe-started", { kind });
+    try {
+      const track = await subscribe();
+      debugEvent("agora", "subscribe-completed", { kind });
+      return track;
+    } catch (error) {
+      debugEvent("agora", "subscribe-failed", { kind, code: agoraErrorCode(error) });
+      throw error;
+    }
+  }
+
+  // Debug-only evidence for a pending first picture: whether the publisher's
+  // video was announced and subscribed, and what its receiver actually got.
+  private startFirstFrameWait(): void {
+    if (!browserDebugEnabled || this.waitTimer !== null) return;
+    this.waitStartedAt = Date.now();
+    this.waitSamples = 0;
+    this.waitTimer = setInterval(() => void this.sampleFirstFrameWait(), FIRST_FRAME_WAIT_INTERVAL_MS);
+  }
+
+  private stopFirstFrameWait(): void {
+    if (this.waitTimer !== null) clearInterval(this.waitTimer);
+    this.waitTimer = null;
+  }
+
+  private async sampleFirstFrameWait(): Promise<void> {
+    if (this.closed || this.waitSamples >= FIRST_FRAME_WAIT_SAMPLES) {
+      this.stopFirstFrameWait();
+      return;
+    }
+    if (this.waitPending) return;
+    this.waitSamples += 1;
+    this.waitPending = true;
+    try {
+      const { client, agora } = this.session;
+      const publisher = this.publisher();
+      const video = agora ? client?.getRemoteVideoStats()[agora.publisherUid] : undefined;
+      const audio = agora ? client?.getRemoteAudioStats()[agora.publisherUid] : undefined;
+      const receiver = this.receiver;
+      const counters = receiver ? inboundVideoCounters(await receiver.getStats()) : {};
+      if (this.waitTimer === null) return;
+      debugEvent("agora", "first-frame-wait", {
+        elapsedMs: Date.now() - this.waitStartedAt,
+        connectionState: client?.connectionState ?? null,
+        publisher: !!publisher, hasVideo: publisher?.hasVideo ?? false, hasAudio: publisher?.hasAudio ?? false,
+        videoSubscribed: !!this.video, audioSubscribed: !!this.audio, receiver: !!receiver,
+        receiveBitrate: video?.receiveBitrate ?? null, receiveFrameRate: video?.receiveFrameRate ?? null,
+        decodeFrameRate: video?.decodeFrameRate ?? null, receivePackets: video?.receivePackets ?? null,
+        receivePacketsLost: video?.receivePacketsLost ?? null,
+        receiveResolutionWidth: video?.receiveResolutionWidth ?? null,
+        receiveResolutionHeight: video?.receiveResolutionHeight ?? null,
+        audioReceiveBitrate: audio?.receiveBitrate ?? null, audioReceiveLevel: audio?.receiveLevel ?? null,
+        ...counters,
+      });
+    } catch {
+      // Diagnostics never affect the subscription or the route deadline.
+    } finally {
+      this.waitPending = false;
+    }
   }
 
   private fail(): void {

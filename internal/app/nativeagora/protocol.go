@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"log/slog"
 	"regexp"
 	"strings"
 )
@@ -30,15 +31,17 @@ const (
 	TypeTokenWillExpire = 0x84
 	TypeStats           = 0x85
 	TypeError           = 0x86
+	TypeDiagnostic      = 0x87
 
 	FlagKeyFrame = 1
 )
 
 var (
-	appIDPattern   = regexp.MustCompile("^[0-9a-fA-F]{32}$")
-	channelPattern = regexp.MustCompile("^[A-Za-z0-9_!#$%&()+/:;<=.?@\\[\\]^{}|~ -]{1,64}$")
-	secretPattern  = regexp.MustCompile("^[0-9a-fA-F]{48}$")
-	errFrame       = errors.New("invalid Agora helper frame")
+	appIDPattern    = regexp.MustCompile("^[0-9a-fA-F]{32}$")
+	channelPattern  = regexp.MustCompile("^[A-Za-z0-9_!#$%&()+/:;<=.?@\\[\\]^{}|~ -]{1,64}$")
+	secretPattern   = regexp.MustCompile("^[0-9a-fA-F]{48}$")
+	nalTypesPattern = regexp.MustCompile(`^(?:[0-9]{1,2}(?:,[0-9]{1,2}){0,11})?$`)
+	errFrame        = errors.New("invalid Agora helper frame")
 )
 
 type StartConfig struct {
@@ -123,6 +126,62 @@ type ErrorEvent struct {
 	Code  int    `json:"code"`
 }
 
+// DiagnosticEvent is helper evidence for the App log only: SDK publish
+// states, the first pushed picture and whether the SDK file log is on. It
+// carries an event name from a fixed vocabulary and numbers, never a channel
+// name or uid.
+type DiagnosticEvent struct {
+	Event      string `json:"event"`
+	Source     *int64 `json:"source,omitempty"`
+	OldState   *int64 `json:"oldState,omitempty"`
+	NewState   *int64 `json:"newState,omitempty"`
+	State      *int64 `json:"state,omitempty"`
+	Reason     *int64 `json:"reason,omitempty"`
+	ElapsedMs  *int64 `json:"elapsedMs,omitempty"`
+	Bytes      *int64 `json:"bytes,omitempty"`
+	KeyFrame   *int64 `json:"keyFrame,omitempty"`
+	Code       *int64 `json:"code,omitempty"`
+	DurationUs *int64 `json:"durationUs,omitempty"`
+	Width      *int64 `json:"width,omitempty"`
+	Height     *int64 `json:"height,omitempty"`
+	FPS        *int64 `json:"fps,omitempty"`
+	Enabled    *int64 `json:"enabled,omitempty"`
+	NALTypes   string `json:"nalTypes,omitempty"`
+}
+
+func (event DiagnosticEvent) valid() bool {
+	switch event.Event {
+	case "video-publish-state", "audio-publish-state", "local-video-state", "first-local-video-frame-published",
+		"first-local-audio-frame-published", "first-video-push", "sdk-log":
+		return nalTypesPattern.MatchString(event.NALTypes)
+	default:
+		return false
+	}
+}
+
+// LogValue keeps only the fields the helper sent.
+func (event DiagnosticEvent) LogValue() slog.Value {
+	attrs := []slog.Attr{slog.String("event", event.Event)}
+	for _, field := range []struct {
+		name  string
+		value *int64
+	}{
+		{"source", event.Source}, {"oldState", event.OldState}, {"newState", event.NewState},
+		{"state", event.State}, {"reason", event.Reason}, {"elapsedMs", event.ElapsedMs},
+		{"bytes", event.Bytes}, {"keyFrame", event.KeyFrame}, {"code", event.Code},
+		{"durationUs", event.DurationUs}, {"width", event.Width}, {"height", event.Height},
+		{"fps", event.FPS}, {"enabled", event.Enabled},
+	} {
+		if field.value != nil {
+			attrs = append(attrs, slog.Int64(field.name, *field.value))
+		}
+	}
+	if event.NALTypes != "" {
+		attrs = append(attrs, slog.String("nalTypes", event.NALTypes))
+	}
+	return slog.GroupValue(attrs...)
+}
+
 type Frame struct {
 	Type    byte
 	Flags   uint16
@@ -134,7 +193,7 @@ func validHeader(kind byte, flags uint16, length uint32) bool {
 	case TypeVideoFrame:
 		return flags&^FlagKeyFrame == 0 && length <= maxVideoPayload
 	case TypeStart, TypeAudioPCM, TypeRenewToken, TypeSetPublishState, TypeStop,
-		TypeState, TypeUplinkTarget, TypeIntraRequest, TypeTokenWillExpire, TypeStats, TypeError:
+		TypeState, TypeUplinkTarget, TypeIntraRequest, TypeTokenWillExpire, TypeStats, TypeError, TypeDiagnostic:
 		return flags == 0 && length <= maxControlPayload
 	default:
 		return false

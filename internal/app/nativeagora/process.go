@@ -38,6 +38,7 @@ type Handlers struct {
 	OnTokenWillExpire func()
 	OnStats           func(stats StatsEvent, droppedVideo, droppedAudio uint64)
 	OnError           func(ErrorEvent)
+	OnDiagnostic      func(DiagnosticEvent)
 	OnKeyframeNeeded  func()
 }
 
@@ -399,6 +400,12 @@ func (p *Process) readEvent(frame Frame) bool {
 		if !p.stopping.Load() && handlers.OnError != nil {
 			event.Stage = safeStage(event.Stage)
 			handlers.OnError(event)
+		}
+	case TypeDiagnostic:
+		// Diagnostics are evidence only: a malformed one is dropped, never fatal.
+		var event DiagnosticEvent
+		if decodeEvent(frame.Payload, &event) && event.valid() && !p.stopping.Load() && handlers.OnDiagnostic != nil {
+			handlers.OnDiagnostic(event)
 		}
 	default:
 		return false

@@ -72,6 +72,7 @@ struct MockBackend final : AgoraBackend {
 struct Session {
   MockBackend backend;
   std::vector<std::pair<Type, std::string>> events;
+  std::vector<std::string> diagnostics;
   PublisherCore core{backend, &Session::emit, this};
 
   static void emit(Type type, std::string_view json, void* context) {
@@ -83,7 +84,10 @@ struct Session {
                                        "\"encryptionSecret\"", "\"encryptionSalt\""}) {
       assert(json.find(key) == std::string_view::npos);
     }
-    static_cast<Session*>(context)->events.emplace_back(type, json);
+    // Diagnostics are evidence beside the protocol events the tests count.
+    auto& session = *static_cast<Session*>(context);
+    if (type == Type::Diagnostic) session.diagnostics.emplace_back(json);
+    else session.events.emplace_back(type, json);
   }
 
   void command(Type type, std::string_view json = {}) {
@@ -298,6 +302,41 @@ void TestCallbacks() {
   assert(session.backend.leaves == 1 && session.events.size() == 10 && !core.failed());
 }
 
+void TestDiagnostics() {
+  constexpr uint8_t aud[] = {0, 0, 0, 1, 0x09, 0xf0, 0, 0, 0, 1, 0x67, 0x64, 0, 0, 1, 0x68, 0xee,
+                             0, 0, 1, 0x06, 0x05, 0, 0, 0, 1, 0x65, 0x88};
+  assert(AnnexBNalTypes(aud, sizeof aud) == "9,7,8,6,5");
+  assert(AnnexBNalTypes(aud, sizeof aud, 2) == "9,7");
+  constexpr uint8_t raw[] = {0x65, 0x88, 0x84};
+  assert(AnnexBNalTypes(raw, sizeof raw).empty());
+
+  Session session;
+  session.join();
+  session.core.onDiagnostic("video-publish-state", {{"source", 10}, {"oldState", 1}, {"newState", 3},
+                                                    {"elapsedMs", 25}});
+  assert(session.diagnostics.size() == 1);
+  for (const std::string_view fragment : {R"("event":"video-publish-state")", R"("source":10)",
+                                          R"("newState":3)", R"("elapsedMs":25)"}) {
+    assert(session.diagnostics[0].find(fragment) != std::string::npos);
+  }
+  session.video(false);
+  assert(session.diagnostics.size() == 1);
+  session.video(true);
+  session.video(false);
+  assert(session.backend.video == 2 && session.diagnostics.size() == 2);
+  for (const std::string_view fragment : {R"("event":"first-video-push")", R"("bytes":125)",
+                                          R"("keyFrame":1)", R"("code":0)", R"("width":1280)",
+                                          R"("height":720)", R"("fps":60)", R"("durationUs":)"}) {
+    assert(session.diagnostics[1].find(fragment) != std::string::npos);
+  }
+  assert(session.diagnostics[1].find("nalTypes") == std::string::npos);
+  assert(session.events.empty());
+
+  session.core.stop();
+  session.core.onDiagnostic("audio-publish-state", {{"newState", 3}});
+  assert(session.diagnostics.size() == 2);
+}
+
 void TestFailures() {
   Session expired;
   expired.join();
@@ -329,6 +368,7 @@ int main() {
   TestConfig();
   TestMediaAndStats();
   TestCallbacks();
+  TestDiagnostics();
   TestFailures();
   std::puts("publisher_core.test: passed");
 }

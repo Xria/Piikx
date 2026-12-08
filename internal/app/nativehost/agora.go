@@ -236,6 +236,9 @@ func (p *agoraPublication) handlers() nativeagora.Handlers {
 		OnError: func(err nativeagora.ErrorEvent) {
 			log.Debug("agora-publication", "event", "helper-error", "stage", err.Stage, "code", err.Code)
 		},
+		OnDiagnostic: func(event nativeagora.DiagnosticEvent) {
+			log.Debug("agora-publication", "event", "helper-diagnostic", "diagnostic", event)
+		},
 		OnStats: p.onStats,
 	}
 }
