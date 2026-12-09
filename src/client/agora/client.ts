@@ -1,5 +1,6 @@
 import type { ConnectionDisconnectedReason, ConnectionState, IAgoraRTC, IAgoraRTCClient } from "agora-rtc-sdk-ng";
-import type { AgoraConfig } from "../../shared/protocol";
+import type { AgoraConfig, RuntimeCapabilities } from "../../shared/protocol";
+import { getRuntimeCapabilities } from "../lib/api";
 import { debugEvent } from "../lib/debug";
 import type { SfuConnectionConfig } from "../sfu/peer";
 
@@ -17,6 +18,23 @@ export function loadAgoraSdk(
     sdkPromise = undefined;
     throw error;
   });
+}
+
+/**
+ * Settles when a Viewer may join its room. On a Site with Agora relay it first
+ * loads the SDK: the server starts a relay route's deadline on assignment, so
+ * the download must not run inside it. Failures settle too; without
+ * capabilities the Viewer joins as before, and after a failed load the route's
+ * own import tries again.
+ */
+export async function prepareAgoraForViewerJoin(
+  capabilities: () => Promise<Pick<RuntimeCapabilities, "agoraRelay">> = getRuntimeCapabilities,
+  loader?: AgoraSdkLoader,
+): Promise<void> {
+  const startedAt = performance.now();
+  if (!await capabilities().then(value => value.agoraRelay, () => false)) return;
+  const loaded = await loadAgoraSdk(loader).then(() => true, () => false);
+  debugEvent("agora", "sdk-preloaded", { loaded, durationMs: Math.round(performance.now() - startedAt) });
 }
 
 async function defaultLoader(): Promise<IAgoraRTC> {

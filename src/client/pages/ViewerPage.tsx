@@ -79,6 +79,7 @@ import { clearViewerGrant, getStableClientId } from "../lib/session";
 import { createOpaqueId } from "../lib/opaque-id";
 import { SignalingClient } from "../lib/signaling";
 import { readRoomPreferences, saveRoomPreferences } from "../lib/room-preferences";
+import { prepareAgoraForViewerJoin } from "../agora/client";
 import { AgoraSubscriber } from "../agora/subscriber";
 import { SfuSubscriber } from "../sfu/subscriber";
 import { labelParticipantSnapshot } from "../lib/viewer-presence";
@@ -2053,7 +2054,9 @@ export function ViewerPage({
       }
     }
 
-    signal.start();
+    // Join once a Site's Agora SDK settles so its download never runs inside a relay route deadline.
+    // start() after stop() is a no-op, so an unmounted page never joins.
+    void prepareAgoraForViewerJoin().then(() => signal.start());
     return () => {
       active = false;
       debugUploads?.dispose();

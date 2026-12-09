@@ -1,6 +1,6 @@
 import type { IAgoraRTC } from "agora-rtc-sdk-ng";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AgoraSession, decodeAgoraSalt } from "../src/client/agora/client";
+import { AgoraSession, decodeAgoraSalt, prepareAgoraForViewerJoin } from "../src/client/agora/client";
 import { AGORA_PAUSE_UNPUBLISH_MS, AgoraPublisher, clampAgoraProfile } from "../src/client/agora/publisher";
 import { AgoraSubscriber } from "../src/client/agora/subscriber";
 import { HostSfuRoute } from "../src/client/media/host-sfu-route";
@@ -230,6 +230,21 @@ function stubBrowserH264(...fmtps: string[]): void {
 }
 
 describe("Agora session", () => {
+  it("loads the SDK before a Viewer joins an Agora Site and lets every failure join anyway", async () => {
+    debug.enabled = true;
+    const { loadSdk, sdk } = mockSdk();
+    await prepareAgoraForViewerJoin(async () => ({ agoraRelay: true }), loadSdk);
+    expect(sdk.disableLogUpload).toHaveBeenCalledOnce();
+    const unused = vi.fn(() => Promise.reject(new Error("unused")));
+    await prepareAgoraForViewerJoin(async () => ({ agoraRelay: false }), unused);
+    await prepareAgoraForViewerJoin(() => Promise.reject(new Error("capabilities")), unused);
+    expect(unused).not.toHaveBeenCalled();
+    await expect(prepareAgoraForViewerJoin(async () => ({ agoraRelay: true }), () => Promise.reject(new Error("offline"))))
+      .resolves.toBeUndefined();
+    expect(debug.events.filter(entry => entry.event === "sdk-preloaded").map(entry => entry.details.loaded))
+      .toEqual([true, false]);
+  });
+
   it("loads only for an Agora config, encrypts before join, refreshes the current revision and renews only changed tokens", async () => {
     const { loadSdk, sdk, client } = mockSdk();
     const onRefreshRequired = vi.fn();
