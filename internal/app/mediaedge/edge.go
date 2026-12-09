@@ -479,9 +479,8 @@ func (edge *Edge) Close() error {
 	}
 	edge.pendingCandidates = nil
 	edge.mu.Unlock()
-	if edge.local && slog.Default().Enabled(edge.engine.ctx, slog.LevelDebug) {
-		logLocalMediaCandidateCounts(slog.Default(), edge.connection.GetStats())
-	}
+	logICEChecks(slog.Default().With("connectionId", diagnostics.ID(edge.connectionID)), edge.connection,
+		"direction", "outbound", "local", edge.local)
 	err := edge.transport.Close()
 	edge.socket.close()
 	edge.source.detach(edge)
@@ -490,28 +489,6 @@ func (edge *Edge) Close() error {
 	}
 	edge.engine.remove(edge)
 	return err
-}
-
-func logLocalMediaCandidateCounts(logger *slog.Logger, report webrtc.StatsReport) {
-	for _, direction := range []webrtc.StatsType{webrtc.StatsTypeLocalCandidate, webrtc.StatsTypeRemoteCandidate} {
-		for _, kind := range []webrtc.ICECandidateType{webrtc.ICECandidateTypeHost, webrtc.ICECandidateTypeSrflx, webrtc.ICECandidateTypePrflx, webrtc.ICECandidateTypeRelay} {
-			udp, tcp := 0, 0
-			for _, entry := range report {
-				candidate, ok := entry.(webrtc.ICECandidateStats)
-				if !ok || candidate.Type != direction || candidate.CandidateType != kind || candidate.Deleted {
-					continue
-				}
-				switch candidate.Protocol {
-				case "udp":
-					udp++
-				case "tcp":
-					tcp++
-				}
-			}
-			logger.Debug("piik-client", "event", "media-candidate-counts", "local", true,
-				"direction", string(direction), "type", kind.String(), "udp", udp, "tcp", tcp)
-		}
-	}
 }
 
 // Shutdown must release every transport before waiting on shared source writes.

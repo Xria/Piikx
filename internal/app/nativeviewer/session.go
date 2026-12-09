@@ -192,6 +192,7 @@ func (session *Session) AcceptOffer(
 		inputTransportAvailable = input.SetUpAvailable
 	}
 	mediaReceiver, answer, err := session.engine.NewReceiver(mediaedge.ReceiverOptions{
+		ConnectionID:  connectionID,
 		Offer:         offer,
 		ICEServers:    iceServers,
 		EdgeCapacity:  mediaedge.PhysicalSourceCapacity(session.edgeCapacity),

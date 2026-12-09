@@ -10,6 +10,7 @@ import (
 
 	"github.com/TNTcraftHIM/Piik/internal/app/nativeaudio"
 	"github.com/TNTcraftHIM/Piik/internal/app/nativecapture"
+	"github.com/TNTcraftHIM/Piik/internal/diagnostics"
 	"github.com/TNTcraftHIM/Piik/internal/media/forwarding"
 	"github.com/TNTcraftHIM/Piik/internal/media/inputroute"
 	"github.com/pion/rtcp"
@@ -27,6 +28,8 @@ type ReceiverEvents struct {
 }
 
 type ReceiverOptions struct {
+	// ConnectionID only labels diagnostics; the caller owns routing identity.
+	ConnectionID string
 	Offer        webrtc.SessionDescription
 	ICEServers   []webrtc.ICEServer
 	EdgeCapacity int
@@ -42,6 +45,7 @@ type ReceiverOptions struct {
 type Receiver struct {
 	socket          *iceSocket
 	connection      *webrtc.PeerConnection
+	log             *slog.Logger
 	source          *Source
 	audioSource     *AudioSource
 	events          ReceiverEvents
@@ -113,9 +117,11 @@ func (engine *Engine) NewReceiver(options ReceiverOptions) (_ *Receiver, _ webrt
 		_ = connection.Close()
 		return nil, webrtc.SessionDescription{}, err
 	}
+	log := slog.Default().With("connectionId", diagnostics.ID(options.ConnectionID))
 	receiver := &Receiver{
 		socket:         socket,
 		connection:     connection,
+		log:            log,
 		events:         options.Events,
 		iceServers:     options.ICEServers,
 		prepareMapping: prepareMapping,
@@ -162,6 +168,12 @@ func (engine *Engine) NewReceiver(options ReceiverOptions) (_ *Receiver, _ webrt
 			receiver.beginGathering()
 		}
 	})
+	connection.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
+		log.Debug("piik-client", "event", "media-ice-state", "direction", "inbound", "state", state.String())
+	})
+	connection.SCTP().Transport().OnStateChange(func(state webrtc.DTLSTransportState) {
+		log.Debug("piik-client", "event", "media-dtls-state", "direction", "inbound", "state", state.String())
+	})
 	connection.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		isCurrentState := func(expected webrtc.PeerConnectionState) bool {
 			return receiver.active() && connection.ConnectionState() == expected
@@ -177,14 +189,14 @@ func (engine *Engine) NewReceiver(options ReceiverOptions) (_ *Receiver, _ webrt
 		}
 		debug := slog.Default().Enabled(engine.ctx, slog.LevelDebug)
 		if debug {
-			slog.Debug("piik-client", "event", "media-connection-state", "direction", "inbound", "state", state.String())
+			log.Debug("piik-client", "event", "media-connection-state", "direction", "inbound", "state", state.String())
 		}
 		var selected *SelectedPair
 		if state == webrtc.PeerConnectionStateConnected && isCurrentState(state) && (receiver.events.ConnectionState != nil || debug) {
 			if pair, pairErr := receiver.SelectedPair(); pairErr == nil {
 				selected = &pair
 				if debug {
-					slog.Debug("piik-client", "event", "media-selected-path", "direction", "inbound",
+					log.Debug("piik-client", "event", "media-selected-path", "direction", "inbound",
 						"localType", pair.Local.String(), "remoteType", pair.Remote.String(), "natTraversalPath", pair.NatTraversalPath)
 				}
 			}
@@ -393,6 +405,7 @@ func (receiver *Receiver) Close() error {
 	if localCandidates != nil {
 		localCandidates.close()
 	}
+	logICEChecks(receiver.log, receiver.connection, "direction", "inbound")
 	err := receiver.connection.Close()
 	receiver.socket.close()
 	_ = receiver.source.Close()
