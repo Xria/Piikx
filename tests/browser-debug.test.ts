@@ -475,10 +475,45 @@ describe("opt-in Browser diagnostics", () => {
     expect(sample.details.ice.pairs).toMatchObject({ total: 71, failed: 70, succeeded: 1 });
     expect(sample.details.ice.selected).toEqual([{
       state: "succeeded", dtlsState: null,
-      localType: "host", remoteType: "srflx", protocol: "udp", natTraversalPath: "predicted",
+      localType: "host", remoteType: "srflx", protocol: "udp", addressFamily: "v4",
+      natTraversalPath: "predicted",
       requestsSent: 4, responsesReceived: 3, currentRoundTripTime: null,
     }]);
     expect(JSON.stringify(sample.details.ice)).not.toContain("192.0.2.");
+  });
+
+  it("reports the selected address family without exporting candidate addresses", async () => {
+    browser();
+    const debug = await import("../src/client/lib/debug");
+    const rtc = await import("../src/client/lib/debug-webrtc");
+    const records = new Map<string, object>();
+    // A crowded report bounds the raw stats array before the candidate records;
+    // the connectivity summary must still describe every selected pair.
+    for (let index = 0; index < 70; index++) {
+      records.set(`filler-${index}`, { type: "candidate-pair", state: "failed" });
+    }
+    const pair = (name: string, local: string | null, remote: string | null) => {
+      records.set(`${name}-pair`, { type: "candidate-pair", state: "succeeded",
+        localCandidateId: `${name}-local`, remoteCandidateId: `${name}-remote` });
+      records.set(`${name}-local`, { type: "local-candidate", candidateType: "host", protocol: "udp",
+        ...(local === null ? {} : { address: local }) });
+      records.set(`${name}-remote`, { type: "remote-candidate", candidateType: "srflx", foundation: "base",
+        ...(remote === null ? {} : { address: remote }) });
+      records.set(`${name}-transport`, { type: "transport", selectedCandidatePairId: `${name}-pair` });
+    };
+    pair("v6", "2001:db8::5", "203.0.113.9");
+    pair("mdns", "hidden-host.local", "203.0.113.10");
+    pair("missing", null, null);
+    rtc.debugRtcReport({ connectionId: "address-families" }, records as unknown as RTCStatsReport);
+    const exported = await debug.exportBrowserDebug();
+    const sample = JSON.parse(exported).events
+      .filter((entry: { event: string }) => entry.event === "stats").at(-1);
+    expect(sample.details.ice.selected.map(
+      (entry: { addressFamily: string | null }) => entry.addressFamily,
+    )).toEqual(["v6", "v4", null]);
+    for (const address of ["2001:db8::5", "203.0.113.9", "hidden-host.local", "203.0.113.10"]) {
+      expect(exported).not.toContain(address);
+    }
   });
 
   it("correlates actual Native request and response using their existing wire identity", async () => {

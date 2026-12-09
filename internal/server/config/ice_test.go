@@ -41,13 +41,13 @@ func TestIceConfig(t *testing.T) {
 				`"natPredictionStunUrls":[]}`,
 		},
 		{
-			name: "derives auxiliary listeners from an IPv6 STUN authority",
+			name: "does not derive auxiliary listeners from an IPv6 STUN authority",
 			config: Config{
 				STUNURLs:             []string{"STUN:[2001:db8::1]:3478"},
 				NATPredictionEnabled: true,
 			},
 			want: `{"iceServers":[{"urls":["STUN:[2001:db8::1]:3478"]}],` +
-				`"natPredictionStunUrls":["stun:[2001:db8::1]:3479","stun:[2001:db8::1]:3480"]}`,
+				`"natPredictionStunUrls":[]}`,
 		},
 		{
 			// TS: `options.natPredictionStunUrls ?? natPredictionStunUrls(...)`
@@ -108,8 +108,12 @@ func TestNATPredictionStunURLs(t *testing.T) {
 		{"leading zero port 80 is not the base port", []string{"stun:share.test:00080"}, nil},
 		{"uppercase scheme and host", []string{"STUN:Share.TEST:3478"},
 			[]string{"stun:share.test:3479", "stun:share.test:3480"}},
-		{"IPv6 authority", []string{"stun:[2001:DB8::1]:3478"},
-			[]string{"stun:[2001:db8::1]:3479", "stun:[2001:db8::1]:3480"}},
+		{"IPv6 authority", []string{"stun:[2001:DB8::1]:3478"}, nil},
+		{"IPv4 base before an appended IPv6 URL",
+			[]string{"stun:share.test:3478", "stun:[2001:db8::1]:3478"},
+			[]string{"stun:share.test:3479", "stun:share.test:3480"}},
+		{"IPv6 authority before the base",
+			[]string{"stun:[2001:db8::1]:3478", "stun:share.test:3478"}, nil},
 		{"first base listener wins",
 			[]string{"stun:a.test:80", "stun:b.test:3478", "stun:c.test:3478"},
 			[]string{"stun:b.test:3479", "stun:b.test:3480"}},

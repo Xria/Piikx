@@ -300,6 +300,79 @@ describe("NAT prediction ICE adapter", () => {
     expect(predictions.every((value) => value?.sdpMid === "0")).toBe(true);
   });
 
+  it("rejects non-IPv4 mapped addresses as prediction evidence", () => {
+    for (const address of ["2001:db8::1", "[2001:db8::1]", "stun.example.test", "999.0.0.1", "203.0.113"]) {
+      expect(predictSrflxCandidates([
+        candidate(40_000, address),
+        candidate(40_003, address),
+        candidate(40_006, address),
+      ])).toEqual([]);
+    }
+  });
+
+  it("forwards IPv6 srflx candidates without sending predictions", () => {
+    const ipv6 = [40_000, 40_003, 40_006].map((port) => candidate(port, "2001:db8::1"));
+    const sent: Array<SignalCandidate | null> = [];
+    const batch = new NatPredictionCandidateBatch((value) => sent.push(value));
+    for (const observation of ipv6) {
+      batch.add(observation);
+    }
+    batch.complete();
+    expect(sent.filter((value) => value !== null)).toEqual(ipv6);
+    expect(
+      sent.some((value) => /^candidate:s[pm]/.test(value?.candidate ?? "")),
+    ).toBe(false);
+    expect(sent.at(-1)).toBeNull();
+  });
+
+  it("keeps IPv6 observations from completing or poisoning the IPv4 sequence", () => {
+    const ipv6 = [41_000, 41_003, 41_006].map((port) => candidate(port, "2001:db8::1"));
+    expect(predictSrflxCandidates([candidate(40_000), ...ipv6])).toEqual([]);
+    expect(predictSrflxCandidates([
+      candidate(40_000), ipv6[0]!,
+      candidate(40_003), ipv6[1]!,
+      candidate(40_006), ipv6[2]!,
+    ]).map(portOf)).toEqual([
+      40_009,
+      40_012,
+      40_015,
+      40_018,
+      39_997,
+      39_994,
+      39_991,
+      39_988,
+    ]);
+  });
+
+  it("returns IPv6 survey candidates as ordinary evidence without claiming their index", () => {
+    const iceServers = [{ urls: ["stun:share.example.test:3478", "stun:other.example.test:3478"] }];
+    const auxiliary = ["stun:share.example.test:3479", "stun:share.example.test:3480"];
+    const survey = (index: number, port: number, address: string): SignalCandidate => {
+      const value = candidate(port, address)!;
+      value.candidate = value.candidate.replace("candidate:base", `candidate:ns${index}`);
+      return value;
+    };
+    const ipv6First = survey(1, 40_000, "2001:db8::1");
+    const ipv4SameIndex = survey(1, 50_000, "203.0.113.7");
+    // Survey ownership is family-agnostic; only prediction evidence is IPv4.
+    for (const value of [ipv6First, ipv4SameIndex]) {
+      expect(isNativeNatSurveyCandidate(value, iceServers, auxiliary)).toBe(true);
+    }
+
+    const sent: Array<SignalCandidate | null> = [];
+    const batch = new NatPredictionCandidateBatch((value) => sent.push(value));
+    batch.add(ipv6First, true);
+    expect(sent).toEqual([ipv6First]);
+    batch.add(ipv4SameIndex, true);
+    batch.add(survey(3, 50_003, "203.0.113.7"), true);
+    batch.add(survey(4, 50_006, "203.0.113.7"), true);
+    batch.complete();
+    expect(
+      sent.filter((value) => /^candidate:s[pm]/.test(value?.candidate ?? "")),
+    ).toHaveLength(MAX_NAT_PREDICTION_CANDIDATES);
+    expect(sent.at(-1)).toBeNull();
+  });
+
   it("anchors on the port sequence extreme when responses arrive reversed", () => {
     const predictions = predictSrflxCandidates([
       candidate(40_006),

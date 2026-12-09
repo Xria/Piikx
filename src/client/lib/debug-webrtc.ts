@@ -63,6 +63,17 @@ export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsRep
   if (identity) debugRtcReport(identity, report);
 }
 
+// The selected path's family is useful evidence; its addresses are not.
+function candidateAddressFamily(address: unknown): "v4" | "v6" | null {
+  if (typeof address !== "string") return null;
+  const octets = address.split(".");
+  if (
+    octets.length === 4 &&
+    octets.every((octet) => /^(?:0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255)
+  ) return "v4";
+  return address.includes(":") ? "v6" : null;
+}
+
 // Also records a sender whose connection belongs to a third-party SDK.
 export function debugRtcReport(identity: object, report: RTCStatsReport): void {
   if (!browserDebugEnabled) return;
@@ -86,6 +97,8 @@ export function debugRtcReport(identity: object, report: RTCStatsReport): void {
       state: pair.state ?? null, dtlsState: record.dtlsState ?? null,
       localType: local?.candidateType ?? null, remoteType: remote?.candidateType ?? null,
       protocol: local?.protocol ?? null,
+      addressFamily: candidateAddressFamily(local?.address)
+        ?? candidateAddressFamily(remote?.address),
       natTraversalPath: typeof remote?.foundation !== "string" ? "unknown"
         : isPredictedCandidateFoundation(remote.foundation) ? "predicted" : "ordinary",
       requestsSent: pair.requestsSent ?? null, responsesReceived: pair.responsesReceived ?? null,

@@ -162,6 +162,18 @@ export function iceServersWithNatPrediction(
   ];
 }
 
+// Prediction is an IPv4 mapping experiment. IPv6 srflx stays an ordinary
+// candidate and never becomes sequence evidence.
+function isIPv4Literal(address: string): boolean {
+  const octets = address.split(".");
+  return (
+    octets.length === 4 &&
+    octets.every(
+      (octet) => /^(?:0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255,
+    )
+  );
+}
+
 function parseSrflxCandidate(
   candidate: SignalCandidate,
 ): SrflxObservation | null {
@@ -185,6 +197,7 @@ function parseSrflxCandidate(
   const port = Number(fields[5]);
   if (
     !address ||
+    !isIPv4Literal(address) ||
     !Number.isInteger(port) ||
     port < MIN_PREDICTABLE_PORT ||
     port > MAX_PREDICTABLE_PORT

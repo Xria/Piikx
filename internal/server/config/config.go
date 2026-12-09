@@ -105,7 +105,10 @@ type Config struct {
 	STUNURLs                  []string
 	// STUNListenAddresses belongs to the application lifecycle. Pure LAN binds
 	// its selected interface; public-link discovery URLs never create listeners.
-	STUNListenAddresses  []string
+	STUNListenAddresses []string
+	// STUNListenAddresses6 is the optional IPv6 binding; 0 or 1 address, and
+	// only the ordinary 3478 endpoint.
+	STUNListenAddresses6 []string
 	NATPredictionEnabled bool
 	// NATPredictionSTUNURLs is nil when unset, which IceConfig distinguishes
 	// from a configured empty list.
@@ -176,18 +179,27 @@ func Load(env map[string]string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	if natPredictionEnabled && len(NATPredictionStunURLs(stunURLs)) == 0 {
-		return Config{}, errors.New("NAT_PREDICTION_ENABLED requires a STUN_URLS entry on UDP 3478")
+	if natPredictionEnabled {
+		_, ipv6Literal, baseFound := natPredictionBaseAuthority(stunURLs)
+		if !baseFound {
+			return Config{}, errors.New("NAT_PREDICTION_ENABLED requires a STUN_URLS entry on UDP 3478")
+		}
+		if ipv6Literal {
+			return Config{}, errors.New("NAT_PREDICTION_ENABLED requires an IPv4 STUN_URLS entry on UDP 3478")
+		}
+		if len(stunURLs)+protocol.MaxNatPredictionAuxiliaryStunURLs > protocol.MaxIceServerURLs {
+			return Config{}, fmt.Errorf(
+				"STUN_URLS must contain at most %d URLs when NAT_PREDICTION_ENABLED=true",
+				protocol.MaxIceServerURLs-protocol.MaxNatPredictionAuxiliaryStunURLs)
+		}
 	}
-	if natPredictionEnabled &&
-		len(stunURLs)+protocol.MaxNatPredictionAuxiliaryStunURLs > protocol.MaxIceServerURLs {
-		return Config{}, fmt.Errorf(
-			"STUN_URLS must contain at most %d URLs when NAT_PREDICTION_ENABLED=true",
-			protocol.MaxIceServerURLs-protocol.MaxNatPredictionAuxiliaryStunURLs)
-	}
-	var stunListeners []string
+	var stunListeners, stunListeners6 []string
 	if len(stunURLs) > 0 {
 		stunListeners, err = stunListenAddresses(env["STUN_LISTEN_HOST"], natPredictionEnabled)
+		if err != nil {
+			return Config{}, err
+		}
+		stunListeners6, err = stunListenAddresses6(env["STUN_LISTEN_HOST6"])
 		if err != nil {
 			return Config{}, err
 		}
@@ -241,6 +253,7 @@ func Load(env map[string]string) (Config, error) {
 		Agora:                     agora,
 		STUNURLs:                  stunURLs,
 		STUNListenAddresses:       stunListeners,
+		STUNListenAddresses6:      stunListeners6,
 		NATPredictionEnabled:      natPredictionEnabled,
 	}, nil
 }

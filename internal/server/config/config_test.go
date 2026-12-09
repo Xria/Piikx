@@ -78,6 +78,9 @@ func TestLoadDevelopmentDefaults(t *testing.T) {
 	if len(config.STUNListenAddresses) != 0 {
 		t.Errorf("STUNListenAddresses = %v", config.STUNListenAddresses)
 	}
+	if len(config.STUNListenAddresses6) != 0 {
+		t.Errorf("STUNListenAddresses6 = %v", config.STUNListenAddresses6)
+	}
 	if config.NATPredictionEnabled {
 		t.Error("NATPredictionEnabled = true")
 	}
@@ -100,10 +103,10 @@ func TestLoadDevelopmentDefaults(t *testing.T) {
 
 func TestLoadServesTheSiteBelowThePublicBaseURLPath(t *testing.T) {
 	for value, want := range map[string]string{
-		"https://Share.Test/piik":      "https://share.test/piik/",
-		"https://share.test/piik/":     "https://share.test/piik/",
+		"https://Share.Test/piik":       "https://share.test/piik/",
+		"https://share.test/piik/":      "https://share.test/piik/",
 		"https://share.test:443/a/b-c/": "https://share.test/a/b-c/",
-		"https://share.test/":          "https://share.test/",
+		"https://share.test/":           "https://share.test/",
 	} {
 		config := mustLoad(t, env(productionBase, map[string]string{"PUBLIC_BASE_URL": value}))
 		if got := config.PublicBaseURL.String(); got != want {
@@ -336,6 +339,40 @@ func TestLoadAccepts(t *testing.T) {
 				t.Fatalf("binding and advertisement were coupled: %+v", c)
 			}
 		}},
+		{"independent IPv6 STUN bind host", env(productionBase, map[string]string{
+			"STUN_LISTEN_HOST6": " :: ",
+		}), func(t *testing.T, c Config) {
+			if !slices.Equal(c.STUNListenAddresses6, []string{"[::]:3478"}) {
+				t.Errorf("STUNListenAddresses6 = %v", c.STUNListenAddresses6)
+			}
+		}},
+		{"loopback IPv6 STUN bind host", map[string]string{
+			"STUN_URLS": "stun:stun.test:3478", "STUN_LISTEN_HOST6": "::1",
+		}, func(t *testing.T, c Config) {
+			if !slices.Equal(c.STUNListenAddresses6, []string{"[::1]:3478"}) {
+				t.Errorf("STUNListenAddresses6 = %v", c.STUNListenAddresses6)
+			}
+		}},
+		{"IPv6 STUN listener needs STUN discovery", map[string]string{"STUN_LISTEN_HOST6": "::"},
+			func(t *testing.T, c Config) {
+				if len(c.STUNListenAddresses6) != 0 || len(c.STUNListenAddresses) != 0 {
+					t.Errorf("STUN listeners = %v / %v", c.STUNListenAddresses, c.STUNListenAddresses6)
+				}
+			}},
+		{"prediction keeps its IPv4 base beside an IPv6 tail", map[string]string{
+			"STUN_URLS":              stunList(5, "ordinary") + ",stun:[2001:db8::1]:3478",
+			"NAT_PREDICTION_ENABLED": "true",
+			"STUN_LISTEN_HOST6":      "::",
+		}, func(t *testing.T, c Config) {
+			if len(c.STUNURLs) != 6 || !slices.Equal(c.STUNListenAddresses6, []string{"[::]:3478"}) {
+				t.Fatalf("configuration = %+v", c)
+			}
+			if got := NATPredictionStunURLs(c.STUNURLs); !slices.Equal(got, []string{
+				"stun:ordinary-0.test:3479", "stun:ordinary-0.test:3480",
+			}) {
+				t.Errorf("NATPredictionStunURLs = %v", got)
+			}
+		}},
 		{"production site access password",
 			env(productionBase, map[string]string{"SITE_ACCESS_PASSWORD": "easy-key"}),
 			func(t *testing.T, c Config) {
@@ -502,9 +539,27 @@ func TestLoadRejects(t *testing.T) {
 		{"STUN hostname is not a local bind address", map[string]string{
 			"STUN_URLS": "stun:stun.test:3478", "STUN_LISTEN_HOST": "stun.test",
 		}, "STUN_LISTEN_HOST must be an IPv4 address"},
-		{"STUN IPv6 listener is unsupported", map[string]string{
+		{"STUN IPv4 bind host rejects an IPv6 literal", map[string]string{
 			"STUN_URLS": "stun:stun.test:3478", "STUN_LISTEN_HOST": "::1",
 		}, "STUN_LISTEN_HOST must be an IPv4 address"},
+		{"IPv6 bind host rejects a hostname", map[string]string{
+			"STUN_URLS": "stun:stun.test:3478", "STUN_LISTEN_HOST6": "stun.test",
+		}, "STUN_LISTEN_HOST6 must be an IPv6 address without a zone, IPv4 mapping, multicast, or link-local scope"},
+		{"IPv6 bind host rejects an IPv4 literal", map[string]string{
+			"STUN_URLS": "stun:stun.test:3478", "STUN_LISTEN_HOST6": "192.0.2.5",
+		}, "STUN_LISTEN_HOST6 must be an IPv6 address without a zone, IPv4 mapping, multicast, or link-local scope"},
+		{"IPv6 bind host rejects an IPv4-mapped literal", map[string]string{
+			"STUN_URLS": "stun:stun.test:3478", "STUN_LISTEN_HOST6": "::ffff:192.0.2.5",
+		}, "STUN_LISTEN_HOST6 must be an IPv6 address without a zone, IPv4 mapping, multicast, or link-local scope"},
+		{"IPv6 bind host rejects a zone", map[string]string{
+			"STUN_URLS": "stun:stun.test:3478", "STUN_LISTEN_HOST6": "fe80::1%eth0",
+		}, "STUN_LISTEN_HOST6 must be an IPv6 address without a zone, IPv4 mapping, multicast, or link-local scope"},
+		{"IPv6 bind host rejects link-local", map[string]string{
+			"STUN_URLS": "stun:stun.test:3478", "STUN_LISTEN_HOST6": "fe80::1",
+		}, "STUN_LISTEN_HOST6 must be an IPv6 address without a zone, IPv4 mapping, multicast, or link-local scope"},
+		{"IPv6 bind host rejects multicast", map[string]string{
+			"STUN_URLS": "stun:stun.test:3478", "STUN_LISTEN_HOST6": "ff02::1",
+		}, "STUN_LISTEN_HOST6 must be an IPv6 address without a zone, IPv4 mapping, multicast, or link-local scope"},
 		{"STUN query", map[string]string{"STUN_URLS": "stun:stun.test?transport=udp"},
 			"STUN_URLS contains an invalid STUN URL"},
 		{"STUN fragment", map[string]string{"STUN_URLS": "stun:stun.test#fragment"},
@@ -540,6 +595,17 @@ func TestLoadRejects(t *testing.T) {
 		}, "NAT_PREDICTION_ENABLED requires a STUN_URLS entry on UDP 3478"},
 		{"NAT prediction not a boolean", map[string]string{"NAT_PREDICTION_ENABLED": "sometimes"},
 			"NAT_PREDICTION_ENABLED must be true or false"},
+		{"NAT prediction base is IPv6", map[string]string{
+			"STUN_URLS": "stun:[2001:db8::1]:3478", "NAT_PREDICTION_ENABLED": "true",
+		}, "NAT_PREDICTION_ENABLED requires an IPv4 STUN_URLS entry on UDP 3478"},
+		{"NAT prediction base is IPv6 before the IPv4 entry", map[string]string{
+			"STUN_URLS":              "stun:[2001:db8::1]:3478,stun:share.test:3478",
+			"NAT_PREDICTION_ENABLED": "true",
+		}, "NAT_PREDICTION_ENABLED requires an IPv4 STUN_URLS entry on UDP 3478"},
+		{"no NAT prediction slots beside an IPv6 URL", map[string]string{
+			"STUN_URLS":              stunList(6, "ordinary") + ",stun:[2001:db8::1]:3478",
+			"NAT_PREDICTION_ENABLED": "true",
+		}, "STUN_URLS must contain at most 6 URLs when NAT_PREDICTION_ENABLED=true"},
 
 		// Room database path.
 		{"room database path with a NUL", map[string]string{"ROOM_DATABASE_PATH": "rooms\x00.sqlite"},

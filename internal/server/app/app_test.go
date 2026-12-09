@@ -449,6 +449,42 @@ func TestSTUNListenersFollowApplicationCloseAndEnd(t *testing.T) {
 	}
 }
 
+func TestSTUNListenersReportBoundFamiliesAndFollowClose(t *testing.T) {
+	probe, err := net.ListenPacket("udp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback is unavailable: %v", err)
+	}
+	_ = probe.Close()
+	var logged bytes.Buffer
+	configuration := testConfig(t)
+	configuration.STUNURLs = []string{"stun:share.example.test:3478"}
+	configuration.STUNListenAddresses = []string{"127.0.0.1:0"}
+	configuration.STUNListenAddresses6 = []string{"[::1]:0"}
+	server := start(t, Options{
+		Config: configuration,
+		Logger: slog.New(slog.NewTextHandler(&logged, nil)),
+	})
+	addresses := server.stunServer.Addresses
+	if len(addresses) != 2 {
+		t.Fatalf("STUN listeners = %v, want one per family", addresses)
+	}
+	record := logged.String()
+	if !strings.Contains(record, "stunListeners=") ||
+		!strings.Contains(record, addresses[0].String()) ||
+		!strings.Contains(record, addresses[1].String()) {
+		t.Fatalf("startup log = %q, want both bound STUN addresses", record)
+	}
+	if err := server.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	assertUDPPortsFree(t, addresses[:1])
+	reopened, err := net.ListenPacket("udp6", addresses[1].String())
+	if err != nil {
+		t.Fatal("IPv6 STUN socket remained open after shutdown")
+	}
+	_ = reopened.Close()
+}
+
 func TestSFUListenerFollowsApplicationCloseAndEnd(t *testing.T) {
 	for _, ending := range []bool{false, true} {
 		t.Run(fmt.Sprintf("end=%t", ending), func(t *testing.T) {

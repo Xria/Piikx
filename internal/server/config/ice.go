@@ -1,8 +1,10 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -35,9 +37,25 @@ func stunListenAddresses(host string, prediction bool) ([]string, error) {
 	return listeners, nil
 }
 
-// NATPredictionStunURLs returns the two auxiliary
-// listeners derived from the first ordinary STUN authority on UDP 3478.
-func NATPredictionStunURLs(stunURLs []string) []string {
+// stunListenAddresses6 derives the optional IPv6 listener. Empty disables it.
+func stunListenAddresses6(host string) ([]string, error) {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return nil, nil
+	}
+	address, err := netip.ParseAddr(host)
+	if err != nil || !address.Is6() || address.Is4In6() || address.Zone() != "" ||
+		address.IsMulticast() || address.IsLinkLocalUnicast() {
+		return nil, errors.New(
+			"STUN_LISTEN_HOST6 must be an IPv6 address without a zone, IPv4 mapping, multicast, or link-local scope")
+	}
+	return []string{net.JoinHostPort(address.String(), strconv.Itoa(natPredictionBasePort))}, nil
+}
+
+// natPredictionBaseAuthority returns the hostname of the first STUN authority
+// on UDP 3478 and whether it is an IPv6 literal. Auxiliary ports are derived
+// from an IPv4 base only.
+func natPredictionBaseAuthority(stunURLs []string) (hostname string, ipv6Literal bool, ok bool) {
 	for _, stunURL := range stunURLs {
 		authorityText := stunURL[strings.IndexByte(stunURL, ':')+1:]
 		authority, err := url.Parse("http://" + authorityText)
@@ -51,19 +69,24 @@ func NATPredictionStunURLs(stunURLs []string) []string {
 				continue
 			}
 		}
-		// WHATWG lowercases the host and keeps an IPv6 literal bracketed;
-		// url.URL.Hostname strips the brackets, so put them back.
-		hostname := strings.ToLower(authority.Hostname())
-		if strings.Contains(hostname, ":") {
-			hostname = "[" + hostname + "]"
-		}
-		derived := make([]string, 0, len(natPredictionAuxiliaryPorts))
-		for _, auxiliaryPort := range natPredictionAuxiliaryPorts {
-			derived = append(derived, fmt.Sprintf("stun:%s:%d", hostname, auxiliaryPort))
-		}
-		return derived
+		hostname = strings.ToLower(authority.Hostname())
+		return hostname, strings.Contains(hostname, ":"), true
 	}
-	return nil
+	return "", false, false
+}
+
+// NATPredictionStunURLs returns the two auxiliary listeners derived from the
+// first ordinary STUN authority on UDP 3478; an IPv6 base derives none.
+func NATPredictionStunURLs(stunURLs []string) []string {
+	hostname, ipv6Literal, ok := natPredictionBaseAuthority(stunURLs)
+	if !ok || ipv6Literal {
+		return nil
+	}
+	derived := make([]string, 0, len(natPredictionAuxiliaryPorts))
+	for _, auxiliaryPort := range natPredictionAuxiliaryPorts {
+		derived = append(derived, fmt.Sprintf("stun:%s:%d", hostname, auxiliaryPort))
+	}
+	return derived
 }
 
 func IceConfig(c Config) protocol.IceConfig {

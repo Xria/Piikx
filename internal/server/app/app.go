@@ -272,14 +272,15 @@ func (s *Server) start(ctx context.Context, listenPacket func(string, string) (n
 		}
 		s.listeners = []net.Listener{listener}
 	}
-	if len(s.config.STUNListenAddresses) > 0 {
-		s.stunServer, err = stun.Listen(ctx, s.config.STUNListenAddresses)
+	if len(s.config.STUNListenAddresses) > 0 || len(s.config.STUNListenAddresses6) > 0 {
+		s.stunServer, err = stun.Listen(ctx, s.config.STUNListenAddresses, s.config.STUNListenAddresses6)
 		if err != nil {
 			for _, listener := range s.listeners {
 				_ = listener.Close()
 			}
 			return 0, fmt.Errorf("Piik STUN listener failed: %w", err)
 		}
+		s.logSTUNListeners()
 	}
 	if configuration := s.config.SFU; configuration != nil {
 		connection, listenErr := listenPacket("udp4", net.JoinHostPort(configuration.ListenHost, strconv.Itoa(configuration.Port)))
@@ -365,6 +366,16 @@ func (s *Server) start(ctx context.Context, listenPacket func(string, string) (n
 		return 0, err
 	}
 	return port, nil
+}
+
+// logSTUNListeners records the bound addresses and their families. Client
+// addresses are never logged.
+func (s *Server) logSTUNListeners() {
+	addresses := make([]string, 0, len(s.stunServer.Addresses))
+	for _, address := range s.stunServer.Addresses {
+		addresses = append(addresses, address.String())
+	}
+	s.logger.Info("STUN listeners bound", "stunListeners", addresses)
 }
 
 // stopServing releases the application-owned HTTP and STUN sockets. Shutdown
