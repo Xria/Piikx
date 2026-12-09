@@ -149,6 +149,17 @@ func TestRoutePolicySfuOnlyWireContract(t *testing.T) {
 	if err == nil || err.Error() != "routePolicy cannot set both peerOnly and sfuOnly" {
 		t.Fatalf("conflicting route policy error = %v", err)
 	}
+	clientMsg, err := DecodeClientMessage([]byte(`{"type":"set-route-policy","shareGeneration":"share_generation_123","routePolicy":{"peerOnly":false,"topologyOptimization":false,"natPrediction":false,"sfuOnly":true,"relay":"agora-economy"}}`))
+	if err != nil {
+		t.Fatalf("decode set-route-policy: %v", err)
+	}
+	setPolicy, ok := clientMsg.(SetRoutePolicyMessage)
+	if !ok || setPolicy.ShareGeneration != "share_generation_123" || setPolicy.RoutePolicy != want {
+		t.Fatalf("decoded set-route-policy = %+v", clientMsg)
+	}
+	if _, err := DecodeClientMessage([]byte(`{"type":"set-route-policy","shareGeneration":"short","routePolicy":{"peerOnly":false,"topologyOptimization":false,"natPrediction":false,"sfuOnly":true}}`)); err == nil {
+		t.Fatal("expected short shareGeneration in set-route-policy to be rejected")
+	}
 }
 
 func TestRelayCapacitySettingsAreExplicitAndOptional(t *testing.T) {

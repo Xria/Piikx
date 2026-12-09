@@ -413,6 +413,21 @@ export class SignalingClient {
     return this.flushHostQualityIntent();
   }
 
+  setHostRoutePolicy(routePolicy: RoutePolicy): boolean {
+    if (this.identity.role !== "host" || this.stopped || !this.identity.shareGeneration) {
+      return false;
+    }
+    const sent = this.send({
+      type: "set-route-policy",
+      shareGeneration: this.identity.shareGeneration,
+      routePolicy,
+    });
+    if (sent) {
+      this.identity.routePolicy = { ...routePolicy };
+    }
+    return sent;
+  }
+
   pendingHostQualitySettings(
     shareGeneration: string,
   ): QualitySettings | null {
@@ -578,6 +593,10 @@ export class SignalingClient {
         this.identity.sharingPaused = false;
         this.identity.roomOnly = true;
         this.hostQualityIntent = null;
+      }
+      if (message.type === "route-policy" && this.identity.role === "host" &&
+        this.identity.shareGeneration === message.shareGeneration) {
+        this.identity.routePolicy = { ...message.routePolicy };
       }
       if (this.interactions?.receive(message)) return;
       if (this.roomVoice?.receive(message)) return;

@@ -257,6 +257,7 @@ export const runtimeCapabilitiesSchema = z.object({
   hostRoomSession: z.boolean().default(false),
   remoteInput: z.boolean().default(false),
   viewerRouteSelection: z.boolean().default(false),
+  liveRoutePolicy: z.boolean().default(false),
   viewerReportUpload: z.boolean().optional(),
   viewerReportCollection: z.boolean().default(false),
   audioPresence: z.boolean().default(false),
@@ -1097,6 +1098,13 @@ export const clientMessageSchema = z.union([
     .object({
       type: z.literal("stop-sharing"),
       shareGeneration: opaqueIdSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("set-route-policy"),
+      shareGeneration: opaqueIdSchema,
+      routePolicy: routePolicySchema,
     })
     .strict(),
   z

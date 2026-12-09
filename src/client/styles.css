@@ -1231,6 +1231,8 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   animation: lr-slide-in 240ms var(--spring);
 }
 .lr-notice > .lr-comic-tip-wrap { min-width: 0; flex: 1; border-radius: inherit; }
+.lr-notice-action { display: flex; flex: none; margin-block: 4px; margin-inline: 2px 4px; }
+.lr-notice-action .lr-btn { border-radius: 999px; }
 .lr-notice-dismiss { display: flex; flex: none; margin-block: 4px; margin-inline: 0 4px; }
 .lr-notice-dismiss .lr-btn { border-radius: 50%; }
 .lr-notice.is-dismissible .lr-pill { padding-inline-end: 6px; }

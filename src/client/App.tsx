@@ -410,6 +410,7 @@ function SiteAccessGate({
         sfuAv1Available={capabilities?.sfuAv1 === true}
         agoraRelayAvailable={capabilities?.agoraRelay === true}
         sfuOnly={capabilities?.sfuOnly === true}
+        liveRoutePolicyAvailable={capabilities?.liveRoutePolicy === true}
         natPredictionAvailable={capabilities?.natPrediction === true}
         onAuthorizationRequired={() =>
           setAccess({ kind: "required", error: t("gate.expired") })

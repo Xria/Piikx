@@ -177,6 +177,13 @@ type StopSharingMessage struct {
 	ShareGeneration string `json:"shareGeneration,omitempty"`
 }
 
+// SetRoutePolicyMessage updates the active share's route policy without ending capture.
+type SetRoutePolicyMessage struct {
+	Type            string      `json:"type"`
+	ShareGeneration string      `json:"shareGeneration"`
+	RoutePolicy     RoutePolicy `json:"routePolicy"`
+}
+
 // StartSharingMessage begins a new media publication on an existing Host room session.
 type StartSharingMessage struct {
 	Type            string           `json:"type"`
@@ -211,6 +218,7 @@ func (SfuPublisherQualityEvidenceMessage) isClientMessage() {}
 func (ResetSenderQualityMessage) isClientMessage()          {}
 func (SetDisplayNameMessage) isClientMessage()              {}
 func (SetSharingPausedMessage) isClientMessage()            {}
+func (SetRoutePolicyMessage) isClientMessage()              {}
 func (StopSharingMessage) isClientMessage()                 {}
 func (StartSharingMessage) isClientMessage()                {}
 func (AbandonRoomMessage) isClientMessage()                 {}
@@ -317,6 +325,8 @@ func DecodeClientMessage(data []byte) (ClientMessage, error) {
 		return decodeSetDisplayName(data)
 	case "set-sharing-paused":
 		return decodeSetSharingPaused(data)
+	case "set-route-policy":
+		return decodeSetRoutePolicy(data)
 	case "stop-sharing":
 		return decodeStopSharing(data)
 	case "start-sharing":
@@ -779,6 +789,21 @@ func decodeStopSharing(data []byte) (ClientMessage, error) {
 		return nil, err
 	}
 	if present.has("shareGeneration") && !ValidOpaqueID(message.ShareGeneration) {
+		return nil, errors.New("shareGeneration is not an opaque id")
+	}
+	return message, nil
+}
+
+func decodeSetRoutePolicy(data []byte) (ClientMessage, error) {
+	var message SetRoutePolicyMessage
+	present, err := decodeObject(data, &message)
+	if err != nil {
+		return nil, err
+	}
+	if err := present.require("type", "shareGeneration", "routePolicy"); err != nil {
+		return nil, err
+	}
+	if !ValidOpaqueID(message.ShareGeneration) {
 		return nil, errors.New("shareGeneration is not an opaque id")
 	}
 	return message, nil

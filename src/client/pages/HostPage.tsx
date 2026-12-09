@@ -181,6 +181,7 @@ import {
   senderQualityEvidenceFromSnapshot,
   sfuPublisherQualityEvidenceFromMetrics,
 } from "../media/sender-quality-evidence";
+import { DirectRelayHintTracker } from "../media/direct-relay-hint";
 import {
   classifyHostViewerQualityEvidence,
   metricsFromQualityEvidence,
@@ -376,6 +377,7 @@ interface HostPageProps {
   sfuAv1Available?: boolean;
   agoraRelayAvailable?: boolean;
   sfuOnly?: boolean;
+  liveRoutePolicyAvailable?: boolean;
   natPredictionAvailable?: boolean;
   launchedByClient?: boolean;
   onAuthorizationRequired?: () => void;
@@ -404,6 +406,7 @@ export function HostPage({
   sfuAv1Available = false,
   agoraRelayAvailable = false,
   sfuOnly = false,
+  liveRoutePolicyAvailable = false,
   natPredictionAvailable = false,
   launchedByClient = false,
   onAuthorizationRequired,
@@ -428,7 +431,12 @@ export function HostPage({
   const [hostRelay, setHostRelay] = useState(() => readRoomPreferences().hostRelay);
   const hostRelayRef = useRef(hostRelay);
   const [agoraQuotaExhausted, setAgoraQuotaExhausted] = useState(false);
+  const agoraQuotaExhaustedRef = useRef(false);
+  const [routePolicyPending, setRoutePolicyPending] = useState(false);
+  const directRelayHintTrackerRef = useRef(new DirectRelayHintTracker());
+  const [directRelayHint, setDirectRelayHint] = useState(false);
   const canChooseRelay = agoraRelayAvailable && !sfuOnly && !routePolicy.peerOnly;
+  const activeRelayChoice: RouteRelay = agoraRelayAvailable ? (routePolicy.relay ?? hostRelay) : "server";
   const [videoCodecMode, setVideoCodecMode] =
     useState<BrowserVideoCodecMode>("auto");
   const [resolvedVideoCodec, setResolvedVideoCodec] =
@@ -436,6 +444,10 @@ export function HostPage({
   const [av1Sendable] = useState(supportsAv1Send);
   const shareGenerationRef = useRef<string | null>(null);
   const [phase, setPhase] = useState<HostPhase>("idle");
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const canSwitchRelayLive = phase === "live" && liveRoutePolicyAvailable && sfuAvailable && !sfuOnly &&
+    !routePolicy.peerOnly && !(activeRelayChoice !== "server" && agoraQuotaExhausted);
   const [signalStatus, setSignalStatus] =
     useState<SignalConnectionState>("offline");
   const [stream, setStream] = useState<MediaStream | null>(null);
@@ -764,6 +776,15 @@ export function HostPage({
     () => labelParticipantSnapshot(participantPresence),
     [participantPresence],
   );
+  const viewerCountRef = useRef(0);
+  viewerCountRef.current = viewers.length;
+  agoraQuotaExhaustedRef.current = agoraQuotaExhausted;
+  useEffect(() => {
+    syncDirectRelayHint();
+  }, [phase, sharingPaused, routePolicy, agoraQuotaExhausted, viewers.length, liveRoutePolicyAvailable, sfuAvailable, sfuOnly, agoraRelayAvailable, hostRelay]);
+  useEffect(() => {
+    if (signalStatus !== "connected") setRoutePolicyPending(false);
+  }, [signalStatus]);
   const hostPresence = useMemo(
     () =>
       participantPresence.find(
@@ -1021,6 +1042,7 @@ export function HostPage({
             ? { kind: "agora", state: state.activeCount > 0 ? "publishing" : "withdrawn", hasShareAudio }
             : { kind: "sfu", state: "active", activeCount: state.activeCount, hasShareAudio });
         }
+        syncDirectRelayHint();
         return syncUploadBudget();
       },
     });
@@ -1049,6 +1071,9 @@ export function HostPage({
     resetDebugScreenshot();
     if (!keepRoomSession) resetViewerReports();
     setAgoraQuotaExhausted(false);
+    setRoutePolicyPending(false);
+    directRelayHintTrackerRef.current.reset();
+    setDirectRelayHint(false);
     if (routePolicyDraftRef.current) {
       applyRoutePolicy(routePolicyDraftRef.current);
       routePolicyDraftRef.current = null;
@@ -2032,6 +2057,51 @@ export function HostPage({
     setRoutePolicy(policy);
   }
 
+  function syncDirectRelayHint(snapshot?: PeerSnapshot | null): void {
+    const policy = routePolicyRef.current;
+    const relayChoice: RouteRelay = agoraRelayAvailable ? (policy.relay ?? hostRelayRef.current) : "server";
+    const eligible =
+      phaseRef.current === "live" &&
+      !sharingPausedRef.current &&
+      liveRoutePolicyAvailable &&
+      sfuAvailable &&
+      !sfuOnly &&
+      !policy.sfuOnly &&
+      !policy.peerOnly &&
+      !(relayChoice !== "server" && agoraQuotaExhaustedRef.current) &&
+      viewerCountRef.current === 1 &&
+      activeHostChildPeerIdsRef.current.length === 1 &&
+      publicationUploadRef.current.size === 0;
+    const singleDirectPeerId = eligible ? (activeHostChildPeerIdsRef.current[0] ?? null) : null;
+    const next = directRelayHintTrackerRef.current.observe(
+      { eligible, shareGeneration: shareGenerationRef.current, singleDirectPeerId },
+      snapshot,
+    );
+    setDirectRelayHint(next);
+  }
+
+  function switchLiveForceRelay(forceRelay: boolean): void {
+    if (!canSwitchRelayLive || routePolicyPending) return;
+    const signal = signalRef.current;
+    if (!signal) return;
+    const base = routePolicyDraftRef.current ?? routePolicyRef.current;
+    const current = routePolicyRef.current;
+    const relayChoice: RouteRelay = agoraRelayAvailable ? (current.relay ?? hostRelayRef.current) : "server";
+    const next: RoutePolicy = {
+      peerOnly: false,
+      topologyOptimization: !forceRelay && base.topologyOptimization,
+      natPrediction: !forceRelay && natPredictionAvailable && base.natPrediction,
+      ...(forceRelay ? { sfuOnly: true } : {}),
+      ...(agoraRelayAvailable && !sfuOnly && relayChoice !== "server" ? { relay: relayChoice } : {}),
+    };
+    if (signal.setHostRoutePolicy(next)) {
+      setRoutePolicyPending(true);
+      if (forceRelay) {
+        setDirectRelayHint(false);
+      }
+    }
+  }
+
   function changeHostRelay(relay: RouteRelay): void {
     if (!canChooseRelay || phase === "starting" || phase === "live") return;
     hostRelayRef.current = relay;
@@ -2438,6 +2508,7 @@ export function HostPage({
     updatePeerSnapshot(snapshot);
     void syncUploadBudget();
     reportSenderQuality(snapshot, activeRouteRevisionRef.current);
+    syncDirectRelayHint(snapshot);
   }
 
   function prepareHostChild(
@@ -2822,6 +2893,7 @@ export function HostPage({
         });
       },
     );
+    syncDirectRelayHint();
   }
 
   function reportHostChildFailure(
@@ -2867,6 +2939,7 @@ export function HostPage({
     }
     if (message.type === "authenticated" && message.role === "host") {
       discardPreparedHostChild();
+      setRoutePolicyPending(false);
       applyRoutePolicy(message.routePolicy);
       const currentQualitySettings =
         pendingQualitySettings ?? message.qualitySettings;
@@ -2932,7 +3005,11 @@ export function HostPage({
       return;
     }
     if (message.type === "route-policy") {
-      if (message.shareGeneration === shareGenerationRef.current) applyRoutePolicy(message.routePolicy);
+      if (message.shareGeneration === shareGenerationRef.current) {
+        setRoutePolicyPending(false);
+        applyRoutePolicy(message.routePolicy);
+        syncDirectRelayHint();
+      }
       return;
     }
     if (message.type === "pause-sharing-source") {
@@ -3331,6 +3408,9 @@ export function HostPage({
     setNoticeValue(null);
     setCopiedRoomLink(null);
     setAgoraQuotaExhausted(false);
+    setRoutePolicyPending(false);
+    directRelayHintTrackerRef.current.reset();
+    setDirectRelayHint(false);
     setPhase("starting");
 
     let captured: MediaStream | null = null;
@@ -4636,6 +4716,29 @@ export function HostPage({
           <div className="lr-stage-notices" role="status" aria-live="polite">
             {agoraQuotaExhausted && <Pill icon="alert" tone="warn" comic="warning"
               label={t("host.relay.quotaExhausted")} onDismiss={() => setAgoraQuotaExhausted(false)} />}
+            {directRelayHint && canSwitchRelayLive && !routePolicy.sfuOnly ? (
+              <Pill
+                icon="alert"
+                tone="warn"
+                comic="hint-route-sfu"
+                label={t("host.notice.directBandwidthLimited")}
+                detail={t("host.notice.directBandwidthLimitedDetail", {
+                  relay: t(`host.relay.${activeRelayChoice}`),
+                })}
+                action={{
+                  label: "host.notice.switchToRelay",
+                  icon: "server",
+                  hint: "hint-route-sfu",
+                  disabled: signalStatus !== "connected" || routePolicyPending,
+                  onClick: () => switchLiveForceRelay(true),
+                }}
+                onDismiss={() => {
+                  const peerId = activeHostChildPeerIdsRef.current[0] ?? null;
+                  directRelayHintTrackerRef.current.dismiss(shareGenerationRef.current, peerId);
+                  setDirectRelayHint(false);
+                }}
+              />
+            ) : null}
             {details?.hasSourceAudio === false && stream ? (
               <Pill icon="speakerOff" label={t("host.noAudio")} comic="no-audio" tone="off"
                 detail={!nativeActive && hostAudioRef.current?.sourceKind === "browser" ? t("host.noBrowserAudioDetail") : undefined} />
@@ -4775,10 +4878,13 @@ export function HostPage({
                   />
                   {sfuAvailable && <SwitchItem
                     checked={routePolicy.sfuOnly === true}
-                    disabled={phase === "starting" || phase === "live"}
-                    onChange={(checked) => changeRoutePolicy({ sfuOnly: checked })}
+                    disabled={phase === "starting" || (phase === "live" && (!canSwitchRelayLive || signalStatus !== "connected" || routePolicyPending))}
+                    onChange={(checked) => {
+                      if (phase === "live") switchLiveForceRelay(checked);
+                      else changeRoutePolicy({ sfuOnly: checked });
+                    }}
                     label={t("host.advanced.route.forceRelay")}
-                    note={t(agoraRelayAvailable && hostRelay !== "server"
+                    note={t(agoraRelayAvailable && activeRelayChoice !== "server"
                       ? "host.advanced.route.forceRelayAgoraHint"
                       : "host.advanced.route.forceRelayHint")}
                     hint="hint-route-sfu"

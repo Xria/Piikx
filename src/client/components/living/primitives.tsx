@@ -263,6 +263,7 @@ export function Pill({
   alert,
   comic,
   motion = "still",
+  action,
   onDismiss,
 }: {
   icon: GlyphName;
@@ -272,6 +273,13 @@ export function Pill({
   alert?: boolean;
   comic: ComicKind | HintKind;
   motion?: ComicMotion;
+  action?: {
+    label: CopyKey;
+    icon: GlyphName;
+    hint?: HintKind;
+    disabled?: boolean;
+    onClick: () => void;
+  };
   onDismiss?: () => void;
 }) {
   const { vis } = useCopy();
@@ -287,9 +295,11 @@ export function Pill({
     </button>
   );
   return (
-    <span className={`lr-notice is-${resolvedTone === "live" ? "good" : resolvedTone}${onDismiss ? " is-dismissible" : ""}`} role={alert ? "alert" : "status"}>
+    <span className={`lr-notice is-${resolvedTone === "live" ? "good" : resolvedTone}${onDismiss || action ? " is-dismissible" : ""}`} role={alert ? "alert" : "status"}>
       <Tooltip toggleOnClick kind={comic} tone={resolvedTone} motion={motion}
         text={vis ? undefined : detail ?? label}>{body}</Tooltip>
+      {action && <span className="lr-notice-action"><Btn icon={action.icon} size="dense" tone="primary"
+        cap={action.label} title={action.label} hint={action.hint} disabled={action.disabled} onClick={action.onClick} /></span>}
       {onDismiss && <span className="lr-notice-dismiss"><Btn icon="x" size="dense" quiet
         title="notice.dismiss" hint="hint-close" onClick={onDismiss} /></span>}
     </span>

@@ -1536,6 +1536,8 @@ func (s *Server) handleAuthenticatedMessage(sess *session, authenticated *authen
 		s.shares[authenticated.roomID] = share
 		s.router.setPaused(authenticated.roomID, m.Paused)
 		s.broadcastHostStatus(authenticated.roomID, true, m.Paused)
+	case protocol.SetRoutePolicyMessage:
+		s.handleSetRoutePolicy(sess, authenticated, m)
 	case protocol.StartSharingMessage:
 		s.startSharing(sess, authenticated, m)
 	case protocol.StopSharingMessage:
@@ -1576,6 +1578,41 @@ func (s *Server) handleAuthenticatedMessage(sess *session, authenticated *authen
 			s.sendError(sess, "SERVER_ERROR", "Room could not be abandoned")
 		}
 	}
+}
+
+func (s *Server) handleSetRoutePolicy(sess *session, authenticated *authenticatedSession, message protocol.SetRoutePolicyMessage) {
+	if authenticated.role != protocol.RoleHost {
+		s.sendError(sess, "FORBIDDEN", "Only the host may update the route policy")
+		return
+	}
+	connectedHost, hasHost := s.store.GetConnectedHost(authenticated.roomID)
+	share := s.shares[authenticated.roomID]
+	if !s.sessions.Has(sess) || sess.authenticated != authenticated ||
+		!hasHost || connectedHost.SessionID != sess.sessionID ||
+		authenticated.shareGeneration == "" ||
+		share.generation != authenticated.shareGeneration ||
+		message.ShareGeneration != authenticated.shareGeneration {
+		return
+	}
+	if s.router.sfuOnly && message.RoutePolicy.PeerOnly {
+		s.sendError(sess, "FORBIDDEN", "Peer-only mode is not allowed on an SFU-only site")
+		return
+	}
+	requested := message.RoutePolicy
+	// Keep the share's relay carrier fixed mid-share so a live policy switch
+	// only changes P2P/SFU routing without migrating an active publication carrier.
+	if share.routePolicy != nil {
+		requested.Relay = share.routePolicy.Relay
+	}
+	next := s.configuredRoutePolicy(requested)
+	share.routePolicy = &next
+	s.shares[authenticated.roomID] = share
+	s.checkAgoraQuota(sess, authenticated.roomID)
+	effective := s.effectiveRoutePolicyOf(authenticated.roomID)
+	s.router.updateRoutePolicy(authenticated.roomID, effective)
+	policyMessage := s.shareRoutePolicyMessage(authenticated.roomID)
+	s.send(sess, policyMessage)
+	s.sendViewerRoutePolicy(authenticated.roomID, policyMessage)
 }
 
 // startSharing claims a new publication generation without replacing the

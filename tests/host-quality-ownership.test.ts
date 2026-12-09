@@ -23,6 +23,7 @@ import { debugError, debugEvent, debugOperation } from "../src/client/lib/debug"
 import { ApiError } from "../src/client/lib/api";
 import { hostActionErrorKey, hostServerErrorKey, hostFailureCode, isCapturePermissionFailure } from "../src/client/pages/host-page-notices";
 import { say, setCopy } from "../src/client/ui/copy";
+import { DirectRelayHintTracker } from "../src/client/media/direct-relay-hint";
 import { nativeRelayCapacity } from "../src/client/native/wire";
 import { relayPhysicalCapacity } from "../src/client/media/relay-capability";
 import { MAX_VIEWERS_PER_ROOM_LIMIT, type RoutePolicy } from "../src/shared/protocol";
@@ -153,8 +154,11 @@ function fixture(launchedByClient = true, nativeConnected = true) {
     nativePreviewTailRef: ref(Promise.resolve()), setSourceSwitch: vi.fn(),
     invalidateSenderQualityEvidence: vi.fn(), routePolicyRef: ref({ peerOnly: false, topologyOptimization: false, natPrediction: false }),
     routePolicyDraftRef: ref<RoutePolicy | null>(null),
-    agoraRelayAvailable: false, sfuAvailable: true, sfuAv1Available: false, sfuOnly: false, hostRelayRef: ref("server"),
-    setHostRelay: vi.fn(), setAgoraQuotaExhausted: vi.fn(), setHostSfuQualityWarning: vi.fn(),
+    agoraRelayAvailable: false, sfuAvailable: true, sfuAv1Available: false, sfuOnly: false, liveRoutePolicyAvailable: false, hostRelayRef: ref("server"),
+    phaseRef: ref("live"), viewerCountRef: ref(1), agoraQuotaExhaustedRef: ref(false),
+    setHostRelay: vi.fn(), setAgoraQuotaExhausted: vi.fn(), setRoutePolicyPending: vi.fn(),
+    directRelayHintTrackerRef: ref(new DirectRelayHintTracker()), setDirectRelayHint: vi.fn(),
+    syncDirectRelayHint: vi.fn(), setHostSfuQualityWarning: vi.fn(),
     sourceSwitchNotice: () => "source-switch-result", hostPeerIdRef: ref(null), endpointMediaCopyCapacityRef: ref(2),
     creationProfileRef: ref({ roomPassword: null }), saveCreationProfile: vi.fn(), setCreationProfile: vi.fn(),
     setViewerPasswordEnabled: vi.fn(), setViewerPasswordDraft: vi.fn(), setViewerPasswordVisible: vi.fn(),

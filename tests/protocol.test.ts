@@ -68,13 +68,14 @@ const qualitySettings = {
 
 describe("runtime capabilities", () => {
   it("defaults missing capabilities off and ignores unknown descriptors", () => {
-    expect(runtimeCapabilitiesSchema.parse({})).toEqual({ sfu: false, agoraRelay: false, sfuAv1: false, natPrediction: false, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, viewerReportCollection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
+    expect(runtimeCapabilitiesSchema.parse({})).toEqual({ sfu: false, agoraRelay: false, sfuAv1: false, natPrediction: false, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, liveRoutePolicy: false, viewerReportCollection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
     expect(runtimeCapabilitiesSchema.parse({ sfu: true, extra: { enabled: true } }))
-      .toEqual({ sfu: true, agoraRelay: false, sfuAv1: false, natPrediction: false, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, viewerReportCollection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
+      .toEqual({ sfu: true, agoraRelay: false, sfuAv1: false, natPrediction: false, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, liveRoutePolicy: false, viewerReportCollection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
     expect(runtimeCapabilitiesSchema.parse({ natPrediction: true, SFU: true }))
-      .toEqual({ sfu: false, agoraRelay: false, sfuAv1: false, natPrediction: true, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, viewerReportCollection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
+      .toEqual({ sfu: false, agoraRelay: false, sfuAv1: false, natPrediction: true, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, liveRoutePolicy: false, viewerReportCollection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
     expect(runtimeCapabilitiesSchema.parse({ sfu: true, natPrediction: true }))
-      .toEqual({ sfu: true, agoraRelay: false, sfuAv1: false, natPrediction: true, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, viewerReportCollection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
+      .toEqual({ sfu: true, agoraRelay: false, sfuAv1: false, natPrediction: true, roomInteractions: false, hostRoomSession: false, remoteInput: false, viewerRouteSelection: false, liveRoutePolicy: false, viewerReportCollection: false, audioPresence: false, coPlayPresence: false, debugScreenshot: false, roomVoice: false, roomVoiceListeningPresence: false, relayVolunteer: false });
+    expect(runtimeCapabilitiesSchema.parse({ liveRoutePolicy: true }).liveRoutePolicy).toBe(true);
     expect(runtimeCapabilitiesSchema.parse({ debugScreenshot: true }).debugScreenshot).toBe(true);
     expect(runtimeCapabilitiesSchema.parse({ sfu: true, sfuAv1: true }).sfuAv1).toBe(true);
     expect(runtimeCapabilitiesSchema.parse({ viewerReportCollection: true }).viewerReportCollection).toBe(true);
@@ -93,6 +94,7 @@ describe("runtime capabilities", () => {
       { roomReactionIds: [true] }, { roomReactionIds: [""] },
       { roomVoiceListeningPresence: null }, { roomVoiceListeningPresence: "true" }, { agoraRelay: "true" },
       { debugScreenshot: null }, { debugScreenshot: "true" },
+      { liveRoutePolicy: null }, { liveRoutePolicy: "true" },
       { viewerReportCollection: null }, { viewerReportCollection: "true" },
     ]) {
       expect(runtimeCapabilitiesSchema.safeParse(value).success).toBe(false);
@@ -135,6 +137,9 @@ it("accepts an optional SFU-only share policy and rejects conflicting policies",
   expect(routePolicySchema.parse(policy)).toEqual(policy);
   expect(routePolicySchema.safeParse({ ...policy, peerOnly: true }).success).toBe(false);
   expect(routePolicySchema.safeParse({ ...policy, sfuOnly: null }).success).toBe(false);
+  const liveUpdate = { type: "set-route-policy", shareGeneration: "share_generation_123", routePolicy: policy };
+  expect(clientMessageSchema.parse(liveUpdate)).toEqual(liveUpdate);
+  expect(clientMessageSchema.safeParse({ ...liveUpdate, shareGeneration: "short" }).success).toBe(false);
 });
 
 it("validates opt-in capacity settings without changing legacy messages", () => {

@@ -96,6 +96,7 @@ func (s *Server) route(
 			RoomReactionIDs:            protocol.RoomReactionIDs,
 			RemoteInput:                true,
 			ViewerRouteSelection:       true,
+			LiveRoutePolicy:            true,
 			ViewerReportUpload:         s.viewerReports != nil,
 			ViewerReportCollection:     s.viewerReports != nil,
 			AudioPresence:              true,

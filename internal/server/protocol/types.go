@@ -224,6 +224,7 @@ type RuntimeCapabilities struct {
 	HostRoomSession            bool     `json:"hostRoomSession,omitempty"`
 	RemoteInput                bool     `json:"remoteInput,omitempty"`
 	ViewerRouteSelection       bool     `json:"viewerRouteSelection,omitempty"`
+	LiveRoutePolicy            bool     `json:"liveRoutePolicy,omitempty"`
 	ViewerReportUpload         bool     `json:"viewerReportUpload,omitempty"`
 	ViewerReportCollection     bool     `json:"viewerReportCollection,omitempty"`
 	AudioPresence              bool     `json:"audioPresence,omitempty"`
@@ -242,7 +243,7 @@ func (v *RuntimeCapabilities) UnmarshalJSON(data []byte) error {
 	if present == nil {
 		return errors.New("runtime capabilities must be an object")
 	}
-	if err := present.optional("sfu", "sfuOnly", "sfuAv1", "roomInteractions", "roomVoice", "roomVoiceListeningPresence", "roomVoiceBitrate", "relayVolunteer", "roomRelayCapacity", "hostRoomSession", "natPrediction", "remoteInput", "viewerRouteSelection", "viewerReportUpload", "viewerReportCollection", "audioPresence", "coPlayPresence", "debugScreenshot", "agoraRelay", "roomReactionIds"); err != nil {
+	if err := present.optional("sfu", "sfuOnly", "sfuAv1", "roomInteractions", "roomVoice", "roomVoiceListeningPresence", "roomVoiceBitrate", "relayVolunteer", "roomRelayCapacity", "hostRoomSession", "natPrediction", "remoteInput", "viewerRouteSelection", "liveRoutePolicy", "viewerReportUpload", "viewerReportCollection", "audioPresence", "coPlayPresence", "debugScreenshot", "agoraRelay", "roomReactionIds"); err != nil {
 		return err
 	}
 	for key, target := range map[string]*bool{
@@ -255,6 +256,7 @@ func (v *RuntimeCapabilities) UnmarshalJSON(data []byte) error {
 		"roomRelayCapacity":          &v.RoomRelayCapacity,
 		"remoteInput":                &v.RemoteInput,
 		"viewerRouteSelection":       &v.ViewerRouteSelection,
+		"liveRoutePolicy":            &v.LiveRoutePolicy,
 		"viewerReportUpload":         &v.ViewerReportUpload,
 		"viewerReportCollection":     &v.ViewerReportCollection,
 		"audioPresence":              &v.AudioPresence,

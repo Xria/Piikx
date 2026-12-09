@@ -42,6 +42,16 @@ func (r *router) setRoutePolicy(roomID string, policy protocol.RoutePolicy) {
 	}
 }
 
+func (r *router) updateRoutePolicy(roomID string, policy protocol.RoutePolicy) {
+	rm, _ := r.rooms.Get(roomID)
+	if rm == nil || rm.controller == nil {
+		return
+	}
+	r.setRoutePolicy(roomID, policy)
+	r.broadcastActive(roomID, rm)
+	r.requestPump(roomID)
+}
+
 func (r *router) agoraShare(roomID string) bool {
 	return r.hooks.routePolicy != nil && r.hooks.routePolicy(roomID).AgoraRelay()
 }
