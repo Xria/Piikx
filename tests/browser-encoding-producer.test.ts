@@ -250,29 +250,33 @@ describe("Browser encoding producer startup", () => {
   it("keeps the pool sampling after retiring a producer with pending stats", async () => {
     vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [{ mimeType: "video/VP8", clockRate: 90_000 }] }) });
     const pool = new BrowserEncodingPool();
-    const addMember = () => {
-      const source = Object.assign(new Track(), { kind: "video" });
+    const addMember = (source: MediaStreamTrack) => {
       const getStats = vi.fn(async () => new Map([
         ["video", { type: "outbound-rtp", kind: "video", codecId: "codec", targetBitrate: 2_000_000 }],
         ["codec", { type: "codec", mimeType: "video/VP8", clockRate: 90_000 }],
       ]) as unknown as RTCStatsReport);
-      const output = { snapshot: () => ({ frames: 0 }), select: vi.fn(), passthrough: vi.fn() } as unknown as BrowserEncodingOutput;
+      const output = { snapshot: () => ({ frames: 0 }), select: vi.fn(), cancelSelection: vi.fn(() => true), passthrough: vi.fn() } as unknown as BrowserEncodingOutput;
       const fatal = vi.fn();
-      const handle = pool.create(source as unknown as MediaStreamTrack, { getStats } as unknown as RTCRtpSender,
+      const handle = pool.create(source, { getStats } as unknown as RTCRtpSender,
         { connectionState: "connected", getStats } as unknown as RTCPeerConnection, QUALITY_PROFILES["1080p30"],
         output, async () => true, async () => undefined, fatal)!;
       return { handle, getStats, fatal };
     };
     try {
-      const retired = addMember(), healthy = addMember();
+      const retiredSource = Object.assign(new Track(), { kind: "video" }) as unknown as MediaStreamTrack;
+      const healthySource = Object.assign(new Track(), { kind: "video" }) as unknown as MediaStreamTrack;
+      const retiredA = addMember(retiredSource), retiredB = addMember(retiredSource);
+      const healthyA = addMember(healthySource), healthyB = addMember(healthySource);
       await vi.advanceTimersByTimeAsync(500);
       Connection.instances[0].getStats.mockReturnValueOnce(new Promise(() => {}));
       await vi.advanceTimersByTimeAsync(500);
       expect(Connection.instances[0].getStats).toHaveBeenCalledOnce();
-      retired.handle.dispose();
+      retiredA.handle.dispose();
+      retiredB.handle.dispose();
       await vi.advanceTimersByTimeAsync(500);
-      expect(healthy.getStats).toHaveBeenCalledTimes(3);
-      expect(healthy.fatal).not.toHaveBeenCalled();
+      expect(healthyA.getStats).toHaveBeenCalledTimes(3);
+      expect(healthyB.getStats).toHaveBeenCalledTimes(3);
+      expect(healthyA.fatal).not.toHaveBeenCalled();
       expect(Connection.instances[0].close).toHaveBeenCalledOnce();
       expect(Connection.instances[2].close).not.toHaveBeenCalled();
     } finally { pool.dispose(); }

@@ -123,12 +123,13 @@ export class BrowserEncodingOutput {
 
   passthrough(requestKey: () => Promise<void>): void {
     if (this.abort.signal.aborted) return;
+    const needsKey = this.sample.frames > 0 || this.current !== undefined || this.pending !== undefined;
     this.epoch++;
     this.current = undefined; this.pending = undefined; this.carrier = undefined;
     this.raw = "key";
     debugEvent("encoding-pool", "ordinary-requested", this.identity);
     this.ownKey = requestKey;
-    if (!this.paused) this.requestOwnKey();
+    if (!this.paused && needsKey) this.requestOwnKey();
   }
 
   setPaused(paused: boolean): void {

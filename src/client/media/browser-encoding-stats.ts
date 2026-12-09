@@ -8,6 +8,31 @@ type Output = ReturnType<BrowserEncodingOutput["snapshot"]>;
 const normalizeFmtp = (value = "") => value.split(";").map((part) => part.trim().toLowerCase()).filter(Boolean).sort().join(";");
 export const codecIdentity = (codec: RTCRtpCodec) => `${codec.mimeType.toLowerCase()}/${codec.clockRate}/${normalizeFmtp(codec.sdpFmtpLine)}`;
 
+const H264_STANDARD_FMTP_KEYS = new Set(["level-asymmetry-allowed", "packetization-mode", "profile-level-id"]);
+
+function parseFmtp(value = ""): Map<string, string> {
+  const parameters = new Map<string, string>();
+  for (const part of value.split(";")) {
+    const trimmed = part.trim().toLowerCase();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq > 0) parameters.set(trimmed.slice(0, eq), trimmed.slice(eq + 1));
+    else parameters.set(trimmed, "");
+  }
+  return parameters;
+}
+
+function h264AsymmetricProfilePrefix(codec: RTCRtpCodec): string | null {
+  if (codec.mimeType.toLowerCase() !== "video/h264") return null;
+  const parameters = parseFmtp(codec.sdpFmtpLine);
+  if (parameters.get("packetization-mode") !== "1" || parameters.get("level-asymmetry-allowed") !== "1") return null;
+  for (const key of parameters.keys()) {
+    if (!H264_STANDARD_FMTP_KEYS.has(key)) return null;
+  }
+  const profileLevelId = parameters.get("profile-level-id");
+  return profileLevelId && /^[0-9a-f]{6}$/.test(profileLevelId) ? profileLevelId.slice(0, 4) : null;
+}
+
 export function videoOutbound(report: RTCStatsReport): RTCOutboundRtpStreamStats | undefined {
   const videos: RTCOutboundRtpStreamStats[] = [];
   report.forEach((row) => {
@@ -20,7 +45,17 @@ export function negotiatedCodec(report: RTCStatsReport): RTCRtpCodec | undefined
   const outbound = videoOutbound(report), codec = outbound?.codecId ? report.get(outbound.codecId) : undefined;
   if (!codec || !["video/vp8", "video/h264"].includes(codec.mimeType?.toLowerCase())) return;
   if (codec.mimeType.toLowerCase() === "video/h264" && !normalizeFmtp(codec.sdpFmtpLine).split(";").includes("packetization-mode=1")) return;
-  return RTCRtpSender.getCapabilities("video")?.codecs.find((candidate) => codecIdentity(candidate) === codecIdentity(codec));
+  const capabilities = RTCRtpSender.getCapabilities("video")?.codecs;
+  if (!capabilities) return;
+  const exact = capabilities.find((candidate) => codecIdentity(candidate) === codecIdentity(codec));
+  if (exact) return exact;
+  // Remote peers often answer a lower H.264 level (e.g. 64001f vs local 640033)
+  // with level-asymmetry-allowed=1. Match the same profile_idc + profile-iop
+  // capability; BrowserEncodingOutput still verifies the wire payloadType.
+  const prefix = h264AsymmetricProfilePrefix(codec);
+  if (!prefix) return;
+  return capabilities.find((candidate) =>
+    candidate.clockRate === codec.clockRate && h264AsymmetricProfilePrefix(candidate) === prefix);
 }
 
 export function nativeVideoBudget(outbound: RTCOutboundRtpStreamStats | undefined, ceiling: number): number | undefined {

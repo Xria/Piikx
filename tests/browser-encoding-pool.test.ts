@@ -86,19 +86,125 @@ afterEach(() => {
 });
 
 describe("Browser encoding pool ownership", () => {
+  it("keeps a single consumer on ordinary passthrough and enters, leaves and re-enters pooling with a compatible sibling", async () => {
+    let rawFrames = 30;
+    const first = member(4_000_000);
+    vi.spyOn(first.encoded, "snapshot").mockImplementation(() => ({
+      frames: first.producerId() ? 60 : rawFrames,
+      width: 1920,
+      height: 1080,
+      timestamp: Date.now(),
+      lastProducerId: first.producerId(),
+    }));
+    first.connection.getStats.mockImplementation(async () => stats({
+      targetBitrate: first.demand.budget,
+      frameWidth: 1920,
+      frameHeight: 1080,
+      framesPerSecond: 30,
+    }, first.demand.codec));
+    expect(first.handle.carrierScale()).toBeUndefined();
+    expect(first.encoded.passthrough).toHaveBeenCalledOnce();
+    await sample(6);
+    expect(producers.size).toBe(0);
+    expect(first.producerId()).toBeNull();
+
+    const second = member(4_000_000);
+    await sample(4);
+    expect(producers.size).toBe(1);
+    const [firstProducer, firstOutput] = [...producers][0]!;
+    expect(firstOutput.budget).toBe(4_000_000);
+    expect(first.producerId()).toBe(firstProducer.id);
+    expect(second.producerId()).toBe(firstProducer.id);
+    expect(first.handle.carrierScale()).toBeDefined();
+
+    second.handle.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.producerId()).toBeNull();
+    expect(first.handle.carrierScale()).toBeUndefined();
+    expect(firstProducer.dispose).toHaveBeenCalledOnce();
+
+    rawFrames = 90;
+    const third = member(4_000_000);
+    await sample(4);
+    expect(producers.size).toBe(2);
+    const secondProducer = [...producers.keys()][1]!;
+    expect(first.producerId()).toBe(secondProducer.id);
+    expect(third.producerId()).toBe(secondProducer.id);
+    expect(first.fatal).not.toHaveBeenCalled();
+  });
+
+  it("matches H.264 negotiated levels within the same asymmetric profile and rejects incompatible H.264 fmtp", async () => {
+    const localHigh = {
+      mimeType: "video/H264",
+      clockRate: 90_000,
+      sdpFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640033",
+    };
+    vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [codec, localHigh] }) });
+
+    const first = member(4_000_000), second = member(4_000_000);
+    first.demand.codec = {
+      mimeType: "video/H264",
+      clockRate: 90_000,
+      sdpFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f",
+    };
+    second.demand.codec = {
+      mimeType: "video/H264",
+      clockRate: 90_000,
+      sdpFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032",
+    };
+    await sample(4);
+    expect(producers.size).toBe(1);
+    const shared = [...producers.keys()][0]!;
+    expect(first.producerId()).toBe(shared.id);
+    expect(second.producerId()).toBe(shared.id);
+
+    // Cross-profile, non-asymmetric, packetization-mode=0, or extra fmtp bounds stay on ordinary passthrough.
+    for (const badFmtp of [
+      "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+      "packetization-mode=1;profile-level-id=64001f",
+      "level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=64001f",
+      "level-asymmetry-allowed=1;max-fs=1200;packetization-mode=1;profile-level-id=64001f",
+    ]) {
+      const rejected = member(4_000_000);
+      rejected.demand.codec = { mimeType: "video/H264", clockRate: 90_000, sdpFmtpLine: badFmtp };
+      await sample(2);
+      expect(rejected.producerId()).toBeNull();
+      expect(rejected.fatal).not.toHaveBeenCalled();
+      rejected.handle.dispose();
+    }
+    expect(first.producerId()).toBe(shared.id);
+    expect(second.producerId()).toBe(shared.id);
+  });
+
+  it("does not pool two members on the same source when they negotiated different codecs", async () => {
+    const h264 = {
+      mimeType: "video/H264",
+      clockRate: 90_000,
+      sdpFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640033",
+    };
+    vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [codec, h264] }) });
+    const vp8Member = member(), h264Member = member();
+    h264Member.demand.codec = h264;
+    await sample(4);
+    expect(producers.size).toBe(0);
+    expect(vp8Member.producerId()).toBeNull();
+    expect(h264Member.producerId()).toBeNull();
+  });
+
   it("keeps sampling healthy members after retiring a pending connection stats wait", async () => {
-    const retired = member(), healthy = member();
+    const retired = member(), healthyA = member(), healthyB = member();
     retired.connection.getStats.mockReturnValueOnce(new Promise(() => {}));
     await sample();
     retired.handle.dispose();
     await sample(4);
-    expect(healthy.producerId()).not.toBeNull();
-    expect(healthy.connection.getStats).toHaveBeenCalledTimes(5);
-    expect(healthy.fatal).not.toHaveBeenCalled();
+    expect(healthyA.producerId()).not.toBeNull();
+    expect(healthyB.producerId()).toBe(healthyA.producerId());
+    expect(healthyA.connection.getStats).toHaveBeenCalledTimes(5);
+    expect(healthyA.fatal).not.toHaveBeenCalled();
   });
 
   it.each(["false", "rejected"])("isolates a connection's %s carrier attachment from its shared source", async (outcome) => {
-    const healthy = member();
+    const healthyA = member(), healthyB = member();
     let finish!: (applied: boolean) => void, reject!: (error: Error) => void;
     const configure = vi.fn().mockImplementationOnce(() => new Promise<boolean>((yes, no) => { finish = yes; reject = no; }))
       .mockResolvedValue(true);
@@ -106,6 +212,9 @@ describe("Browser encoding pool ownership", () => {
     await sample(4);
     const producer = [...producers.keys()][0]!;
     expect(failed.producerId()).toBe(producer.id);
+    vi.mocked(healthyA.encoded.passthrough).mockClear();
+    vi.mocked(healthyB.encoded.passthrough).mockClear();
+    vi.mocked(failed.encoded.passthrough).mockClear();
 
     if (outcome === "false") finish(false);
     else reject(new Error("connection sender retired"));
@@ -113,8 +222,10 @@ describe("Browser encoding pool ownership", () => {
     expect(failed.encoded.passthrough).toHaveBeenCalledOnce();
     expect(configure).toHaveBeenCalledTimes(2);
     expect(failed.fatal).not.toHaveBeenCalled();
-    expect(healthy.encoded.passthrough).not.toHaveBeenCalled();
-    expect(healthy.producerId()).toBe(producer.id);
+    expect(healthyA.encoded.passthrough).not.toHaveBeenCalled();
+    expect(healthyB.encoded.passthrough).not.toHaveBeenCalled();
+    expect(healthyA.producerId()).toBe(producer.id);
+    expect(healthyB.producerId()).toBe(producer.id);
     expect(producer.dispose).not.toHaveBeenCalled();
     const later = member();
     expect(later.handle).not.toBeNull();
@@ -123,11 +234,14 @@ describe("Browser encoding pool ownership", () => {
   });
 
   it.each(["joining", "active", "changed"])("isolates codec fallback for a %s member from healthy siblings", async (state) => {
-    const healthy = member();
+    const healthyA = member(), healthyB = member();
     let limited = state === "joining" ? null : member();
     await sample(4);
     const producer = [...producers.keys()][0]!;
     limited ??= member();
+    vi.mocked(healthyA.encoded.passthrough).mockClear();
+    vi.mocked(healthyB.encoded.passthrough).mockClear();
+    vi.mocked(limited.encoded.passthrough).mockClear();
     if (state === "changed") {
       limited.demand.codec = { mimeType: "video/H264", clockRate: 90_000,
         sdpFmtpLine: "packetization-mode=1;profile-level-id=42e01f" };
@@ -137,8 +251,10 @@ describe("Browser encoding pool ownership", () => {
 
     expect(limited.encoded.passthrough).toHaveBeenCalledTimes(1);
     expect(limited.fatal).not.toHaveBeenCalled();
-    expect(healthy.producerId()).toBe(producer.id);
-    expect(healthy.encoded.passthrough).not.toHaveBeenCalled();
+    expect(healthyA.producerId()).toBe(producer.id);
+    expect(healthyB.producerId()).toBe(producer.id);
+    expect(healthyA.encoded.passthrough).not.toHaveBeenCalled();
+    expect(healthyB.encoded.passthrough).not.toHaveBeenCalled();
     expect(producer.dispose).not.toHaveBeenCalled();
     const later = member();
     expect(later.handle).not.toBeNull();
@@ -147,15 +263,18 @@ describe("Browser encoding pool ownership", () => {
   });
 
   it("pauses a shared producer immediately when its last active member leaves", async () => {
-    const first = member(), second = member();
+    const first = member(), second = member(), third = member();
     await sample(4);
     const producer = [...producers.keys()][0]!;
     expect(first.producerId()).toBe(producer.id);
     expect(second.producerId()).toBe(producer.id);
+    expect(third.producerId()).toBe(producer.id);
 
     first.handle.setPaused(true);
+    second.handle.setPaused(true);
     expect(producer.setPaused).toHaveBeenLastCalledWith(false);
-    second.handle.dispose();
+    third.handle.dispose();
+    await vi.advanceTimersByTimeAsync(0);
     expect(producer.setPaused).toHaveBeenLastCalledWith(true);
     expect(producer.dispose).not.toHaveBeenCalled();
 
@@ -182,12 +301,15 @@ describe("Browser encoding pool ownership", () => {
 
   it("selects a prepared producer without waiting for another budget sample", async () => {
     const ready = holdNextProducerStart();
-    const first = member();
+    const first = member(), second = member();
     await sample();
     expect(first.select).not.toHaveBeenCalled();
+    expect(second.select).not.toHaveBeenCalled();
     ready();
     await vi.advanceTimersByTimeAsync(0);
-    expect(first.producerId()).toBe([...producers.keys()][0]!.id);
+    const producerId = [...producers.keys()][0]!.id;
+    expect(first.producerId()).toBe(producerId);
+    expect(second.producerId()).toBe(producerId);
   });
 
   it("keeps a shared encoder through a bitrate spike with unchanged native demand", async () => {
@@ -311,7 +433,7 @@ describe("Browser encoding pool ownership", () => {
   });
 
   it("does not admit a new weak child to a quiet higher-rate producer", async () => {
-    const strong = member();
+    const strongA = member(), strongB = member();
     await sample(4);
     const [original, output] = [...producers][0];
     output.bitrate = 250_000;
@@ -319,14 +441,15 @@ describe("Browser encoding pool ownership", () => {
 
     const weak = member(500_000);
     await sample(4);
-    expect(strong.producerId()).toBe(original.id);
+    expect(strongA.producerId()).toBe(original.id);
+    expect(strongB.producerId()).toBe(original.id);
     expect(weak.producerId()).not.toBe(original.id);
     expect(producers.size).toBe(2);
     expect([...producers.values()][1].budget).toBe(500_000);
   });
 
   it("keeps an existing weaker child's encoder when a stronger child joins", async () => {
-    const weak = member(1_000_000);
+    const weakA = member(1_000_000), weakB = member(1_000_000);
     await sample(4);
     const [original, output] = [...producers][0];
     const strong = member(2_000_000);
@@ -334,7 +457,8 @@ describe("Browser encoding pool ownership", () => {
     output.bitrate = 1_500_000;
     await sample(2);
 
-    expect(weak.producerId()).toBe(original.id);
+    expect(weakA.producerId()).toBe(original.id);
+    expect(weakB.producerId()).toBe(original.id);
     expect(strong.producerId()).not.toBe(original.id);
     expect(output.budget).toBe(1_000_000);
     expect(producers.size).toBe(2);
@@ -364,14 +488,16 @@ describe("Browser encoding pool ownership", () => {
   });
 
   it("shares a group's current demand while its previous budget is being reduced", async () => {
-    const first = member(2_000_000);
+    const firstA = member(2_000_000), firstB = member(2_000_000);
     await sample(4);
     const [original, output] = [...producers][0];
-    first.demand.budget = 1_000_000;
+    firstA.demand.budget = 1_000_000;
+    firstB.demand.budget = 1_000_000;
     const second = member(1_000_000);
     await sample(4);
 
-    expect(first.producerId()).toBe(original.id);
+    expect(firstA.producerId()).toBe(original.id);
+    expect(firstB.producerId()).toBe(original.id);
     expect(second.producerId()).toBe(original.id);
     expect(output.budget).toBe(1_000_000);
     expect(producers.size).toBe(1);
@@ -407,23 +533,27 @@ describe("Browser encoding pool ownership", () => {
   });
 
   it.each(["demand recovers", "stronger sibling leaves"])("retires an unnecessary downgrade when %s", async (change) => {
-    const strong = member(), weak = member();
+    const strong = member(), weakA = member(), weakB = member();
     await sample(4);
     const [original] = [...producers][0];
     const ready = holdNextProducerStart();
-    weak.demand.budget = 500_000;
+    weakA.demand.budget = 500_000;
+    weakB.demand.budget = 500_000;
     await sample();
     const [candidate] = [...producers][1];
-    if (change === "demand recovers") weak.demand.budget = 2_000_000;
-    else strong.handle.dispose();
+    if (change === "demand recovers") {
+      weakA.demand.budget = 2_000_000;
+      weakB.demand.budget = 2_000_000;
+    } else strong.handle.dispose();
     await sample(2);
     ready();
     await sample(2);
 
     expect(vi.mocked(BrowserEncodingProducer.prototype.dispose).mock.contexts).toEqual([candidate]);
-    expect(weak.producerId()).toBe(original.id);
+    expect(weakA.producerId()).toBe(original.id);
+    expect(weakB.producerId()).toBe(original.id);
     expect(producers.size).toBe(2);
-    expect(producers.get(original)!.budget).toBe(weak.demand.budget);
+    expect(producers.get(original)!.budget).toBe(weakA.demand.budget);
   });
 
   it("replans a waiting child when another member raises a quiet producer's budget", async () => {
@@ -574,17 +704,22 @@ describe("Browser encoding pool ownership", () => {
     weak.handle.dispose();
     expect(vi.mocked(BrowserEncodingProducer.prototype.dispose).mock.contexts).not.toContain(candidate);
     complete();
-    await sample(2);
     expect(strong.producerId()).toBe(candidate.id);
+    // Once the accepted handoff finishes and no sibling remains, the lone member
+    // returns to ordinary passthrough and disposes the shared producer.
+    await sample(2);
+    expect(strong.producerId()).toBeNull();
+    expect(vi.mocked(BrowserEncodingProducer.prototype.dispose).mock.contexts).toContain(candidate);
     expect(strong.select).toHaveBeenCalledTimes(2);
     expect(strong.fatal).not.toHaveBeenCalled();
   });
 
   it("starts protection at committed output, ignoring retired selection callbacks", async () => {
     const begin = vi.spyOn(BrowserEncodingProducer.prototype, "beginOutput");
-    const first = member();
+    const first = member(), second = member();
     let selected: (() => void) | undefined;
     first.select.mockImplementation((_id, _requestKey, commit) => { selected = commit; });
+    second.select.mockImplementation(() => undefined);
     await sample(3);
     expect(selected).toBeDefined();
     expect(begin).not.toHaveBeenCalled();

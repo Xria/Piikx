@@ -417,11 +417,16 @@ The producer retains the Host's degradation preference. Outgoing transport
 bitrate still follows the Host ceiling; ordinary fallback restores its picture
 sender limits. Preparation and applied-budget completion re-evaluate pending
 membership immediately; accepting a recovery frame still commits the handoff.
-The first eligible consumer follows the same path; unsupported APIs or failed
-pooling use ordinary senders. Encoded compatibility includes the destination
-writer's connection-local RTP payload mapping, checked at the actual handoff.
-Negotiated codec or writer incompatibility retires only
-that connection's pool membership; healthy siblings keep their producers.
+A lone consumer stays on ordinary passthrough encoding until a second
+same-source, same-codec consumer joins, and returns to ordinary passthrough
+once no compatible sibling remains; unsupported APIs or failed pooling use
+ordinary senders. For H.264 with `packetization-mode=1` and
+`level-asymmetry-allowed=1`, negotiated capability matching accepts level
+differences within the same H.264 profile (`profile_idc` and `profile-iop`).
+Encoded compatibility includes the destination writer's connection-local RTP
+payload mapping, checked at the actual handoff. Negotiated codec or writer
+incompatibility retires only that connection's pool membership; healthy
+siblings keep their producers.
 Prepared ordinary quality candidates, Native
 ingress and Browser SFU remain independent compositions.
 

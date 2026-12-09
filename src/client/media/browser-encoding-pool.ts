@@ -56,12 +56,12 @@ export class BrowserEncodingPool {
     if (this.disposed || this.failedSources.has(source) || source.kind !== "video" || source.readyState !== "live") return null;
     const member: Member = { id: createOpaqueId(), source, sender, connection, profile: { ...profile }, encoded, configureCarrier, requestKey, onFatal,
       paused: !source.enabled, disabled: false, abort: new AbortController(),
-      get disposed() { return this.abort.signal.aborted; }, mixed: false, carrier: encoded.snapshot().frames === 0,
+      get disposed() { return this.abort.signal.aborted; }, mixed: false, carrier: false,
       encoderStats: createStatsAccumulator() };
     this.members.add(member);
-    // A fresh connection has no useful raw output to preserve. Start its
-    // tiny clock immediately, rather than warming two full encoders first.
-    if (!member.carrier) encoded.passthrough(requestKey);
+    // Keep a single consumer on ordinary native encoding until a compatible
+    // sibling joins, avoiding loopback decode, carrier timing and low start BWE.
+    encoded.passthrough(requestKey);
     if (!this.timer) this.timer = setInterval(() => void this.poll(), BUDGET_SAMPLE_MS);
     return {
       carrierScale: () => {
@@ -108,6 +108,18 @@ export class BrowserEncodingPool {
       videoQualitySettingsEqual(member.profile, group.profile) && !group.failed;
   }
 
+  // Pooling saves encoding only when at least two active members share one
+  // source and negotiated codec; a lone consumer stays on ordinary passthrough.
+  private shareable(member: Member): boolean {
+    if (!member.codecKey) return false;
+    let count = 0;
+    for (const other of this.members) {
+      if (other.disposed || other.disabled || other.source !== member.source || other.codecKey !== member.codecKey) continue;
+      if (++count >= 2) return true;
+    }
+    return false;
+  }
+
   private references(group: Group): Member[] {
     return [...this.members].filter((member) => member.current === group || member.pending?.group === group);
   }
@@ -145,9 +157,9 @@ export class BrowserEncodingPool {
     const current = member.current;
     const optional = current && this.compatible(member, current) &&
       !this.hasHigherDemand(member, current);
-    // Initial output and necessary downgrades have no healthy picture to beat.
-    if (current ? !optional : member.carrier) return true;
     const actual = member.encoded.snapshot();
+    // Initial output and necessary downgrades have no healthy picture to beat.
+    if (current ? !optional : (member.carrier || actual.frames === 0)) return true;
     if (actual.lastProducerId !== (current?.producer.id ?? null)) return false;
     if (!metadata.width || !metadata.height || actual.width === null || actual.height === null ||
       metadata.width < actual.width || metadata.height < actual.height) {
@@ -217,6 +229,19 @@ export class BrowserEncodingPool {
   }
 
   private reconcile(): void {
+    // Release any member that no longer has a same-source, same-codec sibling
+    // so a lone consumer returns to ordinary encoding and retires its producer.
+    for (const member of this.members) {
+      if (member.disposed || member.disabled || member.replacement || this.shareable(member)) continue;
+      if (member.pending) {
+        if (!member.pending.selecting || member.encoded.cancelSelection(member.pending.group.producer.id)) {
+          member.pending = undefined;
+        } else {
+          continue;
+        }
+      }
+      if (member.current) this.restore(member);
+    }
     // Remove obsolete requests before they can displace a current member in
     // this pass. Applied rates may still belong to the previous stats sample.
     for (const member of this.members) {
@@ -247,7 +272,7 @@ export class BrowserEncodingPool {
       }).finally(() => { group.updating = undefined; });
     }
     for (const member of this.members) {
-      if (member.disposed || member.disabled || member.paused || member.replacement || !member.codec || member.budget === undefined) continue;
+      if (member.disposed || member.disabled || member.paused || member.replacement || !member.codec || member.budget === undefined || !this.shareable(member)) continue;
       if ([member.current, member.pending?.group].some((group) => group && (group.updating || changing.has(group)))) continue;
       if (member.pending) {
         const pending = member.pending;
@@ -268,15 +293,16 @@ export class BrowserEncodingPool {
           continue;
         }
         const ownedBudget = pending.group.budget <= member.budget;
+        const noBaseline = !member.current && (member.carrier || member.encoded.snapshot().frames === 0);
         // The output already waits for a real recovery frame. A rate-owned
         // downgrade need not wait another statistics window while the old
         // high-rate output keeps congesting the same path.
         if (!pending.selecting && pending.group.ready &&
-          (fits(pending.group.output, member.budget) || ((member.current || member.carrier) && ownedBudget))) {
+          (fits(pending.group.output, member.budget) || ((member.current || noBaseline) && ownedBudget))) {
           const output = pending.group.output;
-          // A fresh carrier has delivered no picture. Its tiny encode cannot
-          // establish a quality baseline for the first real output.
-          if (member.current || member.carrier || (output && noRegression(output, member.raw?.frameWidth ?? null,
+          // A fresh connection has delivered no picture yet. Once raw frames
+          // are flowing, verify non-regression before swapping to the pool.
+          if (member.current || noBaseline || (output && noRegression(output, member.raw?.frameWidth ?? null,
             member.raw?.frameHeight ?? null, member.raw?.framesPerSecond ?? null, member.profile))) {
             pending.selecting = true;
             member.mixed = true;
@@ -289,7 +315,10 @@ export class BrowserEncodingPool {
               member.carrier = true;
               member.replacement = member.configureCarrier().then((applied) => {
                 if (!applied) this.fallback(member);
-              }).catch(() => this.fallback(member)).finally(() => { member.replacement = undefined; });
+              }).catch(() => this.fallback(member)).finally(() => {
+                member.replacement = undefined;
+                if (!this.disposed) this.reconcile();
+              });
               this.prune();
             }, (metadata) => {
               if (member.disposed || member.pending !== pending) return false;
@@ -396,6 +425,7 @@ export class BrowserEncodingPool {
     member.disabled = true;
     if (member.replacement) void member.replacement.then(() => this.restore(member));
     else this.restore(member);
+    if (!this.disposed) this.reconcile();
   }
 
   private failSource(source: MediaStreamTrack): void {
@@ -428,6 +458,7 @@ export class BrowserEncodingPool {
     member.encoded.passthrough(member.requestKey);
     member.carrier = false;
     member.current = undefined; member.pending = undefined;
+    if (!this.disposed) this.reconcile();
     this.prune();
     this.updatePauses();
   }
