@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type { RemoteControlMode } from "../remote-control/protocol";
 import { debugError, debugEvent } from "../lib/debug";
 import { clientRuntimePort } from "../lib/session";
+import { siteIdentity } from "../lib/site-path";
 import { fetchDebugScreenshotPng } from "../media/video-screenshot";
 import { NATIVE_CLIENT_PORT_START, NATIVE_CLIENT_PORT_END } from "./discovery-ports";
 
@@ -151,7 +152,7 @@ export async function discoverNativeConnect(options: NativeDiscoveryOptions = {}
         url.username || url.password || url.pathname !== "/client" || url.search || url.hash) {
       throw new Error("Invalid local App approval address");
     }
-    url.searchParams.set("site", window.location.origin);
+    url.searchParams.set("site", siteIdentity());
     return { url, port };
   }, options);
 }

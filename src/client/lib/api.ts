@@ -1,4 +1,5 @@
 import { say } from "../ui/copy";
+import { sitePath } from "./site-path";
 import {
   createRoomResponseSchema,
   roomAccessUpdateResponseSchema,
@@ -61,7 +62,7 @@ function parseSiteAccessStatus(value: unknown): SiteAccessStatus {
 }
 
 export async function getSiteAccess(signal?: AbortSignal): Promise<SiteAccessStatus> {
-  const response = await fetch("/api/site-access", {
+  const response = await fetch(sitePath("/api/site-access"), {
     headers: { Accept: "application/json" },
     cache: "no-store",
     signal,
@@ -81,7 +82,7 @@ export async function getSiteAccess(signal?: AbortSignal): Promise<SiteAccessSta
 }
 
 export async function getRuntimeCapabilities(signal?: AbortSignal): Promise<RuntimeCapabilities> {
-  const response = await fetch("/api/capabilities", {
+  const response = await fetch(sitePath("/api/capabilities"), {
     headers: { Accept: "application/json" },
     signal,
   });
@@ -102,7 +103,7 @@ export async function getRuntimeCapabilities(signal?: AbortSignal): Promise<Runt
 export async function authenticateSiteAccess(
   password: string,
 ): Promise<SiteAccessStatus> {
-  const response = await fetch("/api/site-access", {
+  const response = await fetch(sitePath("/api/site-access"), {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -129,7 +130,7 @@ export async function createRoom(
   roomPassword: string | null,
   preferredRoomId: string | null = null,
 ): Promise<CreateRoomResponse> {
-  const response = await fetch("/api/rooms", {
+  const response = await fetch(sitePath("/api/rooms"), {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -168,7 +169,7 @@ export async function replaceOwnedRoom(
   codeEntryPolicy: CodeEntryPolicy,
   roomPassword: string | null,
 ): Promise<CreateRoomResponse> {
-  const response = await fetch(`/api/rooms/${roomId}/replacement`, {
+  const response = await fetch(sitePath(`/api/rooms/${roomId}/replacement`), {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -203,7 +204,7 @@ export async function updateRoomAccess(
   hostToken: string,
   request: RoomAccessUpdateRequest,
 ): Promise<RoomAccessUpdateResponse> {
-  const response = await fetch(`/api/rooms/${roomId}/access`, {
+  const response = await fetch(sitePath(`/api/rooms/${roomId}/access`), {
     method: "POST",
     headers: {
       Accept: "application/json",

@@ -23,7 +23,7 @@ service secret store or an untracked access-restricted environment file.
 | `PIIK_ENV` | `development` or `production`, default `development`; set `production` for server deployments to enable production validation and Secure site-access cookies for configured HTTPS destinations. |
 | `LISTEN_HOST` | Defaults to `0.0.0.0`; bare-metal production normally uses `127.0.0.1`. |
 | `PORT` | Positive TCP port, default `8787`; the tracked release wrapper supports only that default. |
-| `PUBLIC_BASE_URL` | Exact public HTTP(S) origin; production requires HTTPS. |
+| `PUBLIC_BASE_URL` | Public HTTP(S) origin, optionally with the plain path the Site is served under, such as `https://example.com/piik/`; production requires HTTPS. With a path, pages, API and signaling are served only below it: the bare path redirects to it, root `/healthz` stays for local probes and other paths answer 404. The reverse proxy forwards the path unchanged. |
 | `ALLOWED_ORIGINS` | Unset or empty follows `PUBLIC_BASE_URL`. A non-empty comma-separated list replaces that default; include every trusted browser origin (scheme, host and port). Wildcard is invalid. |
 | `TLS_SELF_SIGNED` | Optional direct HTTPS, default `false`. `true` generates an in-memory certificate for the exact `PUBLIC_BASE_URL` host; it changes on restart and requires browser confirmation. Requires an HTTPS public origin; cannot combine with certificate files. |
 | `TLS_CERT_FILE` / `TLS_KEY_FILE` | Optional PEM certificate chain and private key, configured together. Direct HTTPS uses the existing `LISTEN_HOST`/`PORT`. Startup and `--check-config` validate the pair, host and validity dates. Files are read at startup; renewal and restart remain the operator's responsibility. |

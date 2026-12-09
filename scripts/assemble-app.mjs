@@ -274,11 +274,15 @@ try {
   const appName = target.appName;
   const appPath = join(runtimeRoot, appName);
   const goCommand = process.env.PIIK_GO?.trim() || "go";
+  // A deployment may pre-approve its own Site in new App configurations.
+  const defaultSite = process.env.PIIK_APP_DEFAULT_SITE?.trim() ?? "";
+  if (/\s/.test(defaultSite)) throw new Error("PIIK_APP_DEFAULT_SITE must be a single URL");
   run(goCommand, [
     "build",
     "-trimpath",
     "-ldflags",
-    `-s -w -X github.com/TNTcraftHIM/Piik/internal/app/buildinfo.Revision=${revision} -X github.com/TNTcraftHIM/Piik/internal/app/buildinfo.Release=${version}`,
+    `-s -w -X github.com/TNTcraftHIM/Piik/internal/app/buildinfo.Revision=${revision} -X github.com/TNTcraftHIM/Piik/internal/app/buildinfo.Release=${version}` +
+      (defaultSite ? ` -X github.com/TNTcraftHIM/Piik/internal/app/config.DefaultSite=${defaultSite}` : ""),
     "-o",
     appPath,
     "./cmd/piik-app",

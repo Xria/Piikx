@@ -1,4 +1,5 @@
 import { browserDebugEnabled, collectBrowserDebug, debugError, debugEvent } from "./debug";
+import { sitePath } from "./site-path";
 
 const UPLOAD_INTERVAL_MS = 5 * 60_000;
 const UPLOAD_TIMEOUT_MS = 30_000;
@@ -75,7 +76,7 @@ export function startViewerDebugUploads(
         }
         return;
       }
-      const response = await fetch("/api/viewer-debug-report", {
+      const response = await fetch(sitePath("/api/viewer-debug-report"), {
         method: "POST",
         headers: { "Content-Type": "application/gzip", Authorization: `Bearer ${uploadToken}` },
         body: data.gzip,

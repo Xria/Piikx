@@ -1,6 +1,8 @@
 package app
 
 import (
+	"bytes"
+	"html"
 	"io"
 	"io/fs"
 	"mime"
@@ -48,6 +50,57 @@ var staticContentTypes = map[string]string{
 
 // Vite emits assets/[name]-[hash] for its generated scripts and styles.
 var viteBundle = regexp.MustCompile(`^assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8}\.(js|css)$`)
+
+// indexBase is the base element in index.html that relative asset URLs and the
+// client's Site paths resolve against.
+const indexBase = `<base href="/">`
+
+// withSiteBase rewrites index.html's base element to PUBLIC_BASE_URL's path,
+// so one build serves the Site at the root or below a prefix.
+func withSiteBase(assets fs.FS, sitePath string) fs.FS {
+	if sitePath == "/" {
+		return assets
+	}
+	index, err := fs.ReadFile(assets, "index.html")
+	if err != nil || !bytes.Contains(index, []byte(indexBase)) {
+		return assets
+	}
+	rewritten := bytes.Replace(index, []byte(indexBase), []byte(`<base href="`+html.EscapeString(sitePath)+`">`), 1)
+	return siteIndexFS{FS: assets, index: rewritten}
+}
+
+type siteIndexFS struct {
+	fs.FS
+	index []byte
+}
+
+func (assets siteIndexFS) Open(name string) (fs.File, error) {
+	file, err := assets.FS.Open(name)
+	if err != nil || name != "index.html" {
+		return file, err
+	}
+	info, err := file.Stat()
+	_ = file.Close()
+	if err != nil {
+		return nil, err
+	}
+	return &siteIndexFile{Reader: bytes.NewReader(assets.index), info: siteIndexInfo{info, int64(len(assets.index))}}, nil
+}
+
+type siteIndexFile struct {
+	*bytes.Reader
+	info fs.FileInfo
+}
+
+func (file *siteIndexFile) Stat() (fs.FileInfo, error) { return file.info, nil }
+func (file *siteIndexFile) Close() error               { return nil }
+
+type siteIndexInfo struct {
+	fs.FileInfo
+	size int64
+}
+
+func (info siteIndexInfo) Size() int64 { return info.size }
 
 // staticHandler serves embedded assets and falls back to index.html for SPA
 // routes. A missing document uses the SPA's unavailable page with HTTP 404.

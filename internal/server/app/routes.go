@@ -41,6 +41,13 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		s.requestFailed(recorder, request)
 	}()
 
+	if sitePath := s.config.PublicBaseURL.Path; sitePath != "/" {
+		inner, ok := withinSitePath(recorder, request, sitePath)
+		if !ok {
+			return
+		}
+		request = inner
+	}
 	if !s.acceptingTraffic.Load() {
 		// No traffic is accepted until startup completes; /healthz also returns 503.
 		recorder.Header().Set("Cache-Control", "no-store")
@@ -58,6 +65,35 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	s.route(recorder, request, signaling)
+}
+
+// withinSitePath serves the Site under PUBLIC_BASE_URL's path and leaves the
+// rest of the host to others: it strips the path like http.StripPrefix,
+// redirects the bare prefix, keeps root /healthz for local probes and answers
+// everything else 404.
+func withinSitePath(writer http.ResponseWriter, request *http.Request, sitePath string) (*http.Request, bool) {
+	prefix := strings.TrimSuffix(sitePath, "/")
+	switch path := request.URL.Path; {
+	case strings.HasPrefix(path, sitePath):
+		inner := new(http.Request)
+		*inner = *request
+		inner.URL = new(url.URL)
+		*inner.URL = *request.URL
+		inner.URL.Path = strings.TrimPrefix(path, prefix)
+		inner.URL.RawPath = strings.TrimPrefix(request.URL.RawPath, prefix)
+		return inner, true
+	case path == prefix:
+		target := sitePath
+		if request.URL.RawQuery != "" {
+			target += "?" + request.URL.RawQuery
+		}
+		http.Redirect(writer, request, target, http.StatusPermanentRedirect)
+	case path == "/healthz":
+		return request, true
+	default:
+		notFoundJSON(writer, request)
+	}
+	return nil, false
 }
 
 func (s *Server) route(

@@ -148,7 +148,7 @@ func Load(env map[string]string) (Config, error) {
 	if !present {
 		rawPublicBaseURL = fmt.Sprintf("http://localhost:%d", port)
 	}
-	publicBaseURL, err := parseOriginURL(rawPublicBaseURL, "PUBLIC_BASE_URL", "http", "https")
+	publicBaseURL, err := parsePublicBaseURL(rawPublicBaseURL)
 	if err != nil {
 		return Config{}, err
 	}
@@ -496,6 +496,49 @@ func parseOriginURL(value, name, scheme, alternative string) (*url.URL, error) {
 		return nil, fmt.Errorf("%s must have a valid host and port", name)
 	}
 	return &url.URL{Scheme: parsed.Scheme, Host: host, Path: "/"}, nil
+}
+
+// parsePublicBaseURL validates an origin with an optional path the Site is
+// served under. The result keeps the canonical SitePath, "/" or "/piik/".
+func parsePublicBaseURL(value string) (*url.URL, error) {
+	sitePath := "/"
+	if parsed, err := url.Parse(value); err == nil && parsed.Scheme != "" && parsed.Host != "" {
+		var valid bool
+		if sitePath, valid = SitePath(parsed); !valid {
+			return nil, errors.New("PUBLIC_BASE_URL path must be plain segments such as /piik/")
+		}
+		origin := *parsed
+		origin.Path, origin.RawPath = "", ""
+		value = origin.String()
+	}
+	publicBaseURL, err := parseOriginURL(value, "PUBLIC_BASE_URL", "http", "https")
+	if err != nil {
+		return nil, err
+	}
+	publicBaseURL.Path = sitePath
+	return publicBaseURL, nil
+}
+
+// sitePathSegment limits a Site path to characters that need no escaping in
+// URLs, HTML attributes or cookies.
+var sitePathSegment = regexp.MustCompile(`^[A-Za-z0-9_~-][A-Za-z0-9._~-]*$`)
+
+// SitePath returns the path a Site URL is served under: "/" or "/a/b/" with a
+// trailing slash. Encoded, empty and dot segments are invalid.
+func SitePath(parsed *url.URL) (string, bool) {
+	if parsed.Path == "" || parsed.Path == "/" {
+		return "/", parsed.RawPath == ""
+	}
+	trimmed := strings.TrimSuffix(strings.TrimPrefix(parsed.Path, "/"), "/")
+	if parsed.RawPath != "" || !strings.HasPrefix(parsed.Path, "/") {
+		return "", false
+	}
+	for _, segment := range strings.Split(trimmed, "/") {
+		if !sitePathSegment.MatchString(segment) {
+			return "", false
+		}
+	}
+	return "/" + trimmed + "/", true
 }
 
 // hasUserinfo ports `url.username || url.password`: WHATWG reports empty

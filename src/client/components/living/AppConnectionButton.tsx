@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { activateClient, isClientActivated, watchClientActivation } from "../../lib/session";
+import { siteIdentity } from "../../lib/site-path";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { Tooltip } from "./Tooltip";
@@ -126,7 +127,7 @@ export function AppConnectionButton({ onConnected }: AppConnectionProps) {
     };
     const onMessage = (event: MessageEvent) => {
       if (!attempt.popup || event.source !== attempt.popup || event.origin !== approval?.url.origin ||
-          event.data?.type !== "piik-app-approved" || event.data.site !== window.location.origin) return;
+          event.data?.type !== "piik-app-approved" || event.data.site !== siteIdentity()) return;
       // A message or browser return asks us to verify App-owned permission.
       void verifyApproval(true);
     };

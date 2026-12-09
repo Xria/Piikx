@@ -1352,6 +1352,56 @@ func TestServesAnExplicitStaticFrontendIndependentlyOfTheEnvironment(t *testing.
 		expect(http.StatusNotFound, `{"error":"Not found"}`)
 }
 
+func TestServesTheSiteBelowThePublicBaseURLPath(t *testing.T) {
+	configuration := testConfig(t)
+	configuration.PublicBaseURL.Path = "/piik/"
+	assets := fstest.MapFS{
+		"index.html":    &fstest.MapFile{Data: []byte(`<head><base href="/"></head><main>shell</main>`)},
+		"assets/app.js": &fstest.MapFile{Data: []byte("export {};\n")},
+	}
+	server := newServer(t, Options{Config: configuration, Assets: assets})
+	server.acceptingTraffic.Store(true)
+	serve := func(target string, header ...string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodGet, target, nil)
+		for index := 0; index+1 < len(header); index += 2 {
+			request.Header.Set(header[index], header[index+1])
+		}
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		return response
+	}
+	const siteBase = `<base href="/piik/">`
+	for _, target := range []string{"/piik/", "/piik/r/1234", "/piik/join"} {
+		if response := serve(target); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), siteBase) {
+			t.Fatalf("%s: %d %q", target, response.Code, response.Body.String())
+		}
+	}
+	if response := serve("/piik/missing.txt", "Accept", "text/html"); response.Code != http.StatusNotFound ||
+		!strings.Contains(response.Body.String(), siteBase) {
+		t.Fatalf("missing document: %d %q", response.Code, response.Body.String())
+	}
+	for target, want := range map[string]int{
+		"/piik/assets/app.js":    http.StatusOK,
+		"/piik/api/capabilities": http.StatusOK,
+		"/piik/healthz":          http.StatusOK,
+		"/healthz":               http.StatusOK,
+		"/":                      http.StatusNotFound,
+		"/r/1234":                http.StatusNotFound,
+		"/assets/app.js":         http.StatusNotFound,
+		"/api/capabilities":      http.StatusNotFound,
+		"/piikfoo/":              http.StatusNotFound,
+	} {
+		if response := serve(target); response.Code != want {
+			t.Errorf("%s: status %d, want %d", target, response.Code, want)
+		}
+	}
+	for target, want := range map[string]string{"/piik": "/piik/", "/piik?lang=en": "/piik/?lang=en"} {
+		if response := serve(target); response.Code != http.StatusPermanentRedirect || response.Header().Get("Location") != want {
+			t.Errorf("%s: %d %q, want redirect to %q", target, response.Code, response.Header().Get("Location"), want)
+		}
+	}
+}
+
 func TestApiOnlyCompositionAnswersJSONNotFound(t *testing.T) {
 	server := start(t, Options{Config: testConfig(t)})
 

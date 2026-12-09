@@ -4,6 +4,7 @@ import type { DebugCaptureKind, DebugScreenshotControl, DebugScreenshotEntry } f
 import { debugError, debugEvent } from "../lib/debug";
 import { downloadBlob } from "../lib/download";
 import { createOpaqueId } from "../lib/opaque-id";
+import { sitePath } from "../lib/site-path";
 import {
   debugClipSecondsSchema,
   debugScreenshotDelaySecondsSchema,
@@ -274,7 +275,7 @@ export function useHostDebugScreenshot(enabled: boolean, getCaptureContext: () =
     const { width, height, codec, route, colorSpace, displayName, peerId, downloadToken } = message;
     const { roomId, timestamp, nativeCapture } = batch;
     try {
-      const blob = await fetchDebugScreenshotPng("/api/debug-screenshot", downloadToken, batch.abort.signal);
+      const blob = await fetchDebugScreenshotPng(sitePath("/api/debug-screenshot"), downloadToken, batch.abort.signal);
       const filename = buildScreenshotFilename({
         roomId, timestamp, width, height, kind: "viewer", nativeCapture, displayName, peerId, codec, route,
       });

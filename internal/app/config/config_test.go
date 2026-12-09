@@ -150,7 +150,7 @@ func TestSaveDoesNotModifyPreviousFileInPlace(t *testing.T) {
 	}
 }
 
-func TestNormalizeSiteAcceptsOnlyAPlainWebOrigin(t *testing.T) {
+func TestNormalizeSiteAcceptsAWebOriginWithAnOptionalPlainPath(t *testing.T) {
 	for value, want := range map[string]string{
 		"":                              "",
 		" \t ":                          "",
@@ -169,6 +169,9 @@ func TestNormalizeSiteAcceptsOnlyAPlainWebOrigin(t *testing.T) {
 		"https://[::1]:443":             "https://[::1]",
 		"https://bücher.example:443":    "https://xn--bcher-kva.example",
 		"http://[0:0:0:0:0:0:0:1]:8787": "http://[::1]:8787",
+		"https://share.example/room":    "https://share.example/room/",
+		"198.51.100.42/piik":            "https://198.51.100.42/piik/",
+		"HTTPS://Share.Example:443/a/b/": "https://share.example/a/b/",
 	} {
 		if got, err := NormalizeSite(value); err != nil || got != want {
 			t.Fatalf("NormalizeSite(%q) = %q, %v; want %q", value, got, err, want)
@@ -185,7 +188,13 @@ func TestNormalizeSiteAcceptsOnlyAPlainWebOrigin(t *testing.T) {
 		"javascript:alert(1)",
 		"file:///tmp/app",
 		"https://user:pass@share.example",
-		"https://share.example/room",
+		"https://share.example/piik/r/9527",
+		"https://share.example/join",
+		"https://share.example/client/",
+		"https://share.example/a%2Fb",
+		"https://share.example/a//b",
+		"https://share.example/./piik",
+		"https://share.example/my room",
 		"https://share.example?mode=host",
 		"https://example.com:65536",
 		"https://[fe80::1%25eth0]",
@@ -196,6 +205,29 @@ func TestNormalizeSiteAcceptsOnlyAPlainWebOrigin(t *testing.T) {
 		if _, err := NormalizeSite(value); err == nil {
 			t.Fatalf("NormalizeSite accepted %q", value)
 		}
+	}
+}
+
+func TestLoadOrCreateApprovesTheDeploymentSiteOnlyOnce(t *testing.T) {
+	previous := DefaultSite
+	t.Cleanup(func() { DefaultSite = previous })
+	DefaultSite = "Share.Example/piik"
+	path := filepath.Join(t.TempDir(), "client.json")
+	created, err := LoadOrCreate(path)
+	if err != nil || !reflect.DeepEqual(created.ApprovedSites(), []string{"https://share.example/piik/"}) {
+		t.Fatalf("new configuration sites = %v, %v", created.ApprovedSites(), err)
+	}
+	// A removed default stays removed in an existing configuration.
+	created.SetApprovedSites(nil)
+	if err := Save(path, created); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, err := LoadOrCreate(path); err != nil || len(loaded.ApprovedSites()) != 0 {
+		t.Fatalf("existing configuration sites = %v, %v", loaded.ApprovedSites(), err)
+	}
+	DefaultSite = "share.example/r/1234"
+	if invalid, err := LoadOrCreate(filepath.Join(t.TempDir(), "client.json")); err != nil || len(invalid.ApprovedSites()) != 0 {
+		t.Fatalf("invalid default sites = %v, %v", invalid.ApprovedSites(), err)
 	}
 }
 

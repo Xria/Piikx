@@ -2,6 +2,7 @@
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
 import { browserDebugEnabled, debugError, downloadBrowserDebug, withBrowserDebug } from "../../lib/debug";
+import { sitePath } from "../../lib/site-path";
 import { BrandMark } from "./BrandMark";
 import { Tooltip } from "./Tooltip";
 import type { ComicKind } from "./Comic";
@@ -219,7 +220,7 @@ export function HeaderControls({ diagnosticControl, diagnosticPanel, appControl 
 
 export function AppHeader({
   led,
-  homeHref = "/",
+  homeHref = sitePath("/"),
   diagnosticControl,
   diagnosticPanel,
   onAppConnected,

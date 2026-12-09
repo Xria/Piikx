@@ -2,7 +2,9 @@
 [CmdletBinding()]
 param(
     [string]$Repository = (Split-Path -Parent $PSScriptRoot),
-    [string]$OutputRoot = (Join-Path $PSScriptRoot '..\..\PIIK-project\releases')
+    [string]$OutputRoot = (Join-Path $PSScriptRoot '..\..\PIIK-project\releases'),
+    # Approved in a new App configuration, so friends can use the private Site at once.
+    [string]$AppDefaultSite = 'https://198.51.100.42/piik/'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -70,6 +72,7 @@ try {
     node scripts/package-server-release.mjs $serverProvenance --os windows --arch amd64
     $agoraOutput = Join-Path $Repository 'build\agora-publish'
     & (Join-Path $Repository 'native\agora\windows\build.ps1') -OutputDirectory $agoraOutput -Check
+    $env:PIIK_APP_DEFAULT_SITE = $AppDefaultSite
     node scripts/package-app-candidate.mjs $serverProvenance windows-amd64 $appOutput --agora $agoraOutput
 
     $appDirectory = Join-Path $appOutput 'piik-app-windows-amd64'

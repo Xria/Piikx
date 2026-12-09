@@ -29,6 +29,7 @@ import { AppHeader } from "./components/living/Header";
 import { Btn, Pill } from "./components/living/primitives";
 import { Comic, type ComicKind } from "./components/living/Comic";
 import { LoadingStatus } from "./components/living/WaitingStatus";
+import { sitePath, siteRoutePath } from "./lib/site-path";
 import { Glyph } from "./ui/icons";
 import { applyLaunchCopy, useCopy } from "./ui/copy";
 import { consoleLanguage } from "./locales";
@@ -50,7 +51,7 @@ const PlaybackPreviewPage = import.meta.env.DEV
   ? lazy(() => import("./pages/PlaybackPreviewPage").then((module) => ({ default: module.PlaybackPreviewPage })))
   : null;
 
-const appRoute = parseAppRoute(window.location.pathname);
+const appRoute = parseAppRoute(siteRoutePath(window.location.pathname));
 const clientLaunchBootstrap =
   appRoute.kind === "host" || appRoute.kind === "viewer"
     ? takeClientLaunchBootstrap()
@@ -257,7 +258,7 @@ function StaticRoute({
               title="join.title"
               cap="join.title"
               hint="hint-join-go"
-              onClick={() => window.location.assign(withBrowserDebug("/join"))}
+              onClick={() => window.location.assign(withBrowserDebug(sitePath("/join")))}
             />
           ) : action === "reload" ? (
             <Btn

@@ -12,6 +12,7 @@ import { consoleLanguage } from "../locales";
 import { Glyph } from "../ui/icons";
 import { currentThemePreference, subscribeTheme } from "../ui/theme";
 import { clientLaunchURL, type ClientLaunchPresentation } from "../lib/session";
+import { siteIdentityFrom } from "../lib/site-path";
 import { guideLink } from "../lib/guide-link";
 
 const launcherStateSchema = z.object({
@@ -76,12 +77,7 @@ export function AppLauncherPage() {
   const externalSite = new URLSearchParams(window.location.search).get("site");
   const manualSite = externalSite === null && siteEntry.confirming;
   const requestedSite = externalSite ?? (manualSite ? siteEntry.origin : null);
-  const validSite = requestedSite && (() => {
-    try {
-      const url = new URL(requestedSite);
-      return ["http:", "https:"].includes(url.protocol) && url.origin === requestedSite;
-    } catch { return false; }
-  })();
+  const validSite = requestedSite && siteIdentityFrom(requestedSite) === requestedSite;
   const approvalCurrent = validSite && sites.includes(requestedSite);
   const openSiteOnStart = Boolean(approvalCurrent && (startupSite === requestedSite || startupMode && ownedSites.includes(requestedSite)));
 

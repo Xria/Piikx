@@ -9,6 +9,7 @@ import { z } from "zod";
 import { createOpaqueId } from "./opaque-id";
 import { isLang, type Lang } from "../locales";
 import { withBrowserDebug } from "./debug";
+import { sitePath, siteRoutePath } from "./site-path";
 import { NATIVE_CLIENT_PORT_START, NATIVE_CLIENT_PORT_END } from "../native/discovery-ports";
 
 const CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
@@ -105,7 +106,7 @@ export function isValidRoomId(value: string): boolean {
 }
 
 export function roomRouteFromInput(value: string): string | null {
-  return isValidRoomId(value) ? `/r/${value}` : null;
+  return isValidRoomId(value) ? sitePath(`/r/${value}`) : null;
 }
 
 export function roomRouteForExplicitEntry(value: string): string | null {
@@ -502,7 +503,7 @@ function writeSessionValue(key: string, value: string): void {
 }
 
 export function readViewerRoute(): ViewerRoute | null {
-  const route = parseAppRoute(window.location.pathname);
+  const route = parseAppRoute(siteRoutePath(window.location.pathname));
   if (route.kind !== "viewer") {
     return null;
   }
@@ -520,7 +521,7 @@ export function readViewerRoute(): ViewerRoute | null {
     } else {
       clearViewerGrant(roomId);
     }
-    window.history.replaceState(window.history.state, "", withBrowserDebug(`/r/${roomId}`));
+    window.history.replaceState(window.history.state, "", withBrowserDebug(sitePath(`/r/${roomId}`)));
     return validGrant
       ? { roomId, viewerGrant: validGrant }
       : { roomId, invalidGrant: true };
@@ -563,7 +564,7 @@ export function replaceViewerInvite(
     clearViewerGrant(roomId);
     return;
   }
-  const inviteRoute = parseAppRoute(parsed.pathname);
+  const inviteRoute = parseAppRoute(siteRoutePath(parsed.pathname));
   const match = parsed.hash.match(/^#v=(.+)$/);
   const viewerGrant = match?.[1];
   if (

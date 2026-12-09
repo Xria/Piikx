@@ -85,7 +85,7 @@ function mount(activated = false, state: "idle" | "ready" = "idle", android = fa
   const operation = runInNewContext(executable, {
     automatic, automaticSuppressed: { current: false }, window, document, pending, healthCheck, help, showHelp, setState, setAutomaticHint: vi.fn(), setVersion, activateClient, onConnected, AbortController, URL,
     wakeURL: android ? "intent://app#Intent;scheme=piik;package=tv.piik.android;end" : null,
-    state, isClientActivated: () => activated,
+    state, isClientActivated: () => activated, siteIdentity: () => site,
     watchClientActivation: (changed: () => void) => {
       window.addEventListener("activation", changed);
       return () => window.removeEventListener("activation", changed);

@@ -98,6 +98,23 @@ func TestLoadDevelopmentDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadServesTheSiteBelowThePublicBaseURLPath(t *testing.T) {
+	for value, want := range map[string]string{
+		"https://Share.Test/piik":      "https://share.test/piik/",
+		"https://share.test/piik/":     "https://share.test/piik/",
+		"https://share.test:443/a/b-c/": "https://share.test/a/b-c/",
+		"https://share.test/":          "https://share.test/",
+	} {
+		config := mustLoad(t, env(productionBase, map[string]string{"PUBLIC_BASE_URL": value}))
+		if got := config.PublicBaseURL.String(); got != want {
+			t.Errorf("PUBLIC_BASE_URL %q = %q, want %q", value, got, want)
+		}
+		if _, allowed := config.AllowedOrigins["https://share.test"]; !allowed || len(config.AllowedOrigins) != 1 {
+			t.Errorf("PUBLIC_BASE_URL %q AllowedOrigins = %v", value, config.AllowedOrigins)
+		}
+	}
+}
+
 func TestLoadProductionAllowsAnUnsetOrEmptySiteAccessPassword(t *testing.T) {
 	for _, name := range []string{"unset", "empty"} {
 		t.Run(name, func(t *testing.T) {
@@ -445,8 +462,14 @@ func TestLoadRejects(t *testing.T) {
 		// Public base URL.
 		{"public base URL credentials", map[string]string{"PUBLIC_BASE_URL": "https://user:pass@share.test"},
 			"PUBLIC_BASE_URL must be an origin"},
-		{"public base URL path", map[string]string{"PUBLIC_BASE_URL": "https://share.test/path"},
-			"PUBLIC_BASE_URL must be an origin"},
+		{"public base URL empty segment", map[string]string{"PUBLIC_BASE_URL": "https://share.test/a//b"},
+			"PUBLIC_BASE_URL path must be plain segments"},
+		{"public base URL dot segment", map[string]string{"PUBLIC_BASE_URL": "https://share.test/../piik"},
+			"PUBLIC_BASE_URL path must be plain segments"},
+		{"public base URL encoded slash", map[string]string{"PUBLIC_BASE_URL": "https://share.test/a%2Fb"},
+			"PUBLIC_BASE_URL path must be plain segments"},
+		{"public base URL markup", map[string]string{"PUBLIC_BASE_URL": "https://share.test/a<b>"},
+			"PUBLIC_BASE_URL path must be plain segments"},
 		{"public base URL query", map[string]string{"PUBLIC_BASE_URL": "https://share.test?query=1"},
 			"PUBLIC_BASE_URL must be an origin"},
 		{"public base URL fragment", map[string]string{"PUBLIC_BASE_URL": "https://share.test#fragment"},

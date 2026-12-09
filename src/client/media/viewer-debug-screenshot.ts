@@ -1,5 +1,6 @@
 import type { ServerMessage } from "../../shared/protocol";
 import { debugEvent } from "../lib/debug";
+import { sitePath } from "../lib/site-path";
 import type { SignalingClient } from "../lib/signaling";
 import { captureVideoFramePng, hasScreenshotFrame } from "./video-screenshot";
 
@@ -57,7 +58,7 @@ export function createViewerDebugScreenshotUpload({ getVideo, readRoute, sendFai
       if (colorSpace) headers.set("X-Piik-Color-Space", JSON.stringify(colorSpace));
 
       deadline = window.setTimeout(() => controller.abort(), 15_000);
-      const response = await fetch("/api/debug-screenshot", {
+      const response = await fetch(sitePath("/api/debug-screenshot"), {
         method: "POST", headers, body: blob, redirect: "error", signal: controller.signal,
       });
       if (pending !== controller) return;

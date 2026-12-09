@@ -108,7 +108,7 @@ App 配置保存可选的本地站点口令。留空表示本地站点开放进�
 | --- | --- |
 | `--local` | 本地房间；有多个可能的局域网地址时，添加 `--lan-address <address>` |
 | `--link` | 临时公网邀请 |
-| `--site <origin>` | 保存并打开 Piik 站点 |
+| `--site <url>` | 保存并打开 Piik 站点；站点在子路径下时带上路径，如 `example.com/piik` |
 
 ## 升级
 

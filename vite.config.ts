@@ -9,6 +9,9 @@ const server = "http://127.0.0.1:8788";
 
 export default defineConfig({
   plugins: [react()],
+  // Relative asset URLs resolve through index.html's <base>, which the server
+  // points at PUBLIC_BASE_URL's path.
+  base: "./",
   // Local build output includes Browser profiles, not application entries.
   optimizeDeps: { entries: ["index.html", "site/**/*.html"] },
   build: {

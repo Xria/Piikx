@@ -16,6 +16,11 @@ import (
 
 const currentVersion = 1
 
+// DefaultSite, set at link time by a deployment's packaging, is approved in a
+// new App configuration so that Site works without a first approval. Removing
+// it later is kept like any other grant; an invalid value is ignored.
+var DefaultSite string
+
 type Config struct {
 	Version             int      `json:"version"`
 	LocalAccessPassword string   `json:"localAccessPassword"`
@@ -75,8 +80,9 @@ func LoadOrCreate(path string) (Config, error) {
 		return Config{}, err
 	}
 
-	config = Config{
-		Version: currentVersion,
+	config = Config{Version: currentVersion}
+	if site, err := NormalizeSite(DefaultSite); err == nil {
+		config.Site = site
 	}
 	payload, err := encode(config)
 	if err != nil {
@@ -138,6 +144,8 @@ func saveFile(path string, payload []byte) error {
 	return nil
 }
 
+// NormalizeSite returns a Site as its origin, plus its path when it is served
+// below one, such as https://piik.example/piik/.
 func NormalizeSite(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -147,17 +155,42 @@ func NormalizeSite(value string) (string, error) {
 		value = "https://" + value
 	}
 	parsed, err := url.Parse(value)
+	sitePath, plainPath := "", false
+	if err == nil {
+		sitePath, plainPath = serverconfig.SitePath(parsed)
+	}
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") ||
-		parsed.Host == "" || parsed.User != nil ||
-		(parsed.Path != "" && parsed.Path != "/") ||
+		parsed.Host == "" || parsed.User != nil || !plainPath || namesSitePage(sitePath) ||
 		parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", errors.New("Piik Site must be an HTTP or HTTPS origin")
+		return "", errors.New("Piik Site must be an HTTP or HTTPS URL with an optional plain path")
 	}
 	origin := serverconfig.Origin(parsed)
 	if origin == "" {
 		return "", errors.New("Piik Site must have a valid host and port")
 	}
-	return origin, nil
+	if sitePath == "/" {
+		return origin, nil
+	}
+	return origin + sitePath, nil
+}
+
+// namesSitePage reports a path ending in a page of a Site, such as an
+// invitation, which names a room or entry rather than where the Site is served.
+func namesSitePage(sitePath string) bool {
+	segments := strings.Split(strings.Trim(sitePath, "/"), "/")
+	last := len(segments) - 1
+	return sitePath != "/" && (segments[last] == "r" || segments[last] == "join" ||
+		segments[last] == "client" || last > 0 && segments[last-1] == "r")
+}
+
+// SiteOrigin returns the origin that browsers send for pages of a normalized
+// Site; App permission belongs to it, whatever path the Site is served under.
+func SiteOrigin(site string) string {
+	parsed, err := url.Parse(site)
+	if err != nil {
+		return ""
+	}
+	return serverconfig.Origin(parsed)
 }
 
 func load(path string) (Config, error) {

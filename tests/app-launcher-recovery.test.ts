@@ -6,7 +6,7 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { LauncherForm } from "../src/client/components/living/LauncherForm";
-import { siteEntryOrigin } from "../src/client/components/living/SiteAddressEntry";
+import { siteIdentityFrom } from "../src/client/lib/site-path";
 import { clientLaunchURL } from "../src/client/lib/session";
 
 // Run the page's actual state-read effect, including cleanup, without a DOM.
@@ -202,13 +202,13 @@ describe("App launcher state recovery", () => {
     expect(entries.map(entry => entry.origin)).toEqual([saved.sites[0], "http://127.0.0.1:8787"]);
   });
 
-  it("selects only an HTTP(S) origin for explicit approval, including pasted full URLs", () => {
-    expect(siteEntryOrigin(" PIIK.example:443 ")).toBe("https://piik.example");
-    expect(siteEntryOrigin("https://piik.example/r/1234?lang=en#v=private-invitation")).toBe("https://piik.example");
-    expect(siteEntryOrigin("https://example.com/my room?q=hello world")).toBe("https://example.com");
-    expect(siteEntryOrigin("http://127.0.0.1:8787/")).toBe("http://127.0.0.1:8787");
+  it("selects only an HTTP(S) Site for explicit approval, including pasted full URLs", () => {
+    expect(siteIdentityFrom(" PIIK.example:443 ")).toBe("https://piik.example");
+    expect(siteIdentityFrom("https://piik.example/r/1234?lang=en#v=private-invitation")).toBe("https://piik.example");
+    expect(siteIdentityFrom("https://example.com/my room?q=hello world")).toBe("https://example.com");
+    expect(siteIdentityFrom("http://127.0.0.1:8787/")).toBe("http://127.0.0.1:8787");
     for (const invalid of ["", "https://user:password@piik.example", "javascript:alert(1)", "file:///local", "https://", "not a site"]) {
-      expect(siteEntryOrigin(invalid)).toBeNull();
+      expect(siteIdentityFrom(invalid)).toBeNull();
     }
   });
 

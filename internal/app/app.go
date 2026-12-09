@@ -508,7 +508,7 @@ func applyMode(config appconfig.Config, options Options) (appconfig.Config, erro
 	if options.SiteSet {
 		site, err := appconfig.NormalizeSite(options.Site)
 		if err != nil || site == "" {
-			return appconfig.Config{}, errors.New("Piik Site must be an HTTP or HTTPS origin")
+			return appconfig.Config{}, errors.New("Piik Site must be an HTTP or HTTPS URL with an optional plain path")
 		}
 		sites, _ := appconfig.NormalizeSites(append([]string{site}, config.ApprovedSites()...))
 		config.SetApprovedSites(sites)
@@ -756,7 +756,10 @@ func allowedOrigins(sites []string, localPort int) []string {
 		fmt.Sprintf("http://localhost:%d", localPort),
 		fmt.Sprintf("http://127.0.0.1:%d", localPort),
 	}
-	return append(origins, sites...)
+	for _, site := range sites {
+		origins = append(origins, appconfig.SiteOrigin(site))
+	}
+	return origins
 }
 
 func discoverAgoraProcess(summary nativecapture.Summary, configuredPath string) string {

@@ -3235,3 +3235,18 @@ func TestSignalCloseMarksRouterClosingBeforeReleasingTheLock(t *testing.T) {
 	}
 	h.close()
 }
+
+func TestInviteURLKeepsThePublicBaseURLPath(t *testing.T) {
+	for base, want := range map[string]string{
+		"https://share.example/":      "https://share.example/r/1234#v=grant",
+		"https://share.example/piik/": "https://share.example/piik/r/1234#v=grant",
+	} {
+		publicBaseURL, err := url.Parse(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := InviteURL(publicBaseURL, "1234", "grant"); got != want {
+			t.Errorf("InviteURL(%q) = %q, want %q", base, got, want)
+		}
+	}
+}

@@ -127,7 +127,7 @@ To bypass the launcher in development or automation, select a mode explicitly:
 | --- | --- |
 | `--local` | Local room; add `--lan-address <address>` when several LAN addresses are possible |
 | `--link` | Temporary Public invite |
-| `--site <origin>` | Save and open a Piik Site |
+| `--site <url>` | Save and open a Piik Site; include its path when served below one, such as `example.com/piik` |
 
 ## Upgrading
 

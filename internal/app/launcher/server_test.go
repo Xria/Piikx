@@ -550,8 +550,8 @@ func TestLauncherPreservesAnOptionalLocalPassword(t *testing.T) {
 }
 
 func TestLauncherRejectsAnInvalidSavedSite(t *testing.T) {
-	if _, err := Start(t.Context(), appAssets(), Options{Sites: siteList("https://example.test/path"), Version: "development"}); err == nil {
-		t.Fatal("launcher accepted a Site path")
+	if _, err := Start(t.Context(), appAssets(), Options{Sites: siteList("https://example.test/r/1234"), Version: "development"}); err == nil {
+		t.Fatal("launcher accepted an invitation as a Site")
 	}
 }
 

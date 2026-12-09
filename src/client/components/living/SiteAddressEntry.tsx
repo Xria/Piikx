@@ -3,16 +3,7 @@ import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { Btn } from "./primitives";
 import { useAnchoredPopover } from "./use-anchored-popover";
-
-// Permission belongs to an exact origin, never to an invitation path or fragment.
-export function siteEntryOrigin(value: string): string | null {
-  try {
-    const address = value.trim();
-    const url = new URL(address.includes("://") ? address : `https://${address}`);
-    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password &&
-      !/\s/.test(decodeURIComponent(url.hostname)) ? url.origin : null;
-  } catch { return null; }
-}
+import { siteIdentityFrom } from "../../lib/site-path";
 
 export function SiteAddressEntry({ initialAddress = "", onSelect }: {
   initialAddress?: string; onSelect: (origin: string) => void;
@@ -26,7 +17,7 @@ export function SiteAddressEntry({ initialAddress = "", onSelect }: {
   const [invalid, setInvalid] = useState(false);
   useAnchoredPopover(anchor, panel);
   function selectSite() {
-    const origin = siteEntryOrigin(input.current?.value ?? "");
+    const origin = siteIdentityFrom(input.current?.value ?? "");
     if (!origin) {
       setInvalid(true);
       input.current?.focus();
@@ -59,7 +50,7 @@ export function SiteAddressEntry({ initialAddress = "", onSelect }: {
             aria-label={t("client.connect.siteAddress")} aria-invalid={invalid}
             aria-describedby={invalid ? `${id}-error` : undefined} onInput={() => setInvalid(false)}
             onBlur={event => {
-              const origin = siteEntryOrigin(event.currentTarget.value);
+              const origin = siteIdentityFrom(event.currentTarget.value);
               if (origin) event.currentTarget.value = origin;
             }}
             onKeyDown={event => {

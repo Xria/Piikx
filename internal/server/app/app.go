@@ -165,7 +165,7 @@ func New(options Options) (*Server, error) {
 		}
 	}
 	if options.Assets != nil {
-		server.frontend = staticHandler(options.Assets, http.HandlerFunc(notFoundJSON))
+		server.frontend = staticHandler(withSiteBase(options.Assets, configuration.PublicBaseURL.Path), http.HandlerFunc(notFoundJSON))
 	}
 	server.signalOptions = signal.Options{
 		Store:                     store,

@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -329,7 +330,7 @@ func orDefault(value, fallback int) int {
 func InviteURL(publicBaseURL *url.URL, roomID, viewerGrant string) string {
 	invite := *publicBaseURL
 	invite.Opaque = ""
-	invite.Path = "/r/" + roomID
+	invite.Path = strings.TrimSuffix(publicBaseURL.Path, "/") + "/r/" + roomID
 	invite.RawPath = ""
 	invite.ForceQuery = false
 	invite.RawQuery = ""

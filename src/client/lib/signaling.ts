@@ -17,6 +17,7 @@ import { debugEvent } from "./debug";
 import { RoomInteractionSession } from "./room-interactions";
 import { RoomVoiceSession } from "../room-voice/session";
 import { getSiteAccess } from "./api";
+import { sitePath } from "./site-path";
 
 type WithoutProtocolEnvelope<T> = T extends {
   type: string;
@@ -75,7 +76,7 @@ export function shouldReconnectSignaling(code: number): boolean {
 }
 
 function signalUrl(): string {
-  const url = new URL("/signal", window.location.href);
+  const url = new URL(sitePath("/signal"), window.location.href);
   url.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   return url.toString();
 }
