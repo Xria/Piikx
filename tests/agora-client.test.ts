@@ -301,16 +301,16 @@ describe("Agora session", () => {
     expect(onFailure).toHaveBeenCalledTimes(3);
   });
 
-  it("asks for the browser's H.264 High send profile only when the host publishes H.264", async () => {
+  it("asks Agora for H.264 High (64001f) only when a High-capable host publishes H.264", async () => {
     const options = { onRefreshRequired: vi.fn(), onFailure: vi.fn() };
     stubBrowserH264(
       "level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=640032",
       "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
-      "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032",
+      "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640033",
     );
     const host = mockSdk();
     await new AgoraSession("host", { ...options, loadSdk: host.loadSdk }).connect(h264Config);
-    expect(host.sdk.setParameter).toHaveBeenCalledExactlyOnceWith("H264_PROFILE_LEVEL_ID", "640032");
+    expect(host.sdk.setParameter).toHaveBeenCalledExactlyOnceWith("H264_PROFILE_LEVEL_ID", "64001f");
     expect(host.sdk.setParameter).toHaveBeenCalledBefore(host.sdk.createClient);
     for (const [role, config] of [["audience", h264Config], ["host", sfuConfig]] as const) {
       const other = mockSdk();
@@ -428,7 +428,7 @@ describe("Agora publisher", () => {
       requestedBitrate: 8_500_500, encodingMaxBitrate: 18_000_000, serverMaxKbps: 18_000,
       targetSendBitrate: 17_500_000, sendBitrate: 17_000_000, sendFrameRate: 59, captureFrameRate: 60, encodeDelay: 4,
       sendResolution: "1920x1080", codecType: "H264",
-      h264Profile: "640032", h264FirstProfile: "42001f", encodedTransform: false,
+      h264Profile: "64001f", h264FirstProfile: "42001f", encodedTransform: false,
       serverH264Profiles: null, serverVideoFeedbacks: null,
     });
     expect(recorded("webrtc", "stats")[0]!.details).toMatchObject({
@@ -471,7 +471,7 @@ describe("Agora publisher", () => {
     expect(await publisher.activate(stream(new Track("video")), profile)).toBe(true);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(debug.events.find(entry => entry.scope === "agora" && entry.event === "sender")?.details).toMatchObject({
-      h264Profile: "640033",
+      h264Profile: "64001f",
       serverH264Profiles: ["42001f", "42001f;pm=0", "640032", "unknown"],
       serverVideoFeedbacks: ["goog-remb", "nack", "nack pli", "transport-cc", "ccm fir"],
     });

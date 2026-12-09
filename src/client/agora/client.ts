@@ -62,24 +62,33 @@ export function agoraParameter(sdk: IAgoraRTC, key: string): unknown {
   }
 }
 
-// The browser's H.264 High send profile, as its own SDP spells it.
-function browserH264HighProfile(): string | null {
-  if (typeof RTCRtpSender === "undefined") return null;
+// Agora's Web SDK 4.24.10 matches H264_PROFILE_LEVEL_ID by exact string
+// equality against the gateway's recv codec list, which advertises High as
+// 64001f (with level-asymmetry-allowed=1) while Chromium reports 640032/640033.
+const AGORA_H264_HIGH_PROFILE = "64001f";
+
+function browserSupportsH264High(): boolean {
+  if (typeof RTCRtpSender === "undefined") return false;
   for (const codec of RTCRtpSender.getCapabilities("video")?.codecs ?? []) {
     const fmtp = codec.sdpFmtpLine ?? "";
-    const profile = /profile-level-id=(64[0-9a-f]{4})/i.exec(fmtp)?.[1];
-    if (codec.mimeType.toLowerCase() === "video/h264" && /packetization-mode=1/.test(fmtp) && profile) {
-      return profile.toLowerCase();
+    if (
+      codec.mimeType.toLowerCase() === "video/h264" &&
+      /packetization-mode=1/.test(fmtp) &&
+      /profile-level-id=64[0-9a-f]{4}/i.test(fmtp)
+    ) {
+      return true;
     }
   }
-  return null;
+  return false;
 }
 
-// Agora negotiates H.264 Baseline by default. The SDK picks this profile only
-// when Agora's servers list it, and otherwise keeps its default choice.
+// Agora negotiates H.264 Baseline by default. Request its gateway High entry
+// only when the browser advertises an H.264 High send profile; if a gateway
+// omits 64001f, the SDK falls back to its default choice.
 function preferH264High(sdk: IAgoraRTC): void {
-  const profile = browserH264HighProfile();
-  if (profile) (sdk as AgoraParameters).setParameter?.("H264_PROFILE_LEVEL_ID", profile);
+  if (browserSupportsH264High()) {
+    (sdk as AgoraParameters).setParameter?.("H264_PROFILE_LEVEL_ID", AGORA_H264_HIGH_PROFILE);
+  }
 }
 
 export function decodeAgoraSalt(base64: string): Uint8Array<ArrayBuffer> {
