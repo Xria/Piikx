@@ -8,7 +8,7 @@
 // Usage:
 //
 //	go run ./scripts/network-lab/ipv6-stun
-//	go run ./scripts/network-lab/ipv6-stun 240e:xxxx::1:3478 stun.l.google.com:19302
+//	go run ./scripts/network-lab/ipv6-stun "[240e:xxxx::1]:3478" stun.l.google.com:19302
 //
 // Expected on a working NAT6 or native-IPv6 host: a mapped global address per
 // local address, portPreserved=true, and line "== same socket" reporting one
@@ -29,8 +29,8 @@ import (
 )
 
 // Default destinations; arguments replace them, so a deployment's own STUN
-// endpoint can be checked with e.g. "go run ./scripts/network-lab/ipv6-stun
-// 240e:...:3478" or a hostname that answers AAAA.
+// endpoint can be checked with e.g. a bracketed address such as
+// "[240e:...:3478]" or a hostname that answers AAAA.
 var defaultServers = []string{
 	"stun.cloudflare.com:3478",
 	"stun.l.google.com:19302",
