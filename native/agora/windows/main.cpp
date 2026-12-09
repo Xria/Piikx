@@ -8,6 +8,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <system_error>
 #include <thread>
 
 namespace {
@@ -18,6 +20,21 @@ using namespace agora::rtc;
 int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Local debugging only: an existing absolute directory named by
+// PIIK_AGORA_SDK_LOG_DIR receives the SDK's own INFO log. Unset keeps the SDK silent.
+std::string SdkLogFile() {
+  std::wstring value(32768, L'\0');
+  const DWORD length = GetEnvironmentVariableW(L"PIIK_AGORA_SDK_LOG_DIR", value.data(),
+                                               static_cast<DWORD>(value.size()));
+  if (length == 0 || length >= value.size()) return {};
+  value.resize(length);
+  const std::filesystem::path directory(value);
+  std::error_code error;
+  if (!directory.is_absolute() || !std::filesystem::is_directory(directory, error)) return {};
+  const auto file = (directory / L"agorasdk.log").u8string();
+  return {reinterpret_cast<const char*>(file.data()), file.size()};
 }
 
 class Events final : public IRtcEngineEventHandler {
@@ -48,6 +65,28 @@ class Events final : public IRtcEngineEventHandler {
                       stats.lastmileDelay, stats.gatewayRtt});
   }
   void onError(int code, const char*) override { core->onError("sdk", code); }
+
+  // Publish-state evidence for the App log; the channel name stays here.
+  void onVideoPublishStateChanged(VIDEO_SOURCE_TYPE source, const char*, STREAM_PUBLISH_STATE oldState,
+                                  STREAM_PUBLISH_STATE newState, int elapseSinceLastState) override {
+    core->onDiagnostic("video-publish-state", {{"source", source}, {"oldState", oldState},
+                                               {"newState", newState}, {"elapsedMs", elapseSinceLastState}});
+  }
+  void onAudioPublishStateChanged(const char*, STREAM_PUBLISH_STATE oldState, STREAM_PUBLISH_STATE newState,
+                                  int elapseSinceLastState) override {
+    core->onDiagnostic("audio-publish-state", {{"oldState", oldState}, {"newState", newState},
+                                               {"elapsedMs", elapseSinceLastState}});
+  }
+  void onLocalVideoStateChanged(VIDEO_SOURCE_TYPE source, LOCAL_VIDEO_STREAM_STATE state,
+                                LOCAL_VIDEO_STREAM_REASON reason) override {
+    core->onDiagnostic("local-video-state", {{"source", source}, {"state", state}, {"reason", reason}});
+  }
+  void onFirstLocalVideoFramePublished(VIDEO_SOURCE_TYPE source, int elapsed) override {
+    core->onDiagnostic("first-local-video-frame-published", {{"source", source}, {"elapsedMs", elapsed}});
+  }
+  void onFirstLocalAudioFramePublished(int elapsed) override {
+    core->onDiagnostic("first-local-audio-frame-published", {{"elapsedMs", elapsed}});
+  }
 };
 
 class AgoraSdkBackend final : public AgoraBackend {
@@ -62,8 +101,12 @@ class AgoraSdkBackend final : public AgoraBackend {
     context.appId = config.appId.c_str();
     context.eventHandler = &events;
     context.channelProfile = agora::CHANNEL_PROFILE_LIVE_BROADCASTING;
-    context.logConfig.filePath = nullptr;
-    context.logConfig.level = agora::commons::LOG_LEVEL::LOG_LEVEL_NONE;
+    sdkLogFile_ = SdkLogFile();
+    context.logConfig.filePath = sdkLogFile_.empty() ? nullptr : sdkLogFile_.c_str();
+    context.logConfig.fileSizeInKB = 10240;
+    context.logConfig.level = sdkLogFile_.empty() ? agora::commons::LOG_LEVEL::LOG_LEVEL_NONE
+                                                  : agora::commons::LOG_LEVEL::LOG_LEVEL_INFO;
+    events.core->onDiagnostic("sdk-log", {{"enabled", sdkLogFile_.empty() ? 0 : 1}});
     context.autoRegisterAgoraExtensions = false;
     if (const int code = engine_->initialize(context)) return {code, "initialize"};
     if (const int code = engine_->enableVideo()) return {code, "enable-video"};
@@ -186,6 +229,7 @@ class AgoraSdkBackend final : public AgoraBackend {
   agora::media::IMediaEngine* media_ = nullptr;
   track_id_t audioTrack_ = kInvalidAudioTrack;
   bool joinRequested_ = false;
+  std::string sdkLogFile_;
 };
 
 struct Output {

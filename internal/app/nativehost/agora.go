@@ -13,6 +13,11 @@ import (
 	"github.com/TNTcraftHIM/Piik/internal/media/encoded"
 )
 
+// Agora starts an audience only at an IDR but does not reliably ask the helper
+// for one when an audience subscribes, while the native encoder emits one every
+// 60 s (2026-12-09 local repro). Keep an IDR within reach of every subscriber.
+var agoraKeyframeInterval = 2 * time.Second
+
 type AgoraPublicationConfig struct {
 	AppID, Channel, Token, EncryptionSecret, EncryptionSalt string
 	UID, MaxBitrate                                         uint32
@@ -55,6 +60,8 @@ type agoraPublication struct {
 	start         time.Time
 	cancel        context.CancelFunc
 	prepareDone   chan struct{}
+	closing       chan struct{}
+	closeOnce     sync.Once
 	consumer      *mediaedge.AgoraConsumer
 	unregisterPCM func()
 
@@ -94,7 +101,7 @@ func (session *Session) BeginAgoraPublication(ctx context.Context, generation, c
 	joinCtx, cancel := context.WithCancel(ctx)
 	stopCancel := context.AfterFunc(session.ctx, cancel)
 	p := &agoraPublication{session: session, key: key, start: time.Now(), cancel: cancel, prepareDone: make(chan struct{}),
-		paused: cfg.Paused, published: true}
+		closing: make(chan struct{}), paused: cfg.Paused, published: true}
 	if session.agoraPending == nil {
 		session.agoraPending = make(map[publicationKey]*agoraPublication)
 	}
@@ -168,6 +175,7 @@ func (session *Session) BeginAgoraPublication(ctx context.Context, generation, c
 		if !cfg.Paused {
 			consumer.RequestKeyFrame()
 		}
+		go p.repeatKeyframes(agoraKeyframeInterval)
 		if early.State != "" {
 			p.onState(early)
 		}
@@ -235,6 +243,9 @@ func (p *agoraPublication) handlers() nativeagora.Handlers {
 		},
 		OnError: func(err nativeagora.ErrorEvent) {
 			log.Debug("agora-publication", "event", "helper-error", "stage", err.Stage, "code", err.Code)
+		},
+		OnDiagnostic: func(event nativeagora.DiagnosticEvent) {
+			log.Debug("agora-publication", "event", "helper-diagnostic", "diagnostic", event)
 		},
 		OnStats: p.onStats,
 	}
@@ -430,7 +441,29 @@ func (session *Session) retireAgora() {
 	}
 }
 
+// The ticker ends with the publication; paused or withdrawn pictures need none.
+func (p *agoraPublication) repeatKeyframes(interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-p.closing:
+			return
+		case <-p.session.ctx.Done():
+			return
+		case <-ticker.C:
+			p.mu.Lock()
+			active := p.proc != nil && !p.paused && p.published
+			p.mu.Unlock()
+			if active {
+				p.consumer.RequestKeyFrame()
+			}
+		}
+	}
+}
+
 func (p *agoraPublication) close() {
+	p.closeOnce.Do(func() { close(p.closing) })
 	p.mu.Lock()
 	proc := p.proc
 	p.proc = nil

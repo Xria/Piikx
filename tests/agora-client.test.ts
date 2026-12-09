@@ -611,6 +611,65 @@ describe("Agora subscriber", () => {
     expect(events.send).toHaveBeenCalledOnce();
     await subscriber.disconnect();
   });
+
+  it("records publish, subscribe and first-picture evidence in Debug without uids until the picture is proven", async () => {
+    debug.enabled = true;
+    const mock = mockSdk();
+    const { client, publisher, remoteVideo, nextReceiver } = mock;
+    const events = subscriberEvents();
+    const subscriber = new AgoraSubscriber(events, mock);
+    expect(await subscriber.connect(sfuConfig)).toBe(true);
+    client.emit("user-joined", publisher);
+    expect(subscriber.activate()).toBe(true);
+    subscriber.armDecodedFrameProof();
+    client.emit("user-published", client.remoteUsers[1], "video");
+    await vi.advanceTimersByTimeAsync(4_000);
+    const recorded = (event: string) => debug.events.filter(entry => entry.scope === "agora" && entry.event === event);
+    expect(recorded("user-joined")[0]!.details).toEqual({ publisher: true, hasVideo: true, hasAudio: true });
+    expect(recorded("user-published")[0]!.details).toEqual({ kind: "video", publisher: false, hasVideo: true, hasAudio: true });
+    expect(recorded("subscriber-activated")[0]!.details).toEqual({
+      connectionState: "CONNECTED", remoteUsers: 2, publisher: true, hasVideo: true, hasAudio: true,
+    });
+    expect(recorded("subscribe-started").map(entry => entry.details)).toEqual([{ kind: "video" }, { kind: "audio" }]);
+    expect(recorded("subscribe-completed").map(entry => entry.details)).toEqual([{ kind: "video" }, { kind: "audio" }]);
+    expect(recorded("video-track")[0]!.details).toEqual({ video: true, receiver: true });
+    expect(recorded("first-frame-wait")).toHaveLength(2);
+    expect(recorded("first-frame-wait")[1]!.details).toMatchObject({
+      elapsedMs: 4_000, connectionState: "CONNECTED", publisher: true, hasVideo: true, videoSubscribed: true,
+      audioSubscribed: true, receiver: true, receiveBitrate: 8_000_000, decodeFrameRate: 55,
+      audioReceiveBitrate: 126_000, framesDecoded: 0, bytesReceived: 0,
+    });
+    remoteVideo.emit("transceiver-updated", { receiver: nextReceiver });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events.onFirstDecodedFrame).toHaveBeenCalledOnce();
+    expect(recorded("transceiver-updated")[0]!.details).toEqual({ receiver: true });
+    expect(recorded("first-frame-proven")[0]!.details).toEqual({ elapsedMs: 4_000 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(recorded("first-frame-wait")).toHaveLength(2);
+    expect(JSON.stringify(debug.events)).not.toMatch(/"uid"/);
+    await subscriber.disconnect();
+  });
+
+  it("bounds the first-picture samples and stops them on disconnect", async () => {
+    debug.enabled = true;
+    const mock = mockSdk();
+    const subscriber = new AgoraSubscriber(subscriberEvents(), mock);
+    expect(await subscriber.connect(sfuConfig)).toBe(true);
+    subscriber.activate();
+    subscriber.armDecodedFrameProof();
+    await vi.advanceTimersByTimeAsync(60_000);
+    const samples = () => debug.events.filter(entry => entry.event === "first-frame-wait").length;
+    expect(samples()).toBe(15);
+    const second = new AgoraSubscriber(subscriberEvents(), mockSdk());
+    expect(await second.connect(sfuConfig)).toBe(true);
+    second.activate();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(samples()).toBe(16);
+    await second.disconnect();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(samples()).toBe(16);
+    await subscriber.disconnect();
+  });
 });
 
 describe("Agora SFU routes", () => {

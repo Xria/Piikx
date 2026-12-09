@@ -3,13 +3,30 @@
 #include "protocol.h"
 
 #include <algorithm>
+#include <chrono>
+#include <initializer_list>
 #include <limits>
 #include <mutex>
 #include <optional>
+#include <utility>
 
 namespace piik::agora_publish {
 
 constexpr size_t kAudio10msBytes = 1920;
+
+// NAL unit types of an Annex B access unit, for the first-push diagnostic.
+inline std::string AnnexBNalTypes(const uint8_t* data, size_t size, size_t limit = 12) {
+  std::string types;
+  size_t count = 0;
+  for (size_t i = 0; i + 3 < size && count < limit; ++i) {
+    if (data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 1) continue;
+    if (!types.empty()) types += ',';
+    types += std::to_string(data[i + 3] & 0x1f);
+    ++count;
+    i += 2;
+  }
+  return types;
+}
 
 struct StartConfig {
   std::string appId, channel, token, encryptionSecret;
@@ -110,6 +127,7 @@ struct RtcSnapshot {
 class PublisherCore {
  public:
   using Emit = void (*)(Type, std::string_view, void*);
+  using DiagnosticField = std::pair<std::string_view, int64_t>;
 
   PublisherCore(AgoraBackend& backend, Emit emit, void* output)
       : backend_(backend), emit_(emit), output_(output) {}
@@ -228,6 +246,12 @@ class PublisherCore {
     if (!inactive()) rtc_ = stats;
   }
 
+  // Debug evidence for the App log: an event name and numbers only.
+  void onDiagnostic(std::string_view event, std::initializer_list<DiagnosticField> fields) {
+    std::lock_guard lock(mutex_);
+    if (!inactive()) diagnostic(event, fields);
+  }
+
   void tick(int64_t nowMs) {
     std::lock_guard lock(mutex_);
     if (inactive() || !joined_) return;
@@ -310,8 +334,18 @@ class PublisherCore {
         return;
       }
     }
+    const auto pushedAt = std::chrono::steady_clock::now();
     const int code = backend_.pushVideo(data, size, key, timestamp, width, height, fps);
+    const int64_t durationUs = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - pushedAt).count();
     std::lock_guard lock(mutex_);
+    if (!firstPushReported_ && !inactive()) {
+      firstPushReported_ = true;
+      diagnostic("first-video-push",
+                 {{"bytes", static_cast<int64_t>(size)}, {"keyFrame", key ? 1 : 0}, {"code", code},
+                  {"durationUs", durationUs}, {"width", width}, {"height", height}, {"fps", fps}},
+                 AnnexBNalTypes(data, size));
+    }
     if (code) {
       ++counts_.videoFailures;
     } else {
@@ -396,6 +430,15 @@ class PublisherCore {
     send(Type::State, json.finish());
   }
 
+  void diagnostic(std::string_view event, std::initializer_list<DiagnosticField> fields,
+                  std::string_view nalTypes = {}) {
+    JsonWriter json;
+    json.add("event", event);
+    for (const auto& [name, value] : fields) json.add(name, value);
+    if (!nalTypes.empty()) json.add("nalTypes", nalTypes);
+    send(Type::Diagnostic, json.finish());
+  }
+
   void send(Type type, std::string_view json) { emit_(type, json, output_); }
 
   AgoraBackend& backend_;
@@ -404,6 +447,7 @@ class PublisherCore {
   std::mutex mutex_;
   bool started_ = false, joined_ = false, failed_ = false, stopping_ = false;
   bool audio_ = false, paused_ = false, published_ = false, awaitingKeyframe_ = true;
+  bool firstPushReported_ = false;
   int connectionState_ = 0, connectionReason_ = 0;
   uint32_t width_ = 0, height_ = 0, targetBps_ = 0, lastTargetBps_ = 0;
   int64_t statsAt_ = 0;

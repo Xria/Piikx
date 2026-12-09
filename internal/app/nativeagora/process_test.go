@@ -238,6 +238,75 @@ func TestProcessUnexpectedEOF(t *testing.T) {
 	}
 }
 
+func TestProcessDiagnosticsAreEvidenceOnly(t *testing.T) {
+	states := make(chan StateEvent, 4)
+	diagnostics := make(chan DiagnosticEvent, 4)
+	process, err := startFake(t, testConfig(), Handlers{
+		OnState:      func(event StateEvent) { states <- event },
+		OnDiagnostic: func(event DiagnosticEvent) { diagnostics <- event },
+	}, func(r io.Reader, w io.Writer) error {
+		if _, err := readConfig(r); err != nil {
+			return err
+		}
+		for _, event := range []struct {
+			kind byte
+			json string
+		}{
+			{TypeState, `{"state":"joined","stage":"join"}`},
+			{TypeDiagnostic, `{"event":"video-publish-state","source":10,"oldState":2,"newState":3,"elapsedMs":40}`},
+			{TypeDiagnostic, `{"event":"video-publish-state","channel":"private-channel"}`},
+			{TypeDiagnostic, `{"event":"uid-8675309","code":1}`},
+			{TypeDiagnostic, `{"event":"first-video-push","bytes":125,"keyFrame":1,"code":0,"nalTypes":"7,8,x"}`},
+			{TypeDiagnostic, `{"event":"first-video-push","bytes":125,"keyFrame":1,"code":0,"durationUs":350,"nalTypes":"7,8,5"}`},
+		} {
+			if err := emitEvent(w, event.kind, event.json); err != nil {
+				return err
+			}
+		}
+		if stop, err := ReadFrame(r); err != nil || stop.Type != TypeStop {
+			return errors.New("expected stop")
+		}
+		if err := emitEvent(w, TypeDiagnostic, `{"event":"sdk-log","enabled":1}`); err != nil {
+			return err
+		}
+		return emitEvent(w, TypeState, `{"state":"stopped","stage":"stop"}`)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state := receive(t, states); state.State != "joined" {
+		t.Fatalf("state = %+v", state)
+	}
+	first, second := receive(t, diagnostics), receive(t, diagnostics)
+	if first.Event != "video-publish-state" || *first.Source != 10 || *first.NewState != 3 || first.Bytes != nil ||
+		second.Event != "first-video-push" || *second.DurationUs != 350 || second.NALTypes != "7,8,5" {
+		t.Fatalf("diagnostics = %+v, %+v", first, second)
+	}
+	if err := process.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if state := receive(t, states); state.State != "stopped" {
+		t.Fatalf("diagnostics changed the publication state: %+v", state)
+	}
+	select {
+	case extra := <-diagnostics:
+		t.Fatalf("unexpected diagnostic while stopping: %+v", extra)
+	default:
+	}
+}
+
+func TestDiagnosticLogValueKeepsSentFields(t *testing.T) {
+	code, key := int64(-2), int64(1)
+	value := DiagnosticEvent{Event: "first-video-push", Code: &code, KeyFrame: &key, NALTypes: "9,7,8,5"}.LogValue()
+	var fields []string
+	for _, attr := range value.Group() {
+		fields = append(fields, attr.String())
+	}
+	if got := strings.Join(fields, " "); got != "event=first-video-push keyFrame=1 code=-2 nalTypes=9,7,8,5" {
+		t.Fatalf("log value = %q", got)
+	}
+}
+
 func TestProcessJoinFailureSanitizesCredentials(t *testing.T) {
 	config := testConfig()
 	states := make(chan StateEvent, 2)
