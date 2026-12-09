@@ -34,7 +34,7 @@ export function AppConnectionButton({ onConnected }: AppConnectionProps) {
   useAnchoredPopover(trigger, help);
   const pending = useRef<ConnectionAttempt | null>(null);
   const healthCheck = useRef<AbortController | null>(null);
-  const automaticFailed = useRef(false);
+  const automaticSuppressed = useRef(false);
   const [automaticHint, setAutomaticHint] = useState(false);
   const [version, setVersion] = useState<string>();
   function rememberBuild(health: Partial<NativeHealth> | null) {
@@ -46,7 +46,7 @@ export function AppConnectionButton({ onConnected }: AppConnectionProps) {
   }, []);
   useEffect(() => {
     const refresh = async () => {
-      if (automaticFailed.current || pending.current || help.current?.matches(":popover-open") || !isClientActivated()) return;
+      if (automaticSuppressed.current || pending.current || help.current?.matches(":popover-open") || !isClientActivated()) return;
       healthCheck.current?.abort();
       const current = healthCheck.current = new AbortController();
       const native = await import("../../native/client");
@@ -138,7 +138,7 @@ export function AppConnectionButton({ onConnected }: AppConnectionProps) {
       if (!keepPage) attempt.popup?.close();
       if (pending.current === attempt) {
         pending.current = null;
-        automaticFailed.current = result !== "ready";
+        automaticSuppressed.current = result !== "ready" && result !== "unavailable";
         const failed = result === "unavailable" || result === "incompatible";
         setAutomaticHint(false);
         setState(attempt.automatic && failed ? "idle" : result);

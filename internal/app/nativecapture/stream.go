@@ -93,6 +93,7 @@ type VideoOptions struct {
 	Profile               VideoProfile
 	RestoreToken          string
 	OutputGroups          int
+	HideCursor            bool
 	ShowCaptureBorder     bool
 	PreferEncodingQuality bool
 	// SingleOutput encodes the original picture without half-size outputs. Each
@@ -353,6 +354,9 @@ func StartVideo(parent context.Context, executable string, options VideoOptions)
 	arguments, err := appendOutputArguments(arguments, outputs)
 	if err != nil {
 		return nil, err
+	}
+	if options.HideCursor {
+		arguments = append(arguments, "--hide-capture-cursor")
 	}
 	if options.PreferEncodingQuality {
 		arguments = append(arguments, "--prefer-encoding-quality")

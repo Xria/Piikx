@@ -78,10 +78,14 @@ func Run(ctx context.Context, options Options) (returnedErr error) {
 	var recorder *diagnostics.Recorder
 	var diagnosticsMu sync.Mutex
 	var restoreLogger func()
+	var recordNative func()
 	defer func() {
 		cancel()
 		diagnosticsMu.Lock()
 		defer diagnosticsMu.Unlock()
+		if recordNative != nil {
+			recordNative()
+		}
 		returnedErr = finishRun(options.console, recorder, restoreLogger, returnedErr)
 	}()
 	enableDiagnostics := func() error {
@@ -152,16 +156,61 @@ func Run(ctx context.Context, options Options) (returnedErr error) {
 			slog.Warn("Could not load the native P2P interface preference", diagnostics.Error(err))
 		}
 	}
-	nativeMedia := discoverNativeMedia(ctx, options.CaptureProcess, options.AgoraProcess)
-	nativeMedia.capabilities.UploadBitrateLimit = true
-	input, inputErr := remoteinput.New(ctx, nativeMedia.capture.RemoteInput)
-	if inputErr != nil {
-		slog.Warn("Remote control is unavailable", "reason", inputErr)
+	var nativeMedia nativeRuntime
+	var input *remoteinput.Manager
+	nativeReady := make(chan struct{})
+	go func() {
+		defer close(nativeReady)
+		nativeMedia = discoverNativeMedia(ctx, options.CaptureProcess, options.AgoraProcess)
+		if ctx.Err() != nil {
+			return
+		}
+		nativeMedia.capabilities.UploadBitrateLimit = true
+		var inputErr error
+		input, inputErr = remoteinput.New(ctx, nativeMedia.capture.RemoteInput)
+		if inputErr != nil {
+			slog.Warn("Remote control is unavailable", "reason", inputErr)
+		}
+		nativeMedia.capabilities.RemoteInput = input != nil
+		nativeMedia.capabilities.RemoteCoPlay = input != nil
+		nativeMedia.capabilities.RemoteStopShortcut = input.SupportsStopShortcut()
+		slog.Debug("piik-client", "event", "native-capabilities",
+			"video", nativeMedia.capabilities.Video, "processAudio", nativeMedia.capabilities.ProcessAudio,
+			"systemAudio", nativeMedia.capabilities.SystemAudio, "hardwareH264", nativeMedia.capabilities.HardwareH264,
+			"hardwareAV1", nativeMedia.capabilities.HardwareAV1,
+			"softwareVP8", nativeMedia.capabilities.SoftwareVP8, "agoraPublish", nativeMedia.capabilities.AgoraPublish,
+			diagnostics.Error(nativeMedia.discoveryErr))
+	}()
+	defer func() {
+		cancel()
+		<-nativeReady
+		input.Close()
+	}()
+	waitNative := func(wait context.Context) bool {
+		select {
+		case <-nativeReady:
+			return ctx.Err() == nil && wait.Err() == nil
+		case <-ctx.Done():
+			return false
+		case <-wait.Done():
+			return false
+		}
 	}
-	defer input.Close()
-	nativeMedia.capabilities.RemoteInput = input != nil
-	nativeMedia.capabilities.RemoteCoPlay = input != nil
-	nativeMedia.capabilities.RemoteStopShortcut = input.SupportsStopShortcut()
+	recordNative = func() {
+		if recorder == nil {
+			return
+		}
+		select {
+		case <-nativeReady:
+			recorder.Context("capture", nativeMedia.capture)
+			recorder.Binary("captureExecutable", nativeMedia.captureProcess)
+			if nativeMedia.capabilities.AgoraPublish {
+				recorder.Binary("agoraExecutable", nativeMedia.agoraProcess)
+			}
+			recorder.Context("remoteInput", input.Diagnostics())
+		default:
+		}
+	}
 	recordContext := func(selected Options, config appconfig.Config) {
 		if recorder == nil {
 			return
@@ -169,22 +218,12 @@ func Run(ctx context.Context, options Options) (returnedErr error) {
 		recorder.Context("configuration", map[string]any{"siteConfigured": config.Site != "", "local": selected.Local,
 			"link": selected.Link, "port": selected.Port, "lanAddress": selected.LANAddress,
 			"localAccessProtected": config.LocalAccessPassword != ""})
-		recorder.Context("capture", nativeMedia.capture)
-		recorder.Binary("captureExecutable", nativeMedia.captureProcess)
-		if nativeMedia.capabilities.AgoraPublish {
-			recorder.Binary("agoraExecutable", nativeMedia.agoraProcess)
-		}
 		options.console.send(consoleDebug{logPath: recorder.LogPath(), export: func() (string, error) {
-			snapshot := input.Diagnostics()
-			recorder.Context("remoteInput", snapshot)
+			diagnosticsMu.Lock()
+			defer diagnosticsMu.Unlock()
+			recordNative()
 			return recorder.Export()
 		}})
-		slog.Debug("piik-client", "event", "native-capabilities",
-			"video", nativeMedia.capabilities.Video, "processAudio", nativeMedia.capabilities.ProcessAudio,
-			"systemAudio", nativeMedia.capabilities.SystemAudio, "hardwareH264", nativeMedia.capabilities.HardwareH264,
-			"hardwareAV1", nativeMedia.capabilities.HardwareAV1,
-			"softwareVP8", nativeMedia.capabilities.SoftwareVP8, "agoraPublish", nativeMedia.capabilities.AgoraPublish,
-			diagnostics.Error(nativeMedia.discoveryErr))
 	}
 	recordContext(options, config)
 	qualityPreference, preferenceErr := appconfig.LoadQualityPreference(configPath)
@@ -192,9 +231,13 @@ func Run(ctx context.Context, options Options) (returnedErr error) {
 		slog.Debug("piik-client", "event", "quality-preference-load-failed", diagnostics.Error(preferenceErr))
 	}
 	control, err := loopback.Start(ctx, loopback.Options{
-		AllowedOrigins:    allowedOrigins(config.ApprovedSites(), options.Port),
-		NativeMedia:       nativeMedia.capabilities,
-		NewControl:        nativeMedia.controlFactory(input, options.peerInterface.Name),
+		AllowedOrigins: allowedOrigins(config.ApprovedSites(), options.Port),
+		NativeReady: func(wait context.Context) (loopback.NativeMediaCapabilities, func() loopback.ControlSession, bool) {
+			if !waitNative(wait) {
+				return loopback.NativeMediaCapabilities{}, nil, false
+			}
+			return nativeMedia.capabilities, nativeMedia.controlFactory(input, options.peerInterface.Name), true
+		},
 		Presentation:      options.console.setLanguage,
 		QualityPreference: qualityPreference,
 	})
@@ -760,6 +803,7 @@ func discoverNativeMedia(ctx context.Context, configuredPath, configuredAgoraPat
 			Video:                        summary.Video,
 			AgoraPublish:                 agoraPath != "",
 			DebugSnapshot:                summary.DebugSnapshot,
+			CaptureCursorControl:         summary.CaptureCursorControl,
 			CaptureBorderControl:         summary.CaptureBorderControl,
 			Microphone:                   summary.Microphone,
 			ShareVolume:                  true,

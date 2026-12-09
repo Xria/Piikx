@@ -149,20 +149,33 @@ func (engine *Engine) newLocalICESocket() (*iceSocket, error) {
 		allowedLocalIPs: make(map[netip.Addr]struct{}, len(addresses)),
 	}
 	logger := diagnostics.PionLoggerFactory().NewLogger("piik-ice")
-	newMux := func(conn net.PacketConn) *ice.UDPMuxDefault {
+	// Each mux owns its socket; a socket whose mux cannot start is closed here.
+	newMux := func(conn net.PacketConn) (*ice.UDPMuxDefault, error) {
+		mux, err := forwarding.NewUDPMux(ice.UDPMuxParams{Logger: logger, UDPConn: conn}, "")
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
 		addr, _ := netip.AddrFromSlice(conn.LocalAddr().(*net.UDPAddr).IP)
 		socket.allowedLocalIPs[addr.Unmap()] = struct{}{}
-		return forwarding.NewUDPMux(ice.UDPMuxParams{Logger: logger, UDPConn: conn})
+		return mux, nil
 	}
-	socket.mux = newMux(primary)
+	socket.mux, err = newMux(primary)
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("native media UDP mux: %w", err)
+	}
 	muxes := []ice.UDPMux{socket.mux}
 	for _, address := range addresses[1:] {
 		conn, err := engine.listenPacket("udp", address)
-		if err != nil {
-			slog.DebugContext(ctx, "piik-client", "event", "local-media-bind-failed", diagnostics.Error(err))
-			continue
+		if err == nil {
+			var mux *ice.UDPMuxDefault
+			if mux, err = newMux(conn); err == nil {
+				muxes = append(muxes, mux)
+				continue
+			}
 		}
-		muxes = append(muxes, newMux(conn))
+		slog.DebugContext(ctx, "piik-client", "event", "local-media-bind-failed", diagnostics.Error(err))
 	}
 	if len(muxes) > 1 {
 		socket.iceMux = ice.NewMultiUDPMuxDefault(muxes...)
@@ -178,15 +191,20 @@ func (engine *Engine) adoptICESocket(connection net.PacketConn, servers []webrtc
 		punchedPeer = prepared.remote
 		connection = prepared.PacketConn
 	}
+	mux, err := forwarding.NewUDPMux(ice.UDPMuxParams{
+		Logger: diagnostics.PionLoggerFactory().NewLogger("piik-ice"), UDPConn: connection,
+	}, "")
+	if err != nil {
+		_ = connection.Close()
+		return nil, fmt.Errorf("native media UDP mux: %w", err)
+	}
 	ctx, cancel := context.WithCancel(engine.ctx)
 	local := connection.LocalAddr().(*net.UDPAddr)
 	socket := &iceSocket{
 		engine: engine, scope: scope, ctx: ctx, cancel: cancel,
 		localPort:   local.Port,
 		punchedPeer: punchedPeer,
-		mux: forwarding.NewUDPMux(ice.UDPMuxParams{
-			Logger: diagnostics.PionLoggerFactory().NewLogger("piik-ice"), UDPConn: connection,
-		}),
+		mux:         mux,
 	}
 	if engine.portMapping && scope == peerSocket && len(stunServers(servers)) > 0 {
 		socket.portMapping = portmapping.Start(local.Port, local.IP)
