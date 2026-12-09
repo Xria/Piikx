@@ -6,6 +6,9 @@ English · [简体中文](./no-media-route.zh-CN.md)
 
 ## No media route available
 
+Use this page if you see “No media route available”, “Couldn’t connect a media route” or “Connected, but no video arrived”.
+“Connected, but no video arrived” means the connection works but the picture never reached you, so first ask the host to check their preview.
+
 Ask whether another viewer can see the picture. If someone can, go to [only my picture is missing](#i-get-no-picture-but-other-viewers-can-watch). If nobody can watch, ask the host to check their preview.
 
 If you joined over a LAN or virtual LAN, ask the Host to [allow Piik’s UDP media through their firewall](./troubleshooting.md#local-invitation-will-not-open). On Android, also [check the virtual LAN connection](./troubleshooting.md#android-cannot-open-a-virtual-lan-invitation).
