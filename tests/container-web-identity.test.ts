@@ -14,6 +14,14 @@ describe("container Web source identity", () => {
     expect(read.mock.calls.map(([asset]) => asset)).toEqual([main, shared]);
   });
 
+  it("reads the relative asset URLs of a base-relative build from the root", async () => {
+    const relative = `<script type="module" crossorigin src=".${main}"></script>
+<link rel="modulepreload" crossorigin href=".${shared}">`;
+    const read = vi.fn(async (asset: string) => asset === main ? `const revision="${revision}"` : "export{};");
+    await checkWebSourceIdentity(relative, revision, read);
+    expect(read.mock.calls.map(([asset]) => asset)).toEqual([main, shared]);
+  });
+
   it("rejects a different revision even when an unrelated asset has the expected one", async () => {
     const assets = new Map([[main, "export{};"], [shared, `const revision="${"b".repeat(40)}"`],
       ["/assets/orphan.js", `const revision="${revision}"`]]);

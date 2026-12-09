@@ -44,7 +44,7 @@ vi.mock("node:fs", async (original) => {
   return {
     ...fs,
     readFileSync: (...args: Parameters<typeof fs.readFileSync>) => String(args[0]).replaceAll("\\", "/").endsWith("/webassets/dist/index.html")
-      ? '<script src="/assets/index-fixture.js"></script>' : fs.readFileSync(...args),
+      ? '<base href="/"><script src="./assets/index-fixture.js"></script>' : fs.readFileSync(...args),
     existsSync: (path: Parameters<typeof fs.existsSync>[0]) => String(path).endsWith("index-fixture.js") || fs.existsSync(path),
     statSync: (path: Parameters<typeof fs.statSync>[0]) => {
       const stat = fs.statSync(path);

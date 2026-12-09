@@ -157,7 +157,8 @@ function validateArchiveEntries(entries, paths) {
 // build the binary embeds rather than from the archive.
 function mainAssetOf(distributionRoot) {
   const html = readFileSync(join(distributionRoot, "index.html"), "utf8");
-  const match = html.match(/<script[^>]+src="\/(assets\/index-[A-Za-z0-9_-]+\.js)"/);
+  // Vite's relative base writes ./assets/ URLs that resolve through <base>.
+  const match = html.match(/<script[^>]+src="\.?\/(assets\/index-[A-Za-z0-9_-]+\.js)"/);
   if (!match) fail("Built Web HTML has no unique main asset");
   if (!existsSync(join(distributionRoot, ...match[1].split("/")))) {
     fail("Built Web main asset is missing");
