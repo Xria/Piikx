@@ -1003,7 +1003,6 @@ export function HostPage({
           metrics,
           revision,
           publicationGeneration,
-          uploadBudgetLimited(),
         );
         if (evidence) {
           signalRef.current?.send(evidence);
@@ -2417,7 +2416,7 @@ export function HostPage({
     ) {
       return;
     }
-    const evidence = senderQualityEvidenceFromSnapshot(snapshot, revision, uploadBudgetLimited());
+    const evidence = senderQualityEvidenceFromSnapshot(snapshot, revision);
     if (evidence) {
       signalRef.current?.send(evidence);
     }
@@ -2610,11 +2609,6 @@ export function HostPage({
   function provisionalProfile(profile: QualitySettings): QualitySettings {
     const prepared = hostProvisionalChildRef.current?.preparedPeer;
     return prepared ? endpointProfile(prepared, profile) : profile;
-  }
-
-  function uploadBudgetLimited(): boolean {
-    const cap = uploadCap();
-    return cap !== null && cap < qualitySettingsRef.current.maxBitrate;
   }
 
   function syncUploadBudget(): Promise<void> {

@@ -13,7 +13,7 @@ const source = ts.createSourceFile("HostPage.tsx", readFileSync(
   new URL("../src/client/pages/HostPage.tsx", import.meta.url), "utf8",
 ), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const owners = new Set(["shareCarriesAudio", "hostUploadCounts", "uploadCap", "uploadCappedProfile", "endpointProfile",
-  "provisionalProfile", "uploadBudgetLimited", "syncUploadBudget", "changeUploadLimit"]);
+  "provisionalProfile", "syncUploadBudget", "changeUploadLimit"]);
 const functions: string[] = [];
 (function collect(node: ts.Node): void {
   if (ts.isFunctionDeclaration(node) && node.name && owners.delete(node.name.text)) functions.push(node.getText(source));

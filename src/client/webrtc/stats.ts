@@ -44,6 +44,9 @@ export interface StatsAccumulator {
   previousVideoJitterBufferDelay: number | null;
   previousVideoJitterBufferEmittedCount: number | null;
   previousQualityLimitationDurations: QualityLimitationDurations | null;
+  previousTargetBitrate: number | null;
+  /** The sender's configured video ceiling, set by its owner before each send sample. */
+  videoCeilingBitrate: number | null;
   audioMediaId: string | null;
   audioCodecId: string | null;
   audioSsrc: number | null;
@@ -71,6 +74,7 @@ export interface StatsMediaSelector {
 interface NativeSenderQualityPrevious {
   timestamp: number;
   durations: QualityLimitationDurations | null;
+  targetBitrate: number | null;
   framesEncoded: number | null;
   bytesSent: number | null;
 }
@@ -87,6 +91,7 @@ export function collectNativeSenderQualityFromReport(
   report: RTCStatsReport,
   trackIdentifier: string,
   accumulator: NativeSenderQualityAccumulator,
+  ceilingForRid: (rid: string | null) => number | null = () => null,
 ): Pick<
   ConnectionMetrics,
   | "sampleTimestampMs"
@@ -124,11 +129,18 @@ export function collectNativeSenderQualityFromReport(
       timestamp !== null && previous && timestamp > previous.timestamp
         ? timestamp - previous.timestamp
         : null;
+    const targetBitrate = numberValue(record, "targetBitrate");
+    const sentBitrate = previous && windowMs !== null && bytesSent !== null &&
+      previous.bytesSent !== null && bytesSent >= previous.bytesSent
+      ? ((bytesSent - previous.bytesSent) * 8) / (windowMs / 1_000)
+      : null;
     const state = nativeEdgeQualityState(
       reason,
       durations,
       previous?.durations ?? null,
       windowMs !== null,
+      senderAllocation(targetBitrate, previous?.targetBitrate ?? null,
+        ceilingForRid(stringValue(record, "rid")), sentBitrate),
     );
     const intervalFramesEncoded =
       previous &&
@@ -149,6 +161,7 @@ export function collectNativeSenderQualityFromReport(
       accumulator.previousByStatsId.set(record.id, {
         timestamp,
         durations,
+        targetBitrate,
         framesEncoded,
         bytesSent,
       });
@@ -192,7 +205,7 @@ export function collectNativeSenderQualityFromReport(
     sampleTimestampMs: Math.min(...samples.map((sample) => sample.timestamp!)),
     nativeEdgeQualityState: degraded.length > 0 ? "degraded" : "healthy",
     qualityLimitationReason:
-      degraded.some((sample) => sample.reason === "bandwidth")
+      degraded.some((sample) => sample.reason !== "cpu")
         ? "bandwidth"
         : degraded.length > 0
           ? "cpu"
@@ -256,6 +269,8 @@ export function createStatsAccumulator(): StatsAccumulator {
     previousVideoJitterBufferDelay: null,
     previousVideoJitterBufferEmittedCount: null,
     previousQualityLimitationDurations: null,
+    previousTargetBitrate: null,
+    videoCeilingBitrate: null,
     audioMediaId: null,
     audioCodecId: null,
     audioSsrc: null,
@@ -373,11 +388,34 @@ function qualityLimitationDurationsValue(
   return result;
 }
 
+interface SenderAllocation {
+  target: number;
+  previousTarget: number | null;
+  ceiling: number;
+  sent: number;
+}
+
+function senderAllocation(target: number | null, previousTarget: number | null,
+  ceiling: number | null, sent: number | null): SenderAllocation | null {
+  return target !== null && target > 0 && ceiling !== null && ceiling > 0 && sent !== null
+    ? { target, previousTarget, ceiling, sent } : null;
+}
+
+// Browser bandwidth limitation follows the native edge rule: the connection's
+// allocation stays below the configured video ceiling while the encoder uses it.
+// The tolerances absorb packetization rounding, application-limited (static)
+// content and the estimator's ramp from its low start, which a native edge
+// never has because it starts at the profile ceiling.
+const SENDER_CEILING_REACHED = 0.9;
+const SENDER_ALLOCATION_USED = 0.75;
+const SENDER_ALLOCATION_RISING = 1.1;
+
 function nativeEdgeQualityState(
   reason: string | null,
   current: QualityLimitationDurations | null,
   previous: QualityLimitationDurations | null,
   hasInterval: boolean,
+  allocation: SenderAllocation | null = null,
 ): ConnectionMetrics["nativeEdgeQualityState"] {
   if (!hasInterval || !current || !previous) {
     return "unknown";
@@ -390,6 +428,27 @@ function nativeEdgeQualityState(
     deltas[key] = current[key] - previous[key];
   }
   if (
+    reason === "cpu" &&
+    deltas.cpu > 0 &&
+    deltas.none === 0 &&
+    deltas.other === 0 &&
+    deltas.bandwidth === 0
+  ) {
+    return "degraded";
+  }
+  if (allocation) {
+    // The encoder's own adaptation reason no longer decides bandwidth: under
+    // maintain-resolution it lowers only bitrate and keeps reporting "none".
+    if (deltas.cpu > 0 || deltas.other > 0) return "unknown";
+    const { target, previousTarget, ceiling, sent } = allocation;
+    if (target >= ceiling * SENDER_CEILING_REACHED || sent < target * SENDER_ALLOCATION_USED) {
+      return "healthy";
+    }
+    return previousTarget !== null && target > previousTarget * SENDER_ALLOCATION_RISING
+      ? "unknown"
+      : "degraded";
+  }
+  if (
     reason === "none" &&
     deltas.none > 0 &&
     deltas.bandwidth === 0 &&
@@ -399,11 +458,11 @@ function nativeEdgeQualityState(
     return "healthy";
   }
   if (
-    (reason === "bandwidth" || reason === "cpu") &&
-    deltas[reason] > 0 &&
+    reason === "bandwidth" &&
+    deltas.bandwidth > 0 &&
     deltas.none === 0 &&
     deltas.other === 0 &&
-    deltas[reason === "bandwidth" ? "cpu" : "bandwidth"] === 0
+    deltas.cpu === 0
   ) {
     return "degraded";
   }
@@ -927,11 +986,14 @@ export function collectConnectionMetricsFromReport(
           previous.previousVideoJitterBufferEmittedCount,
         )
       : null;
+  const targetBitrate = direction === "send" ? numberValue(media, "targetBitrate") : null;
   const currentNativeEdgeQualityState = nativeEdgeQualityState(
     qualityLimitationReason,
     qualityLimitationDurations,
     previous.previousQualityLimitationDurations,
     sampleWindowMs !== null,
+    senderAllocation(targetBitrate, previous.previousTargetBitrate, previous.videoCeilingBitrate,
+      bitrateKbps !== null ? bitrateKbps * 1_000 : null),
   );
   previous.mediaId = mediaId;
   previous.codecId = codecId;
@@ -958,6 +1020,7 @@ export function collectConnectionMetricsFromReport(
   previous.previousVideoJitterBufferEmittedCount =
     videoJitterBufferEmittedCount;
   previous.previousQualityLimitationDurations = qualityLimitationDurations;
+  previous.previousTargetBitrate = targetBitrate;
 
   const linkedCodec = linkedMediaCodec(report, media, transport, "video");
   const codecEvidence = deriveCodecEvidence(linkedCodec);

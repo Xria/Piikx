@@ -51,6 +51,14 @@ export function noRegression(output: Observation, width: number | null, height: 
     Math.round(output.fps) >= Math.round(Math.min(fps, profile.maxFramerate));
 }
 
+// A member is limited when its own connection cannot carry its ceiling or the
+// shared encoder is limited; the encoder's own stats never see that connection.
+function memberQualityState(transport: ConnectionMetrics, encoder: ConnectionMetrics): ConnectionMetrics["nativeEdgeQualityState"] {
+  if (encoder === EMPTY_METRICS || encoder.nativeEdgeQualityState === "unknown") return "unknown";
+  if (transport.nativeEdgeQualityState === "degraded" || encoder.nativeEdgeQualityState === "degraded") return "degraded";
+  return transport.nativeEdgeQualityState === "healthy" ? "healthy" : "unknown";
+}
+
 /** The caller proves membership and owns both sampling histories. */
 export function projectEncodingMetrics(transport: ConnectionMetrics, encoder: ConnectionMetrics,
   sample: Output | undefined, previous: Output | undefined, qualityEligible: boolean): ConnectionMetrics {
@@ -69,6 +77,6 @@ export function projectEncodingMetrics(transport: ConnectionMetrics, encoder: Co
     encoderImplementation: encoder.encoderImplementation, powerEfficientEncoder: encoder.powerEfficientEncoder,
     intervalFramesEncoded: null, intervalEncodeTimeMs: null, intervalFramesSent: frames,
     intervalEncodeMs: encoder.intervalEncodeMs, qualityLimitationReason: quality.qualityLimitationReason,
-    nativeEdgeQualityState: quality.nativeEdgeQualityState,
+    nativeEdgeQualityState: memberQualityState(transport, quality),
   };
 }

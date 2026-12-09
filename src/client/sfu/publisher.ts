@@ -611,10 +611,12 @@ export class SfuPublisher {
         return;
       debugRtcStats(peer.pc, report);
       debugSenderInput(video, { event: "sfu-sample" });
+      const ceilings = sender.getParameters().encodings;
       const native = collectNativeSenderQualityFromReport(
         report,
         video.id,
         nativeStats,
+        (rid) => ceilings.find((encoding) => (encoding.rid ?? null) === rid || ceilings.length === 1)?.maxBitrate ?? null,
       );
       const connection = collectConnectionMetricsFromReport(
         report,

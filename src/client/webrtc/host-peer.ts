@@ -842,6 +842,8 @@ export class HostPeer {
     }
     this.statsInFlight = true;
     const statsAccumulator = this.statsAccumulator;
+    const ceiling = this.snapshot.senderParameters;
+    statsAccumulator.videoCeilingBitrate = ceiling?.applied.maxBitrate ?? ceiling?.requested.maxBitrate ?? null;
     try {
       const metricsPromise = this.waitForOperation(() => collectConnectionMetrics(
         this.connection,

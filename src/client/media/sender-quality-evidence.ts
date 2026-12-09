@@ -58,7 +58,6 @@ function emitUnknownOnce(identities: Set<string>, identity: string): boolean {
 
 function nativeQualityState(
   metrics: ConnectionMetrics,
-  browserUploadLimited: boolean,
 ): "unknown" | "healthy" | "degraded" {
   const frames = metrics.intervalFramesEncoded ?? metrics.intervalFramesSent;
   if (
@@ -75,10 +74,6 @@ function nativeQualityState(
   }
   const reason = metrics.qualityLimitationReason;
   if (reason !== "none" && reason !== "bandwidth" && reason !== "cpu") {
-    return "unknown";
-  }
-  // Browser stats conflate adaptation to the configured sender ceiling with network pressure.
-  if (browserUploadLimited && reason === "bandwidth" && metrics.nativeEdgeQualityState === "degraded") {
     return "unknown";
   }
   return metrics.nativeEdgeQualityState;
@@ -103,13 +98,12 @@ function senderDiagnostics(metrics: ConnectionMetrics, state: "unknown" | "healt
 export function senderQualityEvidenceFromSnapshot(
   snapshot: PeerSnapshot,
   routeRevision: number,
-  browserUploadLimited = false,
 ): Extract<ClientMessage, { type: "sender-quality-evidence" }> | null {
   if (snapshot.connectionState === "failed" || snapshot.connectionState === "closed") {
     retireSenderQualityEvidence(snapshot.connectionId);
     return null;
   }
-  const evidence = nativeQualityState(snapshot.metrics, browserUploadLimited);
+  const evidence = nativeQualityState(snapshot.metrics);
   const rawSampleTimestampMs = snapshot.metrics.sampleTimestampMs;
   const hasIdentity =
     snapshot.metrics.rtpStatsId !== null &&
@@ -166,9 +160,8 @@ export function sfuPublisherQualityEvidenceFromMetrics(
   metrics: ConnectionMetrics,
   routeRevision: number,
   publicationGeneration: string,
-  browserUploadLimited = false,
 ): Extract<ClientMessage, { type: "sfu-publisher-quality-evidence" }> | null {
-  const evidence = nativeQualityState(metrics, browserUploadLimited);
+  const evidence = nativeQualityState(metrics);
   const rawSampleTimestampMs = metrics.sampleTimestampMs;
   const state = ownsCurrentEvidenceGeneration(
     publicationGenerations,

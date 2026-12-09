@@ -303,9 +303,15 @@ failure, pause, identity, departure, capacity, or SFU-resource work needs that
 operation. With the gate disabled, quality evidence remains observation-only.
 
 Each exact sender has one native observation: `unknown`, `clear`, or `limited`.
-The wire retains `healthy` and `degraded` as the internal categorical names, but
-they mean only one complete same-identity `qualityLimitationReason` delta in
-`none`, or one in `bandwidth`/`cpu`. This observation can trigger one bounded
+The wire retains `healthy` and `degraded` as the internal categorical names.
+Private branch: Browser and App senders share one bandwidth meaning. A sender is
+limited when its congestion-controlled allocation stays below its configured
+video ceiling while the encoder uses that allocation, or when one complete
+same-identity `qualityLimitationReason` delta is entirely `cpu`. A Browser
+allocation still rising from the estimator's low start is unknown, and content
+using well under its allocation is clear. Without a readable ceiling or
+allocation, a Browser delta entirely in `none` is clear and one entirely in
+`bandwidth` is limited. This observation can trigger one bounded
 experiment; it does not locate the physical bottleneck or prove end-to-end
 quality. `other`, missing, reset, hidden, or stale evidence is unknown. SFU
 publication and subscription state remains owned by LiveKit plus the exact
