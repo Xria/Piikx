@@ -94,6 +94,8 @@ interface ViewerSfuRouteEvents {
     state: "connected" | "reconnecting",
     revision: number,
   ) => void;
+  /** A prepared relay subscription connected; its first frame is still unproved. */
+  onSfuCandidateConnected?: (revision: number) => void;
   onSfuFailure?: (failure: "VIDEO_REJECTED" | null, revision: number) => void;
   send: (message: ClientMessage) => boolean;
   createSubscriber?: (
@@ -513,6 +515,7 @@ export class ViewerSfuRoute {
         if (this.active === slot && !slot.failed) {
           this.events.onSfuState?.(state, slot.revision);
         } else if (this.pending === slot && !slot.failed && state === "connected") {
+          this.events.onSfuCandidateConnected?.(slot.revision);
           this.sendPendingReady(slot);
           void this.queueTransition(() => this.promotePendingSfu(slot));
         }

@@ -5,8 +5,10 @@ import {
   deriveViewerPresentation,
   reduceViewerPresentation,
   viewerFailureFromServerCode,
+  type ViewerMessageKey,
   type ViewerPresentationAction,
   type ViewerPresentationState,
+  type ViewerStage,
 } from "../src/client/media/viewer-presentation.ts";
 
 function apply(
@@ -962,6 +964,110 @@ describe("Viewer presentation reducer", () => {
       stage: "playing",
       messageKey: "viewer.msg.playing",
       overlay: "none",
+    });
+  });
+});
+
+describe("Viewer waiting copy", () => {
+  const online: ViewerPresentationAction[] = [
+    { type: "access", access: "ready" },
+    { type: "signal", signal: "connected" },
+    { type: "host", host: "online" },
+  ];
+  const prepare = (
+    revision: number,
+    kind: "p2p" | "sfu",
+    via?: "host" | "viewer",
+  ): ViewerPresentationAction => ({ type: "route", revision, phase: "prepare", kind, via });
+  const unassigned = (revision: number): ViewerPresentationAction =>
+    ({ type: "route", revision, phase: "active", kind: "none" });
+  const failed = (revision: number): ViewerPresentationAction =>
+    ({ type: "route-status", revision, state: "failed" });
+  const connected = (revision: number): ViewerPresentationAction =>
+    ({ type: "candidate-connected", revision });
+  const agora = (revision: number): ViewerPresentationAction =>
+    ({ type: "route-carrier", revision, carrier: "agora" });
+  const copy = (state: ViewerPresentationState) => {
+    const { stage, messageKey } = deriveViewerPresentation(state);
+    return { stage, messageKey };
+  };
+
+  const cases: [string, ViewerPresentationAction[], ViewerStage, ViewerMessageKey][] = [
+    ["an unknown P2P upstream", [prepare(1, "p2p")], "preparing-p2p", "viewer.msg.preparingP2p"],
+    ["the Host as P2P upstream", [prepare(1, "p2p", "host")], "preparing-p2p", "viewer.msg.preparingP2pHost"],
+    ["another Viewer relaying", [prepare(1, "p2p", "viewer")], "preparing-p2p", "viewer.msg.preparingRelay"],
+    ["the server relay", [prepare(1, "sfu")], "preparing-sfu", "viewer.msg.preparingSfu"],
+    ["the Agora relay", [prepare(1, "sfu"), agora(1)], "preparing-sfu", "viewer.msg.preparingAgora"],
+    ["a connected P2P candidate", [prepare(1, "p2p", "viewer"), connected(1)], "preparing-p2p", "viewer.msg.receiving"],
+    ["a connected relay candidate", [prepare(1, "sfu"), agora(1), connected(1)], "preparing-sfu", "viewer.msg.receiving"],
+    ["full server relay admission", [{ type: "route-status", revision: 1, state: "waiting" }], "waiting-sfu", "viewer.msg.waitingSfu"],
+    ["no upstream yet", [], "allocating", "viewer.msg.allocating"],
+    ["an uncommitted candidate", [prepare(1, "p2p", "viewer"), unassigned(2)], "allocating", "viewer.msg.reallocating"],
+    ["exhaustion without an attempt", [failed(1)], "route-failed", "viewer.msg.routeFailed"],
+    ["exhaustion after an unconnected attempt", [prepare(1, "p2p", "host"), unassigned(2), failed(2)], "route-failed", "viewer.msg.routeFailedConnect"],
+    ["exhaustion after a connected attempt", [prepare(1, "sfu"), connected(1), unassigned(2), failed(2)], "route-failed", "viewer.msg.routeFailedNoFrame"],
+  ];
+  it.each(cases)("names %s", (_name, actions, stage, messageKey) => {
+    const presentation = deriveViewerPresentation(apply(...online, ...actions));
+    expect(presentation).toMatchObject({ stage, messageKey });
+    expect(presentation.failureCode).toBe(stage === "route-failed" ? "ROUTE_EXHAUSTED" : null);
+  });
+
+  it("ignores relay facts for another candidate and repeated connection facts", () => {
+    const relay = apply(...online, prepare(3, "sfu"));
+    expect(reduceViewerPresentation(relay, agora(2))).toBe(relay);
+    expect(reduceViewerPresentation(relay, connected(4))).toBe(relay);
+    const ready = reduceViewerPresentation(relay, connected(3));
+    expect(reduceViewerPresentation(ready, connected(3))).toBe(ready);
+    const direct = apply(...online, prepare(3, "p2p", "host"));
+    expect(reduceViewerPresentation(direct, agora(3))).toBe(direct);
+  });
+
+  it("keeps candidate facts when the same revision commits", () => {
+    const committed = apply(...online, prepare(7, "p2p"),
+      { type: "route", revision: 7, phase: "active", kind: "p2p", via: "host" });
+    expect(copy(committed)).toEqual({ stage: "preparing-p2p", messageKey: "viewer.msg.preparingP2pHost" });
+    expect(copy(applyFrom(committed, connected(7),
+      { type: "route", revision: 7, phase: "active", kind: "p2p", via: "host" })).messageKey)
+      .toBe("viewer.msg.receiving");
+  });
+
+  it("keeps the last attempt across unassigned updates until a new candidate replaces it", () => {
+    let state = apply(...online, prepare(1, "sfu"), agora(1), connected(1),
+      unassigned(2), unassigned(3), failed(3), unassigned(4));
+    expect(copy(state)).toEqual({ stage: "route-failed", messageKey: "viewer.msg.routeFailedNoFrame" });
+    state = applyFrom(state, prepare(5, "p2p", "viewer"));
+    expect(copy(state)).toEqual({ stage: "preparing-p2p", messageKey: "viewer.msg.preparingRelay" });
+    state = applyFrom(state, unassigned(6), failed(6));
+    expect(copy(state)).toEqual({ stage: "route-failed", messageKey: "viewer.msg.routeFailedConnect" });
+  });
+
+  const resets: [string, ViewerPresentationAction[]][] = [
+    ["a presented frame", [prepare(1, "p2p", "viewer"),
+      { type: "route", revision: 1, phase: "active", kind: "p2p" },
+      { type: "media-bound", generation: 1, revision: 1 },
+      { type: "frame-presented", generation: 1, proofEpoch: 0, revision: 1 },
+      { type: "media-cleared" }, unassigned(2)]],
+    ["a sharing stop", [prepare(1, "p2p", "viewer"), unassigned(2),
+      { type: "sharing-stopped" }, { type: "host", host: "online" }]],
+    ["an offline Host", [prepare(1, "p2p", "viewer"), unassigned(2),
+      { type: "host", host: "offline" }, { type: "host", host: "online" }]],
+    ["an authoritative unassigned snapshot", [prepare(1, "p2p", "viewer"), unassigned(2),
+      { type: "route", revision: 1, phase: "active", kind: "none", authoritative: true }]],
+  ];
+  it.each(resets)("forgets the last attempt after %s", (_name, actions) => {
+    const state = apply(...online, ...actions);
+    expect(state.attempt).toBeNull();
+    expect(copy(state)).toEqual({ stage: "allocating", messageKey: "viewer.msg.allocating" });
+  });
+
+  it("explains the production Agora relay that connected without a picture", () => {
+    const waiting = apply(...online, prepare(5, "sfu"), agora(5), connected(5));
+    expect(copy(waiting)).toEqual({ stage: "preparing-sfu", messageKey: "viewer.msg.receiving" });
+    expect(deriveViewerPresentation(applyFrom(waiting, unassigned(6), failed(6)))).toMatchObject({
+      stage: "route-failed",
+      messageKey: "viewer.msg.routeFailedNoFrame",
+      failureCode: "ROUTE_EXHAUSTED",
     });
   });
 });

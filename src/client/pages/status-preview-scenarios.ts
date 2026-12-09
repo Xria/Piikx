@@ -76,16 +76,38 @@ export const STATUS_SCENARIOS: readonly StatusScenario[] = [
     ...playing, { type: "host", host: "offline" },
   ]),
   scenario("joining", "正在加入房间", "尚未完成准入；不能把 WebSocket 连通当成视频已播放。", []),
-  scenario("preparing-p2p", "首次 P2P 连接", "已经准入，正在建立直连；等待首个有效画面。", [
+  scenario("preparing-p2p", "首次 P2P 连接", "已经准入，正在建立 P2P；尚不知道上游是房主还是其他观众。", [
     ...ready, { type: "route", revision: 1, phase: "prepare", kind: "p2p" },
+  ]),
+  scenario("preparing-p2p-host", "与房主建立 P2P", "服务器把房主分配为上游；正在建立直连。", [
+    ...ready, { type: "route", revision: 1, phase: "prepare", kind: "p2p", via: "host" },
+  ]),
+  scenario("preparing-relay", "经其他观众转发", "服务器把另一位观众分配为上游；正在与这位观众建立 P2P。", [
+    ...ready, { type: "route", revision: 1, phase: "prepare", kind: "p2p", via: "viewer" },
   ]),
   scenario("preparing-sfu", "首次 SFU 连接", "正在建立服务器媒体线路；与直连使用同一播放证明。", [
     ...ready, { type: "route", revision: 1, phase: "prepare", kind: "sfu" },
   ]),
-  scenario("waiting-sfu", "等待 SFU 线路", "服务端分配尚未完成；显示等待，不显示断线。", [
+  scenario("preparing-agora", "连接声网转发", "sfu-config 带声网配置；正在加入声网频道。", [
+    ...ready,
+    { type: "route", revision: 1, phase: "prepare", kind: "sfu" },
+    { type: "route-carrier", revision: 1, carrier: "agora" },
+  ]),
+  scenario("candidate-connected", "候选已连通，等待首帧", "候选连接已连通，还没有解码出首帧；不当作正在播放。", [
+    ...ready,
+    { type: "route", revision: 1, phase: "prepare", kind: "sfu" },
+    { type: "route-carrier", revision: 1, carrier: "agora" },
+    { type: "candidate-connected", revision: 1 },
+  ]),
+  scenario("waiting-sfu", "排队等服务器中转", "服务器中转名额已满（sfu-admission）；排队等候，不显示断线。", [
     ...ready, { type: "route-status", revision: 1, state: "waiting" },
   ]),
   scenario("allocating", "正在分配线路", "房主在线，但还没有确定的媒体上游。", ready),
+  scenario("reallocating", "换一条线路", "上一条候选没有提交，服务器正在重新分配；不说成失败。", [
+    ...ready,
+    { type: "route", revision: 1, phase: "prepare", kind: "p2p", via: "viewer" },
+    { type: "route", revision: 2, phase: "active", kind: "none" },
+  ]),
   scenario("receiving", "已连接，等待首帧", "连接就绪还不够；解码并呈现首帧以后才进入观看。", receiving),
   scenario("needs-play", "需要点击播放", "浏览器阻止了自动播放；画面上的按钮是真正可操作的。", [
     ...receiving, { type: "autoplay-blocked", generation: 1, revision: 1 },
@@ -100,6 +122,20 @@ export const STATUS_SCENARIOS: readonly StatusScenario[] = [
   ]),
   scenario("initial-route-failed", "首次媒体连接失败", "仍连着房间，但首次媒体连接未建立。", [
     ...ready, { type: "route-status", revision: 1, state: "failed" },
+  ]),
+  scenario("route-failed-connect", "线路没有打通", "最后一次尝试没能连通，服务器已没有其他候选。", [
+    ...ready,
+    { type: "route", revision: 1, phase: "prepare", kind: "p2p", via: "host" },
+    { type: "route", revision: 2, phase: "active", kind: "none" },
+    { type: "route-status", revision: 2, state: "failed" },
+  ]),
+  scenario("route-failed-no-frame", "连上但没有画面", "最后一次尝试已连通却没有画面，服务器已没有其他候选。", [
+    ...ready,
+    { type: "route", revision: 1, phase: "prepare", kind: "sfu" },
+    { type: "route-carrier", revision: 1, carrier: "agora" },
+    { type: "candidate-connected", revision: 1 },
+    { type: "route", revision: 2, phase: "active", kind: "none" },
+    { type: "route-status", revision: 2, state: "failed" },
   ]),
   scenario("route-failed", "媒体线路已失败", "权威线路失败；最后画面只是留存，不冒充正在播放。", [
     ...playing, { type: "route-status", revision: 1, state: "failed" },

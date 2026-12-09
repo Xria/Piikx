@@ -175,6 +175,24 @@ function receiveMetrics(
 }
 
 describe("minimal route transition contracts", () => {
+  it("reports a prepared relay subscription's connection before its first frame", async () => {
+    const onSfuCandidateConnected = vi.fn();
+    let subscriber!: ReturnType<typeof createFakeSubscriber>;
+    const route = new ViewerSfuRoute("viewer_12345678", {
+      activatePeer: () => false, onSfuStream: vi.fn(), onSfuCandidateConnected,
+      send: () => true,
+      createSubscriber: events => (subscriber = createFakeSubscriber(events, [], "pending")),
+    });
+    const config = sfuConfig(4);
+    route.accept({ revision: 4, phase: "prepare", assignment: viewerSfuAssignment(),
+      candidate: candidate(4, "viewer_12345678", "sfu", config.connectionId) });
+    await route.acceptConfig(config);
+    expect(onSfuCandidateConnected).not.toHaveBeenCalled();
+    subscriber.events.onState("connected");
+    expect(onSfuCandidateConnected).toHaveBeenCalledExactlyOnceWith(4);
+    await route.disconnect();
+  });
+
   it.each(["connected", "failed", "superseded"] as const)("retains the old media while a committed Peer waits, then handles %s", async outcome => {
     const messages: ClientMessage[] = [];
     let status: "disconnected" | "connected" | "failed" = "disconnected";

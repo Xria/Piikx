@@ -111,6 +111,7 @@ import {
   type ViewerFailureCode,
   type ViewerPresentationAction,
   type ViewerRouteKind,
+  type ViewerRouteVia,
 } from "../media/viewer-presentation";
 import { mediaElementPlaybackFailed, nextViewerMediaBinding, playbackFailure, prepareViewerPlayback, type RemoteMediaBinding } from "../media/viewer-playback";
 import { observeCompositedVideoFrame } from "../media/video-frame-proof";
@@ -319,6 +320,8 @@ export function ViewerPage({
   }, [signalStatus]);
   const presentationStateRef = useRef(presentationState);
   presentationStateRef.current = presentationState;
+  // Latest room snapshot, read when a route names its upstream peer.
+  const routePresenceRef = useRef<readonly ParticipantPresenceEntry[]>([]);
   function dispatchPresentation(action: ViewerPresentationAction): void {
     presentationStateRef.current = reduceViewerPresentation(
       presentationStateRef.current,
@@ -503,6 +506,7 @@ export function ViewerPage({
       revision,
       phase,
       kind: routeKindFromAssignment(upstream),
+      via: routeViaFromPresence(upstream, routePresenceRef.current),
       authoritative,
     });
   }
@@ -1102,6 +1106,7 @@ export function ViewerPage({
         probe.snapshot?.connectionState === "connected" &&
         probe.snapshot.connectionId === probe.candidateConnectionId
       ) {
+        dispatchPresentation({ type: "candidate-connected", revision: probe.revision });
         probe.connectedSent = signal.send({
           type: "route-transport-connected",
           revision: probe.revision,
@@ -1283,6 +1288,11 @@ export function ViewerPage({
         onSfuFailure: (failure, revision) => {
           if (active && viewerSfuRoute === route) {
             dispatchPresentation({ type: "receive-failure", revision, failure });
+          }
+        },
+        onSfuCandidateConnected: (revision) => {
+          if (active && viewerSfuRoute === route) {
+            dispatchPresentation({ type: "candidate-connected", revision });
           }
         },
         onSfuState: (state, revision) => {
@@ -1853,6 +1863,11 @@ export function ViewerPage({
         return;
       }
       if (message.type === "sfu-config") {
+        dispatchPresentation({
+          type: "route-carrier",
+          revision: message.revision,
+          carrier: message.agora ? "agora" : "server",
+        });
         await ensureViewerSfuRoute().acceptConfig(message);
         return;
       }
@@ -1969,6 +1984,7 @@ export function ViewerPage({
         return;
       }
       if (message.type === "viewer-presence") {
+        routePresenceRef.current = message.viewers;
         const hostLabel = labelParticipantSnapshot(message.viewers).host?.label;
         if (hostLabel) {
           setLastHostDisplayName(hostLabel);
@@ -2334,6 +2350,7 @@ export function ViewerPage({
       : undefined;
   const stageMessage = retryAttempt
     ? t("viewer.msg.connectionRetry", {
+        message: t(viewerStatus.activity.labelKey),
         current: String(retryAttempt.current),
         total: String(retryAttempt.total),
       })
@@ -2776,6 +2793,15 @@ export function ViewerPage({
       </main>
     </div>
   );
+}
+
+function routeViaFromPresence(
+  upstream: ParticipantRouteAssignment["upstream"],
+  presence: readonly ParticipantPresenceEntry[],
+): ViewerRouteVia | null {
+  if (upstream.kind !== "peer") return null;
+  const role = presence.find((entry) => entry.peerId === upstream.peerId)?.role;
+  return role === "host" ? "host" : role === "viewer" ? "viewer" : null;
 }
 
 function routeKindFromAssignment(

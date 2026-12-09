@@ -10,6 +10,10 @@ export type ViewerHostState =
   | "stopped";
 
 export type ViewerRouteKind = "none" | "p2p" | "sfu";
+/** Room role of a P2P upstream, known only from the current presence snapshot. */
+export type ViewerRouteVia = "host" | "viewer";
+/** Relay named by the route's `sfu-config`. */
+export type ViewerRelayCarrier = "server" | "agora";
 
 export type ViewerFailureCode =
   | "ROOM_NOT_FOUND"
@@ -68,6 +72,17 @@ interface ViewerRouteStatusFact {
   state: "waiting" | "failed";
 }
 
+// The latest upstream this Viewer was assigned. It outlives the following
+// unassigned update so reassignment and exhaustion can name what was tried.
+interface ViewerRouteAttemptFact {
+  revision: number;
+  kind: "p2p" | "sfu";
+  via: ViewerRouteVia | null;
+  carrier: ViewerRelayCarrier | null;
+  /** The candidate transport connected at least once. */
+  connected: boolean;
+}
+
 interface ViewerMediaFact {
   generation: number;
   boundAtRevision: number;
@@ -83,6 +98,7 @@ export interface ViewerPresentationState {
   revision: number | null;
   route: ViewerRouteFact | null;
   routeStatus: ViewerRouteStatusFact | null;
+  attempt: ViewerRouteAttemptFact | null;
   connection:
     | "idle"
     | "connecting"
@@ -111,6 +127,7 @@ export type ViewerPresentationAction =
       revision: number;
       phase: "prepare" | "active";
       kind: ViewerRouteKind;
+      via?: ViewerRouteVia | null;
       authoritative?: boolean;
     }
   | {
@@ -118,6 +135,8 @@ export type ViewerPresentationAction =
       revision: number;
       state: "waiting" | "failed";
     }
+  | { type: "route-carrier"; revision: number; carrier: ViewerRelayCarrier }
+  | { type: "candidate-connected"; revision: number }
   | {
       type: "connection";
       revision: number;
@@ -157,6 +176,7 @@ export const INITIAL_VIEWER_PRESENTATION_STATE: ViewerPresentationState = {
   revision: null,
   route: null,
   routeStatus: null,
+  attempt: null,
   connection: "idle",
   media: null,
   retainedFrame: false,
@@ -194,7 +214,11 @@ export function reduceViewerPresentation(
       if (action.host === "offline" && state.host === "stopped") {
         return state;
       }
-      return { ...state, host: action.host };
+      return {
+        ...state,
+        host: action.host,
+        attempt: action.host === "online" ? state.attempt : null,
+      };
     }
     case "route": {
       if (
@@ -211,6 +235,7 @@ export function reduceViewerPresentation(
       return {
         ...state,
         revision: action.revision,
+        attempt: nextRouteAttempt(state.attempt, action),
         receiveFailure: action.authoritative ? null : state.receiveFailure,
         route: {
           revision: action.revision,
@@ -274,6 +299,20 @@ export function reduceViewerPresentation(
           state.retainedFrame || (terminal && currentFrame),
       };
     }
+    case "route-carrier":
+      if (
+        state.attempt?.revision !== action.revision ||
+        state.attempt.kind !== "sfu" ||
+        state.attempt.carrier === action.carrier
+      ) {
+        return state;
+      }
+      return { ...state, attempt: { ...state.attempt, carrier: action.carrier } };
+    case "candidate-connected":
+      if (state.attempt?.revision !== action.revision || state.attempt.connected) {
+        return state;
+      }
+      return { ...state, attempt: { ...state.attempt, connected: true } };
     case "connection":
       if (state.revision !== null && action.revision < state.revision) {
         return state;
@@ -314,6 +353,7 @@ export function reduceViewerPresentation(
         media: { ...state.media, framePresented: true },
         retainedFrame: false,
         routeStatus: null,
+        attempt: null,
         playbackFailedGeneration: null,
         receiveFailure: null,
       };
@@ -394,6 +434,7 @@ export function reduceViewerPresentation(
         revision: null,
         route: null,
         routeStatus: null,
+        attempt: null,
         connection: "idle",
         media: null,
         retainedFrame: false,
@@ -528,7 +569,11 @@ export function deriveViewerPresentation(
     }
     return presentation(
       "route-failed",
-      "viewer.msg.routeFailed",
+      state.attempt?.connected
+        ? "viewer.msg.routeFailedNoFrame"
+        : state.attempt
+          ? "viewer.msg.routeFailedConnect"
+          : "viewer.msg.routeFailed",
       frameOverlay,
       state,
       "ROUTE_EXHAUSTED",
@@ -580,7 +625,7 @@ export function deriveViewerPresentation(
   if (state.routeStatus?.state === "waiting") {
     return presentation(
       "waiting-sfu",
-      "viewer.msg.preparingSfu",
+      "viewer.msg.waitingSfu",
       frameOverlay,
       state,
     );
@@ -605,36 +650,61 @@ export function deriveViewerPresentation(
       state,
     );
   }
-  if (state.route?.phase === "prepare") {
+  const route = state.route;
+  const preparingKind = route?.phase === "prepare"
+    ? route.kind === "sfu" ? "sfu" : "p2p"
+    : route?.kind === "p2p" || route?.kind === "sfu" ? route.kind : null;
+  if (route && preparingKind) {
     return presentation(
-      state.route.kind === "sfu" ? "preparing-sfu" : "preparing-p2p",
-      state.route.kind === "sfu" ? "viewer.msg.preparingSfu" : "viewer.msg.preparingP2p",
-      frameOverlay,
-      state,
-    );
-  }
-  if (state.route?.kind === "p2p") {
-    return presentation(
-      "preparing-p2p",
-      "viewer.msg.preparingP2p",
-      frameOverlay,
-      state,
-    );
-  }
-  if (state.route?.kind === "sfu") {
-    return presentation(
-      "preparing-sfu",
-      "viewer.msg.preparingSfu",
+      preparingKind === "sfu" ? "preparing-sfu" : "preparing-p2p",
+      preparingMessage(
+        preparingKind,
+        state.attempt?.revision === route.revision ? state.attempt : null,
+      ),
       frameOverlay,
       state,
     );
   }
   return presentation(
     "allocating",
-    "viewer.msg.allocating",
+    state.attempt ? "viewer.msg.reallocating" : "viewer.msg.allocating",
     frameOverlay,
     state,
   );
+}
+
+// Name only what the page knows about the current candidate: who sends it,
+// which relay carries it, and whether its transport already connected.
+function preparingMessage(
+  kind: "p2p" | "sfu",
+  attempt: ViewerRouteAttemptFact | null,
+): ViewerMessageKey {
+  if (attempt?.connected) return "viewer.msg.receiving";
+  if (kind === "sfu") {
+    return attempt?.carrier === "agora" ? "viewer.msg.preparingAgora" : "viewer.msg.preparingSfu";
+  }
+  return attempt?.via === "host" ? "viewer.msg.preparingP2pHost"
+    : attempt?.via === "viewer" ? "viewer.msg.preparingRelay"
+    : "viewer.msg.preparingP2p";
+}
+
+function nextRouteAttempt(
+  attempt: ViewerRouteAttemptFact | null,
+  action: Extract<ViewerPresentationAction, { type: "route" }>,
+): ViewerRouteAttemptFact | null {
+  const { kind } = action;
+  if (kind === "none") return action.authoritative ? null : attempt;
+  if (attempt?.revision === action.revision && attempt.kind === kind) {
+    const via = action.via ?? attempt.via;
+    return via === attempt.via ? attempt : { ...attempt, via };
+  }
+  return {
+    revision: action.revision,
+    kind,
+    via: kind === "p2p" ? action.via ?? null : null,
+    carrier: null,
+    connected: false,
+  };
 }
 
 export function viewerFailureFromServerCode(

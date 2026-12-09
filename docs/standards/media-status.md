@@ -31,6 +31,10 @@ over a reused comic's default; text and pure-visual tooltips retain that context
 - Overlay: appears when there is no usable picture, an intentional Host pause,
   or a required user action. Ordinary quality warnings never cover playback.
   Initial connection guidance is not an error even though it occupies the stage.
+  Its waiting and failure copy names only facts the page holds: the upstream's
+  role in the current presence snapshot, the relay named by `sfu-config`, a
+  connected candidate transport, the server's waiting reason and the last
+  attempt before route exhaustion. It never infers a network cause.
 - Television: one media-status icon sits inside the lower television frame
   (`lr-tv-chin`). Every mode explains it with the same comic tooltip;
   text modes add the specific localized status beneath the scene.
