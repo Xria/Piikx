@@ -1,4 +1,4 @@
-import { browserDebugEnabled, debugError, debugEvent, registerDebugCollector } from "./debug";
+import { browserDebugEnabled, browserDiagnosticsLevel, debugError, debugEvent, registerDebugCollector } from "./debug";
 import { isPredictedCandidateFoundation } from "../../shared/nat-candidate";
 
 const connections = new WeakMap<RTCPeerConnection, object>();
@@ -10,7 +10,7 @@ const statsTypes = new Set([
 // Observe existing connection owners and their existing statistics samples.
 // These listeners add no polling or transport actions.
 export function observeDebugConnection(connection: RTCPeerConnection, identity: object): () => void {
-  if (!browserDebugEnabled) return () => {};
+  if (browserDiagnosticsLevel === "off") return () => {};
   connections.set(connection, identity);
   const live = () => connection.connectionState !== "closed";
   const release = registerDebugCollector("webrtc", async () => {
@@ -58,7 +58,7 @@ export function observeDebugPlayback(video: HTMLVideoElement, identity: object):
 }
 
 export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsReport): void {
-  if (!browserDebugEnabled) return;
+  if (browserDiagnosticsLevel === "off") return;
   const identity = connections.get(connection);
   if (identity) debugRtcReport(identity, report);
 }
@@ -74,16 +74,10 @@ function candidateAddressFamily(address: unknown): "v4" | "v6" | null {
   return address.includes(":") ? "v6" : null;
 }
 
-// Also records a sender whose connection belongs to a third-party SDK.
-export function debugRtcReport(identity: object, report: RTCStatsReport): void {
-  if (!browserDebugEnabled) return;
-  const stats: object[] = [];
-  report.forEach((record) => { if (statsTypes.has(record.type)) stats.push(record); });
-  // Preserve a small connectivity summary before the bounded raw array. With
-  // many interfaces, raw pairs can otherwise push the selected path past it.
+function selectedPaths(report: RTCStatsReport) {
   const pairs = { total: 0, waiting: 0, "in-progress": 0, succeeded: 0, failed: 0, frozen: 0, unknown: 0 };
   const selected: object[] = [];
-  report.forEach((record) => {
+  report.forEach((record: any) => {
     if (record.type === "candidate-pair") {
       pairs.total++;
       const state = record.state as keyof typeof pairs;
@@ -105,16 +99,66 @@ export function debugRtcReport(identity: object, report: RTCStatsReport): void {
       currentRoundTripTime: pair.currentRoundTripTime ?? null,
     });
   });
+  return { pairs, selected };
+}
+
+// Support history keeps only the current receive/send evidence that explains
+// an ordinary session, while debug retains the complete stats report.
+function supportRtcSummary(report: RTCStatsReport) {
+  const { pairs, selected } = selectedPaths(report);
+  let inboundVideo: any = null, outboundVideo: any = null, transport: any = null;
+  report.forEach((record: any) => {
+    if (!inboundVideo && record.type === "inbound-rtp" &&
+      (record.kind === "video" || record.mediaType === "video")) inboundVideo = record;
+    if (!outboundVideo && record.type === "outbound-rtp" &&
+      (record.kind === "video" || record.mediaType === "video")) outboundVideo = record;
+    if (!transport && record.type === "transport") transport = record;
+  });
+  return {
+    ice: { pairs, selected },
+    inbound: inboundVideo ? {
+      framesDecoded: inboundVideo.framesDecoded ?? null,
+      framesPerSecond: inboundVideo.framesPerSecond ?? null,
+      framesDropped: inboundVideo.framesDropped ?? null,
+      freezeCount: inboundVideo.freezeCount ?? null,
+      jitterBufferDelay: inboundVideo.jitterBufferDelay ?? null,
+    } : null,
+    outbound: outboundVideo ? {
+      framesEncoded: outboundVideo.framesEncoded ?? null,
+      framesPerSecond: outboundVideo.framesPerSecond ?? null,
+      qualityLimitationReason: outboundVideo.qualityLimitationReason ?? null,
+      targetBitrate: outboundVideo.targetBitrate ?? null,
+    } : null,
+    transport: transport ? {
+      dtlsState: transport.dtlsState ?? null,
+      bytesSent: transport.bytesSent ?? null,
+      bytesReceived: transport.bytesReceived ?? null,
+    } : null,
+  };
+}
+
+// Also records a sender whose connection belongs to a third-party SDK.
+export function debugRtcReport(identity: object, report: RTCStatsReport): void {
+  if (browserDiagnosticsLevel === "off") return;
+  if (!browserDebugEnabled) {
+    debugEvent("webrtc", "summary", { ...identity, ...supportRtcSummary(report) });
+    return;
+  }
+  const stats: object[] = [];
+  report.forEach((record: any) => { if (statsTypes.has(record.type)) stats.push(record); });
+  // Preserve a small connectivity summary before the bounded raw array. With
+  // many interfaces, raw pairs can otherwise push the selected path past it.
+  const { pairs, selected } = selectedPaths(report);
   debugEvent("webrtc", "stats", { ...identity, ice: { pairs, selected }, stats });
 }
 
 export function debugRtcFailure(connection: RTCPeerConnection, error: unknown): void {
-  if (browserDebugEnabled) debugError("webrtc", "collector-failed", error,
+  if (browserDiagnosticsLevel !== "off") debugError("webrtc", "collector-failed", error,
     { ...connections.get(connection), collector: "getStats" });
 }
 
 export function debugTrack(track: MediaStreamTrack, details: object = {}): void {
-  if (!browserDebugEnabled) return;
+  if (browserDiagnosticsLevel === "off") return;
   try {
     const stats = track.kind === "video" ? (track as MediaStreamTrack & {
       stats?: { deliveredFrames: number; discardedFrames: number; totalFrames: number } | null;

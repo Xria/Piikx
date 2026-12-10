@@ -1,5 +1,5 @@
 import type { DebugReportUploadMessage } from "../../shared/protocol";
-import { browserDebugEnabled, collectBrowserDebug, debugError, debugEvent } from "./debug";
+import { browserDebugEnabled, browserDiagnosticsLevel, collectBrowserDebug, debugError, debugEvent } from "./debug";
 import { sitePath } from "./site-path";
 
 const AUTO_INTERVAL_MS = 5 * 60_000;
@@ -23,9 +23,9 @@ export interface DebugReportReceipt {
 export interface DebugReportUploadOptions {
   role: DebugReportRole;
   initialSequence: number;
-  /** Requests one periodic automatic credential; false when signaling cannot send. */
+  /** Debug only: requests one periodic automatic credential; ignored in support. */
   requestAutoTicket?: () => boolean;
-  /** Requests one self-initiated manual credential; false when signaling cannot send. */
+  /** Requests one self-initiated manual credential; used by Debug and support. */
   requestManualTicket?: () => boolean;
   /** Legacy host-requested Viewer flow only: notifies the Host through the round. */
   sendFailure?: (requestId: string, reason: DebugReportUploadFailureReason) => void;
@@ -85,7 +85,7 @@ async function packReport(afterSequence: number, signal: AbortSignal, allowEmpty
 // The room socket supplies authority. The larger report travels separately so
 // media negotiation retains the existing signaling message limit and queue.
 export function startDebugReportUploads(options: DebugReportUploadOptions): DebugReportUpload | null {
-  if (!browserDebugEnabled || typeof CompressionStream === "undefined") return null;
+  if (browserDiagnosticsLevel === "off" || typeof CompressionStream === "undefined") return null;
   const { role, requestAutoTicket, requestManualTicket, sendFailure } = options;
   let afterSequence = options.initialSequence;
   let waitingForTicket = false;
@@ -106,7 +106,9 @@ export function startDebugReportUploads(options: DebugReportUploadOptions): Debu
   let cooldownTimer: number | undefined;
   const listeners = new Set<() => void>();
 
-  const timer = requestAutoTicket ? window.setInterval(() => {
+  // Periodic uploads belong to the explicit debug opt-in; a support session
+  // uploads only when its user asks.
+  const timer = browserDebugEnabled && requestAutoTicket ? window.setInterval(() => {
     if (!inFlight && !pendingLegacyManual && !pendingManualRequest) {
       waitingForTicket = requestAutoTicket();
     }

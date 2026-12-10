@@ -37,7 +37,7 @@ import { participantConnection } from "../lib/participant-connection";
 import { describeVoiceConnection, voiceConnectionDetails } from "../room-voice/VoiceConnectionDetails";
 import { RoomVoicePanel, RoomVoiceControls, RoomVoiceSettings } from "../room-voice/RoomVoicePanel";
 import { getRuntimeCapabilities } from "../lib/api";
-import { browserDebugSequence } from "../lib/debug";
+import { browserDebugEnabled, browserDebugSequence } from "../lib/debug";
 import { startDebugReportUploads, type DebugReportUpload } from "../lib/debug-report-upload";
 import { createViewerDebugClip } from "../media/viewer-debug-clip";
 import { createViewerDebugScreenshotUpload } from "../media/viewer-debug-screenshot";
@@ -774,11 +774,12 @@ export function ViewerPage({
       // manual credentials. Servers without it keep the legacy Viewer flow.
       const classified = capabilities.debugReportManualUpload === true;
       setDebugReportManualUpload(classified);
-      if (capabilities.viewerReportUpload || classified) {
+      const automatic = browserDebugEnabled && capabilities.viewerReportUpload === true;
+      if (automatic || classified) {
         debugUploads = startDebugReportUploads({
           role: "viewer",
           initialSequence: debugUploadStart,
-          ...(capabilities.viewerReportUpload ? {
+          ...(automatic ? {
             requestAutoTicket: () => signal.send(classified
               ? { type: "request-debug-report-upload" }
               : { type: "request-viewer-report-upload" }),
@@ -790,13 +791,15 @@ export function ViewerPage({
         });
         if (active && debugUploads) setDebugReportUpload(debugUploads);
       }
-      setDebugUploadEnabled(debugUploads !== null && capabilities.viewerReportUpload === true);
+      // The periodic/host-requested stream stays a debug capability; a support
+      // session exposes only its own manual upload.
+      setDebugUploadEnabled(browserDebugEnabled && debugUploads !== null && capabilities.viewerReportUpload === true);
       if (active && capabilities.audioPresence) signal.enableAudioPresence();
       if (active && capabilities.coPlayPresence) signal.enableCoPlayPresence();
       if (active && capabilities.debugScreenshot === true) signal.enableDebugScreenshot(clipRecorderSupported());
       if (active && capabilities.viewerReportCollection === true) {
         signal.enableViewerReport(typeof CompressionStream === "undefined" ? "unsupported"
-          : debugUploads !== null ? "ready" : "debug-disabled");
+          : browserDebugEnabled && debugUploads !== null ? "ready" : "debug-disabled");
       }
       if (active && capabilities.roomInteractions) setInteractionSession(signal.enableRoomInteractions(capabilities.roomReactionIds));
       if (active && capabilities.roomVoice) setRoomVoiceSession(signal.enableRoomVoice({ listeningPresence: capabilities.roomVoiceListeningPresence, bitrate: capabilities.roomVoiceBitrate }));

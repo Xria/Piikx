@@ -52,8 +52,10 @@ over a reused comic's default; text and pure-visual tooltips retain that context
   banner or an interactive tooltip. Preserve the observed operation and failure
   boundary (timeout, disconnect, rejection); an unspecified App rejection does
   not establish a driver or network cause. Copy only bounded diagnostic context,
-  never raw exceptions, source names or invitation URLs. Recording remains an
-  explicit opt-in through the shared diagnostic control. Troubleshooting follows
+  never raw exceptions, source names or invitation URLs. Full Debug recording
+  remains an explicit opt-in; the bounded support history keeps technical
+  context locally and is sent only by its explicit upload action.
+  Troubleshooting follows
   the known failure boundary: unknown/session/settings failures must not default
   to capture advice, and retiring a share must retain a known App control or
   media-connection failure instead of replacing it with a generic stop notice.

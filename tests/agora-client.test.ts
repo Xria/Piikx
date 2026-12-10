@@ -18,6 +18,7 @@ const debug = vi.hoisted(() => ({
 vi.mock("../src/client/lib/debug", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/client/lib/debug")>(),
   get browserDebugEnabled() { return debug.enabled; },
+  get browserDiagnosticsLevel() { return debug.enabled ? "debug" : "off"; },
   debugEvent: (scope: string, event: string, details: Record<string, unknown> = {}) => {
     if (debug.enabled) debug.events.push({ scope, event, details });
   },

@@ -14,6 +14,7 @@ const debugEvent = vi.hoisted(() => vi.fn());
 vi.mock("../src/client/lib/debug", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/client/lib/debug")>(),
   browserDebugEnabled: true,
+  browserDiagnosticsLevel: "debug",
   debugEvent,
 }));
 

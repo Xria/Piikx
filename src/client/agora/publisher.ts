@@ -6,7 +6,7 @@ import type {
   VideoEncoderConfiguration,
 } from "agora-rtc-sdk-ng";
 import type { ClientMessage } from "../../shared/protocol";
-import { browserDebugEnabled, debugError, debugEvent } from "../lib/debug";
+import { browserDebugEnabled, browserDiagnosticsLevel, debugError, debugEvent } from "../lib/debug";
 import { debugRtcReport } from "../lib/debug-webrtc";
 import type { HostPublisherTransport, PublisherUploadObserver } from "../media/host-sfu-route";
 import { MIN_VIDEO_BITRATE, screenAudioBitrate, type QualityProfile, type QualityResolution } from "../media/quality";
@@ -439,7 +439,7 @@ export class AgoraPublisher implements HostPublisherTransport {
       void this.capSender().catch(() => undefined);
     }
     const stats = this.session.client?.getLocalVideoStats();
-    if (browserDebugEnabled) void this.debugSender(stats);
+    if (browserDiagnosticsLevel !== "off") void this.debugSender(stats);
     if (!stats || !this.events.onStats) return;
     const { sendResolutionWidth: width, sendResolutionHeight: height } = stats;
     this.events.onStats({
@@ -465,13 +465,27 @@ export class AgoraPublisher implements HostPublisherTransport {
   // directly. The sender cap already includes any limit Agora's servers push.
   private async debugSender(stats: LocalVideoTrackStats | undefined): Promise<void> {
     const { video, config, profile } = this;
-    const sender = video?.local.getRTCRtpTransceiver()?.sender;
-    if (!video || !config || !sender) return;
+    if (!video || !config) return;
     const identity = {
       connectionId: config.connectionId,
       publicationGeneration: config.publicationGeneration,
       role: "agora-send",
     };
+    if (!browserDebugEnabled) {
+      // Support keeps the existing sender sample without an extra getStats call.
+      debugEvent("agora", "sender", {
+        ...identity,
+        requestedBitrate: profile?.maxBitrate ?? null,
+        targetSendBitrate: stats?.targetSendBitrate ?? null,
+        sendBitrate: stats?.sendBitrate ?? null,
+        sendFrameRate: stats?.sendFrameRate ?? null,
+        sendResolution: stats ? `${stats.sendResolutionWidth}x${stats.sendResolutionHeight}` : null,
+        codecType: stats?.codecType ?? null,
+      });
+      return;
+    }
+    const sender = video.local.getRTCRtpTransceiver()?.sender;
+    if (!sender) return;
     try {
       // The SDK keeps the server-pushed limit (Kbps) on this undocumented field.
       const limit = (video.local as { _forceBitrateLimit?: { max_bitrate?: number } })._forceBitrateLimit;

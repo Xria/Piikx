@@ -17,6 +17,16 @@ interface BrowserDebugEvent {
 export const browserDebugEnabled = typeof window !== "undefined" &&
   new URLSearchParams(window.location.search).get("debug") === "1";
 
+/**
+ * Full debug requires the explicit URL opt-in because it retains every event
+ * and full RTC statistics. A bounded support history stays available without
+ * it so an ordinary session can upload its recent evidence after a problem;
+ * only the explicit upload action sends that history to the Site.
+ */
+export type DiagnosticsLevel = "off" | "support" | "debug";
+export const browserDiagnosticsLevel: DiagnosticsLevel =
+  typeof window === "undefined" ? "off" : browserDebugEnabled ? "debug" : "support";
+
 // Keep the explicit opt-in through App launch and room entry without carrying
 // any other source-page parameters or credentials into the destination.
 export function withBrowserDebug(target: string, enabled = browserDebugEnabled): string {
@@ -26,8 +36,10 @@ export function withBrowserDebug(target: string, enabled = browserDebugEnabled):
   return url.href;
 }
 
-const MAX_EVENTS = 8_192;
-const MAX_BYTES = 8 * 1024 * 1024;
+// Debug keeps the complete investigation history; support keeps a smaller
+// recent window so normal sessions pay a bounded memory cost.
+const MAX_EVENTS = browserDebugEnabled ? 8_192 : 2_048;
+const MAX_BYTES = browserDebugEnabled ? 8 * 1024 * 1024 : 2 * 1024 * 1024;
 // Match the Long Animation Frames API's threshold (w3.org/TR/long-animation-frames/).
 const LONG_ANIMATION_FRAME_MS = 50;
 const events: Array<{ record: BrowserDebugEvent; bytes: number }> = [];
@@ -35,6 +47,18 @@ const startedAt = formatUtc8Iso();
 const started = performance.now();
 let sequence = 0, retainedBytes = 0, evictedEvents = 0, truncatedEvents = 0;
 const secretKey = /(?:token|password|passwd|secret|credential|authorization|cookie|private.?key|ice.?pwd|ufrag|usernamefragment|sdp|grant)|^(?:candidate|title|displayName|text|channel|salt|uid|publisherUid)$/i;
+// Support reports omit raw network addresses and endpoints. Connection
+// evidence still records the address family and candidate types.
+const supportPrivateKey = /^(?:address|relatedAddress|ip|port|url)$/i;
+// These events dominate a debug investigation but would crowd a bounded
+// support history and expose full message or statistics snapshots.
+const supportExcluded = new Set([
+  "signal:sent", "signal:received", "webrtc:stats", "encoding-pool:sample",
+]);
+
+function recordsAtSupport(scope: string, event: string): boolean {
+  return !supportExcluded.has(`${scope}:${event}`);
+}
 
 function safeText(value: string): string {
   return value
@@ -55,11 +79,11 @@ function safeText(value: string): string {
     .replace(/data:[^\s]+/gi, "[redacted data URL]");
 }
 
-function sanitize(value: unknown): { value: DebugValue; truncated: boolean } {
-  let remaining = 32_768, nodes = 0, truncated = false;
+function sanitize(value: unknown, supportOnly = !browserDebugEnabled): { value: DebugValue; truncated: boolean } {
+  let remaining = supportOnly ? 8_192 : 32_768, nodes = 0, truncated = false;
   const seen = new WeakSet<object>();
   const visit = (input: unknown, depth: number): DebugValue => {
-    if (++nodes > 2_048 || depth > 6 || remaining <= 0) {
+    if (++nodes > (supportOnly ? 512 : 2_048) || depth > (supportOnly ? 5 : 6) || remaining <= 0) {
       truncated = true;
       return "[truncated]";
     }
@@ -67,7 +91,7 @@ function sanitize(value: unknown): { value: DebugValue; truncated: boolean } {
     if (typeof input === "number") return Number.isFinite(input) ? input : null;
     if (typeof input === "string") {
       const text = safeText(input);
-      const length = Math.min(text.length, 8_192, remaining);
+      const length = Math.min(text.length, supportOnly ? 2_048 : 8_192, remaining);
       remaining -= length;
       if (length < text.length) truncated = true;
       return text.slice(0, length);
@@ -77,15 +101,17 @@ function sanitize(value: unknown): { value: DebugValue; truncated: boolean } {
     seen.add(input);
     try {
       if (Array.isArray(input)) {
-        if (input.length > 64) truncated = true;
-        return input.slice(0, 64).map((item) => visit(item, depth + 1));
+        if (input.length > (supportOnly ? 32 : 64)) truncated = true;
+        return input.slice(0, supportOnly ? 32 : 64).map((item) => visit(item, depth + 1));
       }
       const output: { [key: string]: DebugValue } = {};
       const keys = Object.keys(input);
-      if (keys.length > 128) truncated = true;
-      for (const key of keys.slice(0, 128)) {
+      if (keys.length > (supportOnly ? 64 : 128)) truncated = true;
+      for (const key of keys.slice(0, supportOnly ? 64 : 128)) {
         // Codec fmtp parameters are not an SDP description or credential.
-        if ((key !== "sdpFmtpLine" && secretKey.test(key)) || /^(?:data|payload|body|__proto__|constructor)$/i.test(key)) continue;
+        if ((key !== "sdpFmtpLine" && secretKey.test(key)) ||
+          (supportOnly && supportPrivateKey.test(key)) ||
+          /^(?:data|payload|body|__proto__|constructor)$/i.test(key)) continue;
         const name = safeText(key).slice(0, 128);
         remaining -= name.length;
         try { output[name] = visit((input as Record<string, unknown>)[key], depth + 1); }
@@ -109,7 +135,8 @@ function errorDetails(error: unknown, depth = 0): object {
 }
 
 export function debugEvent(scope: string, event: string, details: DebugDetails = {}): void {
-  if (!browserDebugEnabled || !/^[a-z][a-z-]{0,47}$/.test(scope) || !/^[a-z][a-z-]{0,47}$/.test(event)) return;
+  if (browserDiagnosticsLevel === "off" || !/^[a-z][a-z-]{0,47}$/.test(scope) || !/^[a-z][a-z-]{0,47}$/.test(event)) return;
+  if (!browserDebugEnabled && !recordsAtSupport(scope, event)) return;
   try {
     const safe = sanitize(details);
     const record: BrowserDebugEvent = {
@@ -125,17 +152,18 @@ export function debugEvent(scope: string, event: string, details: DebugDetails =
       retainedBytes -= events.shift()!.bytes;
       evictedEvents++;
     }
-    console.info("[piik]", record);
+    // The support tier stays silent; only an explicit upload reads its history.
+    if (browserDebugEnabled) console.info("[piik]", record);
   } catch { /* Diagnostics must not interrupt the operation being observed. */ }
 }
 
 export function debugError(scope: string, event: string, error: unknown, details: DebugDetails = {}): void {
-  if (browserDebugEnabled) debugEvent(scope, event, { ...details, error: errorDetails(error) });
+  if (browserDiagnosticsLevel !== "off") debugEvent(scope, event, { ...details, error: errorDetails(error) });
 }
 
 export function debugOperation(scope: string, event: string, details: DebugDetails = {}):
   (outcome: string, result?: DebugDetails, error?: unknown) => void {
-  if (!browserDebugEnabled) return () => undefined;
+  if (browserDiagnosticsLevel === "off") return () => undefined;
   const operationId = sequence + 1;
   const began = performance.now();
   debugEvent(scope, `${event}-started`, { ...details, operationId });
@@ -158,7 +186,7 @@ export function browserDebugSequence(): number {
 
 // Live resource owners supply a current snapshot only when a report is requested.
 export function registerDebugCollector(name: string, collect: () => void | Promise<void>): () => void {
-  if (!browserDebugEnabled) return () => {};
+  if (browserDiagnosticsLevel === "off") return () => {};
   const entry = { name, collect };
   exportCollectors.add(entry);
   return () => { exportCollectors.delete(entry); };
@@ -201,6 +229,7 @@ export async function collectBrowserDebug(afterSequence = 0) {
   }
   return {
     capturedAt: formatUtc8Iso(), startedAt, protocol: SIGNALING_PROTOCOL,
+    diagnostics: { level: browserDebugEnabled ? "debug" : "support" },
     build: { version: buildEnvironment?.VITE_PIIK_VERSION ?? "development",
       revision: buildEnvironment?.VITE_PIIK_REVISION ?? "development" },
     asset: new URL(import.meta.url).pathname.split("/").at(-1),
@@ -266,23 +295,30 @@ function observeFrameGaps(): () => void {
   };
 }
 
-export function installBrowserDebug(): (() => void) | undefined {
-  if (!browserDebugEnabled) return;
-  window.__PIIK_DEBUG__ = {
-    events: snapshot,
-    clear: () => { evictedEvents += events.length; events.length = 0; retainedBytes = 0; },
-    export: exportBrowserDebug,
-  };
+export function installBrowserDiagnostics(): (() => void) | undefined {
+  if (browserDiagnosticsLevel === "off") return;
+  if (browserDebugEnabled) {
+    window.__PIIK_DEBUG__ = {
+      events: snapshot,
+      clear: () => { evictedEvents += events.length; events.length = 0; retainedBytes = 0; },
+      export: exportBrowserDebug,
+    };
+  }
   const reportError = (event: ErrorEvent) => debugError("window", "error", event.error ?? event.message);
   const reportRejection = (event: PromiseRejectionEvent) => debugError("window", "unhandled-rejection", event.reason);
   window.addEventListener("error", reportError);
   window.addEventListener("unhandledrejection", reportRejection);
-  const hasLongFrames = globalThis.PerformanceObserver?.supportedEntryTypes?.includes("long-animation-frame") ?? false;
+  const hasLongFrames = browserDebugEnabled &&
+    (globalThis.PerformanceObserver?.supportedEntryTypes?.includes("long-animation-frame") ?? false);
   const observer = hasLongFrames ? new PerformanceObserver(list => recordLongFrames(list.getEntries())) : undefined;
   observer?.observe({ type: "long-animation-frame" });
   const unregister = observer && registerDebugCollector("long-animation-frame", () => recordLongFrames(observer.takeRecords()));
-  const releaseFrameGaps = typeof window.requestAnimationFrame === "function" ? observeFrameGaps() : undefined;
-  debugEvent("app", "loaded", { longAnimationFrames: hasLongFrames, animationFrameGaps: !!releaseFrameGaps });
+  const releaseFrameGaps = browserDebugEnabled && typeof window.requestAnimationFrame === "function"
+    ? observeFrameGaps() : undefined;
+  debugEvent("app", "loaded", {
+    level: browserDebugEnabled ? "debug" : "support",
+    longAnimationFrames: hasLongFrames, animationFrameGaps: !!releaseFrameGaps,
+  });
   return () => {
     observer?.disconnect();
     unregister?.();
@@ -290,6 +326,11 @@ export function installBrowserDebug(): (() => void) | undefined {
     window.removeEventListener("error", reportError);
     window.removeEventListener("unhandledrejection", reportRejection);
   };
+}
+
+/** Full debug installation; a support session installs through the same owner. */
+export function installBrowserDebug(): (() => void) | undefined {
+  return browserDebugEnabled ? installBrowserDiagnostics() : undefined;
 }
 
 declare global {

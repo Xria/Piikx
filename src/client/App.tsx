@@ -34,7 +34,7 @@ import { Glyph } from "./ui/icons";
 import { applyLaunchCopy, useCopy } from "./ui/copy";
 import { consoleLanguage } from "./locales";
 import { initTheme } from "./ui/theme";
-import { debugError, installBrowserDebug, withBrowserDebug } from "./lib/debug";
+import { debugError, installBrowserDiagnostics, withBrowserDebug } from "./lib/debug";
 
 const GuidePreviewPage = import.meta.env.DEV
   ? lazy(() => import("./pages/GuidePreviewPage").then(module => ({ default: module.GuidePreviewPage })))
@@ -108,7 +108,7 @@ function readableError(error: unknown, t: (key: "gate.connectFailed") => string)
 export function App() {
   const { lang, vis } = useCopy();
   const launchedByClient = useSyncExternalStore(watchClientActivation, isClientActivated);
-  useEffect(installBrowserDebug, []);
+  useEffect(installBrowserDiagnostics, []);
   useEffect(() => {
     if (appRoute.kind !== "client" && !launchedByClient) return;
     const controller = new AbortController();

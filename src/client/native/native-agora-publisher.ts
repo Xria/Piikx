@@ -1,7 +1,7 @@
 import type { AgoraConfig, ClientMessage, QualityResolution, SfuMedia } from "../../shared/protocol";
 import { AGORA_RECONNECT_GRACE_MS } from "../agora/client";
 import { AGORA_PAUSE_UNPUBLISH_MS, clampAgoraProfile } from "../agora/publisher";
-import { browserDebugEnabled, debugEvent } from "../lib/debug";
+import { browserDiagnosticsLevel, debugEvent } from "../lib/debug";
 import type { HostPublisherTransport, PublisherUploadObserver } from "../media/host-sfu-route";
 import type { QualityProfile } from "../media/quality";
 import type { SfuConnectionConfig, SfuPublisherFailureStage } from "../sfu/publisher";
@@ -300,7 +300,7 @@ export class NativeAgoraPublisher implements HostPublisherTransport {
       (width !== media.layers[0].width || height !== media.layers[0].height)) {
       this.sendMedia({ ...media, layers: [{ ...media.layers[0], width, height }] });
     }
-    if (browserDebugEnabled) {
+    if (browserDiagnosticsLevel !== "off") {
       debugEvent("agora", "sender", {
         connectionId: event.connectionId,
         publicationGeneration: event.publicationGeneration,

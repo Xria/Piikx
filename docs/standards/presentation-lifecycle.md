@@ -119,9 +119,9 @@ The App does not terminate the user's browser to enforce a handoff deadline.
 Server and App share one control layout and vocabulary. Deployment capabilities
 may fix a control on or off, but do not remove its place in the interface;
 disabled controls explain their reason in text and pure-visual modes. Real
-workflow differences remain explicit: site authorization, opt-in diagnostics
-and the capture/audio capabilities of the connected device are not alternate
-versions of the product UI.
+workflow differences remain explicit: site authorization, the diagnostic Debug
+opt-in and upload action, and the capture/audio capabilities of the connected
+device are not alternate versions of the product UI.
 
 A remembered App activation permits discovery when choosing a source or
 receiving media; it does not make App a prerequisite for sharing. Idle Host

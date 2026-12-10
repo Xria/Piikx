@@ -5,7 +5,6 @@ import {
   type DebugReportReceipt,
   type DebugReportUploadControl,
 } from "../../lib/debug-report-upload";
-import { browserDebugEnabled, withBrowserDebug } from "../../lib/debug";
 import { visualDebugReportCopy } from "../../locales/visual";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { Btn } from "./primitives";
@@ -25,7 +24,7 @@ const FAILURE_COPY: Record<DebugReportManualFailure, ReportCopyKey> = {
 
 /**
  * Role-agnostic manual debug-report upload. The page supplies the uploader
- * control; this button owns only its presentation and the diagnostics opt-in.
+ * control; this button owns only its presentation and one explicit upload.
  */
 export function DebugReportUploadButton({ control }: { control: DebugReportUploadControl | null }) {
   const { t, vis } = useCopy();
@@ -50,19 +49,13 @@ export function DebugReportUploadButton({ control }: { control: DebugReportUploa
         : phase === "failed" && failure !== null
           ? FAILURE_COPY[failure]
           : null;
-  const title: CopyKey = !browserDebugEnabled
-    ? "debug.start"
-    : cooling
-      ? "debug.reportUpload.cooldown"
-      : phase === "failed" ? "debug.reportUpload.retry" : "debug.reportUpload.action";
+  const title: CopyKey = cooling
+    ? "debug.reportUpload.cooldown"
+    : phase === "failed" ? "debug.reportUpload.retry" : "debug.reportUpload.action";
   const titleVars = cooling ? { seconds: String(cooldownSeconds) } : undefined;
-  const hint: CopyKey = !browserDebugEnabled
-    ? "debug.startHint"
-    : statusKey ?? (cooling ? "debug.reportUpload.cooldown" : "debug.reportUpload.hint");
+  const hint: CopyKey = statusKey ?? (cooling ? "debug.reportUpload.cooldown" : "debug.reportUpload.hint");
   const hintVars = cooling ? { seconds: String(cooldownSeconds) } : undefined;
-  const hintKind = !browserDebugEnabled
-    ? "debug-start"
-    : phase === "failed" ? "debug-export-failed" : "hint-debug-export";
+  const hintKind = phase === "failed" ? "debug-export-failed" : "hint-debug-export";
 
   // Visual mode expresses the same state with glyphs; the localized sentence
   // stays in the accessibility tree.
@@ -79,18 +72,7 @@ export function DebugReportUploadButton({ control }: { control: DebugReportUploa
     </>;
   }
 
-  function startDiagnostics(): void {
-    // Manual upload reads the same retained history as export, so it must
-    // begin collection through the explicit opt-in reload, never silently.
-    if (!window.confirm(t("debug.startConfirm"))) return;
-    window.location.assign(withBrowserDebug(window.location.href, true));
-  }
-
   function onClick(): void {
-    if (!browserDebugEnabled) {
-      startDiagnostics();
-      return;
-    }
     if (busy) return;
     if (!control) {
       setFailure("unavailable");
@@ -118,10 +100,10 @@ export function DebugReportUploadButton({ control }: { control: DebugReportUploa
     <Btn
       size="compact"
       quiet
-      icon={!browserDebugEnabled ? "cpu" : phase === "saved" ? "check" : phase === "failed" ? "alert" : "arrowUp"}
+      icon={phase === "saved" ? "check" : phase === "failed" ? "alert" : "arrowUp"}
       title={title}
       titleVars={titleVars}
-      cap={!browserDebugEnabled ? "debug.start" : cooling || busy ? undefined : "debug.reportUpload.action"}
+      cap={cooling || busy ? undefined : "debug.reportUpload.action"}
       busy={busy}
       disabled={cooling || busy}
       iconOverlay={cooling ? <span className={vis ? "lr-viewer-report-countdown" : "lr-cap"} aria-hidden="true">

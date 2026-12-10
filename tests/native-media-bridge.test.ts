@@ -12,6 +12,7 @@ import { debugError, debugEvent } from "../src/client/lib/debug";
 vi.mock("../src/client/lib/debug", () => ({
   registerDebugCollector: vi.fn(() => vi.fn()),
   browserDebugEnabled: true,
+  browserDiagnosticsLevel: "debug",
   debugEvent: vi.fn(),
   debugError: vi.fn(),
 }));

@@ -236,12 +236,20 @@ connections use the preference.
 Normal Server logs record startup identity, listener and enabled services,
 unexpected failures and orderly shutdown. Detailed room/ICE/media traces require Debug.
 
+A Browser page also keeps a bounded local support history without `?debug=1`.
+It records page/lifecycle, signaling/route outcomes, WebRTC state and compact
+RTC counters so an ordinary session can upload recent evidence after a problem.
+The history stays in the page, is smaller than the Debug history, omits full
+signaling messages, full RTCStats and raw network addresses, and is sent only by
+the explicit **Upload diagnostics** action on a Site that accepts manual reports.
+Debug remains the explicit full-detail opt-in.
+
 Enable diagnostics **before** reproducing the problem:
 
 | Surface | Enable | Export |
 | --- | --- | --- |
 | App | Enable **Debug launch** with the small chip icon after the theme control in the mode selector, or start with `--debug` / `PIIK_DEBUG=client` | Press `D` in the terminal for a ZIP |
-| Browser Host/Viewer | Open **Help → Debug** after the theme control and confirm the reload, or add `?debug=1` before any invitation fragment | **Help → Web report** downloads the browser report |
+| Browser Host/Viewer | Open **Help → Debug** after the theme control and confirm the reload, or add `?debug=1` before any invitation fragment | **Help → Web report** downloads the Debug browser report; **Help → Upload diagnostics** sends the support history on supported Sites |
 | Hosted Server | Start with `--debug`, `PIIK_DEBUG=server` or `PIIK_DEBUG=route` | On Unix, `kill -USR1 <pid>`; also exported at orderly shutdown |
 
 App **Debug launch** starts App collection immediately, including while waiting
@@ -253,10 +261,12 @@ the saved App configuration.
 When bypassing the mode selector, `--debug` and `PIIK_DEBUG=client` enable backend
 collection; enable the Browser control separately for browser-side diagnosis.
 
-The Browser entry reloads the current page so collection includes connection
-startup. The opt-in follows App launch and room entry. Enabling it keeps the
-current URL parameters and any invitation fragment, but interrupts active
-sharing/viewing; enable it before reproducing the problem.
+The Browser Debug entry reloads the current page so collection includes
+connection startup. The opt-in follows App launch and room entry. Enabling it
+keeps the current URL parameters and any invitation fragment, but interrupts
+active sharing/viewing; enable it before reproducing the problem. The resident
+support history needs no reload: it starts with the page, so **Upload
+diagnostics** works in an ordinary session without interrupting sharing/viewing.
 
 An admitted Viewer in Browser Debug mode on a Hosted Server attempts a gzip
 report upload to that Site every five minutes. The page indicates when uploads
@@ -267,15 +277,23 @@ the next attempt, subject to the Browser's bounded history. Sleeping or closed
 pages can miss the interval. Browser **Web report** downloads the in-page history.
 App Local makes the Browser report available through the download action.
 
+A support session never requests automatic credentials. Its **Upload
+diagnostics** action sends the retained support history and a current snapshot
+on demand, with the Server's 60-second manual cooldown.
+
 On supported Sites, a Host in Browser Debug mode can collect reports from
 online Viewers who have diagnostics enabled, with a 30-second room cooldown.
-Manual and automatic uploads share an incremental cursor and the same archive
-and retention limits, while the five-minute automatic timer runs independently.
+This collection stays Debug-only; a Viewer's support upload is always
+self-initiated. Manual and automatic uploads share an incremental cursor and the
+same archive and retention limits, while the five-minute automatic timer runs
+independently.
 
 Server Debug is controlled by its startup environment or CLI. Browser `?debug=1`
-enables Browser collection and, for supported Hosted Viewers, the uploads above.
-App Native/capture and Server logging each use their own startup controls.
-Operators retrieve Hosted Viewer reports from the server filesystem.
+enables full Browser collection and, for supported Hosted Viewers, the automatic
+uploads above. The resident support history exists without that flag; only its
+explicit upload action sends data to the Site. App Native/capture and Server
+logging each use their own startup controls. Operators retrieve Hosted Viewer
+reports from the server filesystem.
 
 App/Server ZIP and Browser JSON reports are separate: when investigating
 Browser/App cooperation, include both from the same reproduction. Manual export
@@ -307,13 +325,14 @@ manual role archive. Before saving a report, the Server removes the oldest
 received reports in that archive until it fits.
 
 Both admitted Host and Viewer room connections can request a short-lived,
-single-use upload credential: automatically every five minutes, and on demand
-for a manual upload. The Server decides the archive role and mode from that
-credential; a manual self-upload receives the saved filename as its response and
-the Host-requested Viewer collection continues to report results through the
-room channel. The legacy `viewer-reports` directory remains read-only history.
-These files can include network addresses and device details present in the
-Browser report, so manual upload stays an explicit user action.
+single-use upload credential: automatically every five minutes in Debug, and on
+demand for a manual upload in Debug or support. The Server decides the archive
+role and mode from that credential; a manual self-upload receives the saved
+filename as its response and the Host-requested Viewer collection continues to
+report results through the room channel. The legacy `viewer-reports` directory
+remains read-only history. Debug reports may include network addresses and
+device details present in the Browser report; the support tier omits raw
+address, port and URL values. Manual upload stays an explicit user action.
 
 The report combines operation history and existing runtime evidence:
 
@@ -329,15 +348,19 @@ The report combines operation history and existing runtime evidence:
   Existing RTP/BWE/allocation observations, packet queue/drop counters,
   group demand/attachment changes and gateway/STUN outcomes explain delivery
   without adding a media-control loop or a new per-connection polling timer.
-- Browser records capture settings and sender readbacks, signaling and Native
-  operations, meaningful error messages/stacks/causes and existing RTCStats.
+- Browser Debug records capture settings and sender readbacks, signaling and
+  Native operations, meaningful error messages/stacks/causes and existing
+  RTCStats. The resident support history records the same lifecycle and errors
+  plus a compact receive/send summary (FPS, decoded/encoded frames, drops,
+  freeze count, target bitrate and the selected path) instead of full RTCStats.
   Pool observations distinguish native carrier reports, actual output and its
   assigned producer. Export adds Browser/platform metadata; diagnostic collection
   does not replace media APIs or control transport.
-  Each RTC sample includes a compact ICE summary ahead of the bounded raw stats:
-  reported pair states and selected-path type, prediction provenance, check
-  responses and RTT when available. Pair counts describe that sample, not route
-  attempts or a connection-success rate.
+  Each Debug RTC sample includes a compact ICE summary ahead of the bounded raw
+  stats: reported pair states and selected-path type, prediction provenance,
+  check responses and RTT when available. The support summary keeps the selected
+  path's type, address family and RTT. Pair counts describe that sample, not
+  route attempts or a connection-success rate.
 
 Each Go component keeps an 8 MiB current log and one 8 MiB backup. ZIPs contain
 these retained logs, a report marker, selected startup context, build/module and
@@ -352,19 +375,23 @@ Exported ZIPs remain until the user moves or deletes them; rotation manages only
 the current logs. Repeated exports and Debug-mode error exits accumulate archives,
 so manage that directory's disk usage separately.
 
-Browser retains up to 8,192 events and 8 MiB of compact event data in the current
-page. Reports identify retained sequence/time ranges, evicted/truncated events
-and collector failures. Field/record limits are explicit in the report.
-Browser reload/close loses that in-page history; export before closing it.
+Browser retains up to 8,192 events and 8 MiB of compact event data in Debug, and
+up to 2,048 events and 2 MiB in a support session. Reports identify retained
+sequence/time ranges, evicted/truncated events and collector failures.
+Field/record limits are explicit in the report. Browser reload/close loses that
+in-page history; upload or export before closing it.
 
 Credentials, authorization/cookies, invitation secrets, ICE passwords/fragments
 and private keys are filtered before persistence/export. Application media
 identities use diagnostic hashes where applicable; Browser/library technical
-identifiers, IP addresses, device information and file paths may remain.
-Review private details before sharing a report outside the Site. Raw screen/audio
-payloads, arbitrary config/environment files and raw process-memory contents
-are not collected. Browser window titles and participant display names are
-omitted. Debug detail has CPU/I/O cost and should be enabled for investigation.
+identifiers, device information and file paths may remain in Debug, which can
+also retain IP addresses. The support tier additionally removes raw address,
+port and URL fields. Review private details before sharing a report outside the
+Site. Raw screen/audio payloads, arbitrary config/environment files and raw
+process-memory contents are not collected. Browser window titles and participant
+display names are omitted. Debug detail has CPU/I/O cost and should be enabled
+for investigation; the bounded support history has a smaller memory and event
+cost and sends nothing until its upload action runs.
 
 The [research comparison](../research/diagnostic-feedback.md) records the mature
 project references and the reasons for this collection boundary.

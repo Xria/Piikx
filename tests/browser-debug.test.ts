@@ -269,14 +269,42 @@ describe("opt-in Browser diagnostics", () => {
     uploads.dispose();
   });
 
-  it("skips automatic reports outside Browser debug mode", async () => {
+  it("keeps automatic reports out of a support session and uploads manually on demand", async () => {
     vi.useFakeTimers();
     browser("?debug=0");
+    const { browserDebugSequence, debugEvent } = await import("../src/client/lib/debug");
     const { startDebugReportUploads } = await import("../src/client/lib/debug-report-upload");
-    const requestTicket = vi.fn();
-    expect(startDebugReportUploads({ role: "host", initialSequence: 0, requestAutoTicket: requestTicket })).toBeNull();
+    const requestAuto = vi.fn();
+    const filename = "viewer-manual-20260102T030405.678901234+0800-r9527-13.json.gz";
+    const savedAt = "2026-01-01T19:04:05.678Z";
+    const fetchReport = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({
+      role: "viewer", filename, savedAt,
+    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchReport);
+    const requestManual = vi.fn(() => true);
+    const uploads = startDebugReportUploads({
+      role: "viewer", initialSequence: browserDebugSequence(), requestAutoTicket: requestAuto,
+      requestManualTicket: requestManual,
+    })!;
+    expect(uploads).not.toBeNull();
     await vi.advanceTimersByTimeAsync(300_000);
-    expect(requestTicket).not.toHaveBeenCalled();
+    expect(requestAuto).not.toHaveBeenCalled();
+
+    debugEvent("viewer", "support-event", { connectionId: "support-connection", address: "192.0.2.1" });
+    const manual = uploads.requestManual();
+    await uploads.accept({ type: "debug-report-upload", uploadToken: "support-token", role: "viewer", manual: true });
+    expect(await manual).toEqual({ role: "viewer", filename, savedAt });
+    const [path, init] = fetchReport.mock.calls[0]!;
+    expect(path).toBe("/api/debug-report");
+    expect(new Headers(init!.headers).get("Authorization")).toBe("Bearer support-token");
+    const report = JSON.parse(gunzipSync(new Uint8Array(await (init!.body as Blob).arrayBuffer())).toString());
+    expect(report.diagnostics).toEqual({ level: "support" });
+    expect(report.events).toContainEqual(expect.objectContaining({
+      event: "support-event", details: { connectionId: "support-connection" },
+    }));
+    expect(JSON.stringify(report)).not.toContain("192.0.2.1");
+    expect(console.info).not.toHaveBeenCalled();
+    uploads.dispose();
   });
 
   it("exports numeric long-frame attribution and only measures callback gaps within one visible interval", async () => {
@@ -482,15 +510,79 @@ describe("opt-in Browser diagnostics", () => {
     expect(replaceState).toHaveBeenCalledWith(null, "", "https://private.example/r/1234?debug=1");
   });
 
-  it("does no diagnostic collection without the explicit flag", async () => {
+  it("records a compact RTC summary instead of full statistics in support", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    const rtc = await import("../src/client/lib/debug-webrtc");
+    const connection = Object.assign(new EventTarget(), {
+      connectionState: "connected", getSenders: () => [], getReceivers: () => [],
+      getStats: vi.fn(async () => new Map<string, object>()),
+    });
+    const report = new Map<string, object>([
+      ["video-in", {
+        id: "video-in", type: "inbound-rtp", kind: "video", framesDecoded: 100,
+        framesPerSecond: 30, framesDropped: 2, freezeCount: 1, bytesReceived: 1024,
+        address: "192.0.2.5",
+      }],
+      ["video-out", {
+        id: "video-out", type: "outbound-rtp", kind: "video", framesEncoded: 200,
+        framesPerSecond: 30, qualityLimitationReason: "none", targetBitrate: 2_000_000,
+      }],
+      ["transport", {
+        id: "transport", type: "transport", dtlsState: "connected", bytesSent: 1, bytesReceived: 2,
+      }],
+    ]);
+    rtc.observeDebugConnection(connection as unknown as RTCPeerConnection, { role: "viewer", connectionId: "c1" });
+    rtc.debugRtcStats(connection as unknown as RTCPeerConnection, report as unknown as RTCStatsReport);
+    const captured = await debug.collectBrowserDebug();
+    const summary = captured.events.find((event) => event.scope === "webrtc" && event.event === "summary");
+    expect(summary?.details).toMatchObject({
+      connectionId: "c1",
+      inbound: { framesDecoded: 100, framesPerSecond: 30, framesDropped: 2, freezeCount: 1 },
+      outbound: { framesEncoded: 200, framesPerSecond: 30, qualityLimitationReason: "none", targetBitrate: 2_000_000 },
+      transport: { dtlsState: "connected", bytesSent: 1, bytesReceived: 2 },
+    });
+    expect(JSON.stringify(captured.events)).not.toContain("192.0.2.5");
+    expect(captured.events.some((event) => event.event === "stats")).toBe(false);
+  });
+
+  it("keeps a bounded support history without the explicit debug flag", async () => {
     const page = browser("");
     const debug = await import("../src/client/lib/debug");
+    expect(debug.browserDiagnosticsLevel).toBe("support");
     expect(debug.withBrowserDebug("/join")).toBe("/join");
     expect(debug.installBrowserDebug()).toBeUndefined();
-    debug.debugEvent("capture", "requested", { resolution: "1080p" });
-    debug.debugError("capture", "failed", new Error("private detail"));
+    const release = debug.installBrowserDiagnostics();
+    debug.debugEvent("capture", "requested", {
+      resolution: "1080p", address: "192.0.2.1", url: "https://example.test/x?token=secret",
+    });
+    debug.debugEvent("signal", "sent", { message: { type: "offer", sdp: "v=0" } });
+    debug.debugError("capture", "failed", new Error("support detail"));
     expect(console.info).not.toHaveBeenCalled();
     expect(page.__PIIK_DEBUG__).toBeUndefined();
+
+    const report = await debug.collectBrowserDebug();
+    expect(report.diagnostics).toEqual({ level: "support" });
+    expect(report.history.maxEvents).toBe(2_048);
+    expect(report.events.find((event) => event.scope === "app" && event.event === "loaded")?.details)
+      .toMatchObject({ level: "support" });
+    expect(report.events.find((event) => event.scope === "capture" && event.event === "requested")?.details)
+      .toEqual({ resolution: "1080p" });
+    expect(report.events.some((event) => event.scope === "signal")).toBe(false);
+    expect(report.events.find((event) => event.scope === "capture" && event.event === "failed")?.details)
+      .toMatchObject({ error: { message: "support detail" } });
+    release?.();
+  });
+
+  it("bounds the support history and retains only its most recent events", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    for (let revision = 0; revision < 2_100; revision++) debug.debugEvent("app", "tick", { revision });
+    const report = await debug.collectBrowserDebug();
+    expect(report.events).toHaveLength(2_048);
+    expect(report.events[0]!.sequence).toBe(report.history.firstSequence);
+    expect(report.events.at(-1)!.details.revision).toBe(2_099);
+    expect(report.partial).toBe(true);
   });
 
   it("retains error causes, stacks and technical context while removing credentials and media", async () => {

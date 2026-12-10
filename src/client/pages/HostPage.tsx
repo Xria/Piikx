@@ -752,19 +752,22 @@ export function HostPage({
   const [debugReportUpload, setDebugReportUpload] = useState<DebugReportUpload | null>(null);
   const debugReportUploadRef = useRef<DebugReportUpload | null>(null);
   // The Host uploads its own classified diagnostics; the role and token come
-  // from signaling and the report travels over HTTP.
+  // from signaling and the report travels over HTTP. Automatic reports belong
+  // to the explicit debug opt-in; a normal session can upload on demand.
   useEffect(() => {
-    if (!browserDebugEnabled || room === null || (!serverHostReportUpload && !serverDebugReportManualUpload)) {
+    const auto = browserDebugEnabled && serverHostReportUpload;
+    const manual = serverDebugReportManualUpload;
+    if (room === null || (!auto && !manual)) {
       setDebugReportUpload(null);
       return;
     }
     const uploads = startDebugReportUploads({
       role: "host",
       initialSequence: browserDebugSequence(),
-      ...(serverHostReportUpload ? {
+      ...(auto ? {
         requestAutoTicket: () => signalRef.current?.send({ type: "request-debug-report-upload" }) === true,
       } : {}),
-      ...(serverDebugReportManualUpload ? {
+      ...(manual ? {
         requestManualTicket: () => signalRef.current?.send({ type: "request-debug-report-upload", manual: true }) === true,
       } : {}),
     });
