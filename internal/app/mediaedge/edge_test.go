@@ -284,7 +284,7 @@ func TestPortMappingCandidateUsesObservedPublicAddress(t *testing.T) {
 			emitted = append(emitted, candidate)
 		},
 	}
-	mapped := mappedAddress{address: "203.0.113.7", port: 41000}
+	mapped := mappedAddress{address: "203.0.113.7", port: 41000, family: ipFamilyV4, localPort: 43210}
 	gathering.emitMappedCandidate(mapped)
 	gathering.emitMappedCandidate(mapped)
 
@@ -295,7 +295,7 @@ func TestPortMappingCandidateUsesObservedPublicAddress(t *testing.T) {
 	if len(fields) < 8 || fields[0] != "candidate:mp1" ||
 		fields[3] != "1694498559" ||
 		fields[4] != "203.0.113.7" || fields[5] != "43211" ||
-		fields[7] != "srflx" {
+		fields[7] != "srflx" || fields[len(fields)-1] != "43210" {
 		t.Fatalf("mapped candidate = %q", emitted[0].Candidate)
 	}
 }

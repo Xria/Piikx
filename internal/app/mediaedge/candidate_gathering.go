@@ -82,10 +82,31 @@ func (gathering *localCandidateGathering) addPion(candidate *webrtc.ICECandidate
 	}
 }
 
+// emitSurveyCandidate publishes one surveyed mapping as the ordinary nsN
+// candidate. The local port belongs to the socket that observed this family:
+// the IPv4 media port or the additive IPv6 port.
+func (gathering *localCandidateGathering) emitSurveyCandidate(mapped mappedAddress) {
+	raddr := "0.0.0.0"
+	if mapped.family == ipFamilyV6 {
+		raddr = "::"
+	}
+	mid := "0"
+	line := uint16(0)
+	gathering.emitCandidate(&webrtc.ICECandidateInit{
+		Candidate: "candidate:ns" + strconv.Itoa(mapped.serverIndex) +
+			" 1 udp " + strconv.Itoa(surveyCandidatePriority) + " " +
+			mapped.address + " " + strconv.Itoa(mapped.port) +
+			" typ srflx raddr " + raddr + " rport " + strconv.Itoa(mapped.localPort),
+		SDPMid: &mid, SDPMLineIndex: &line,
+	})
+}
+
 func (gathering *localCandidateGathering) emitMappedCandidate(
 	mapped mappedAddress,
 ) {
 	if gathering.mappedPort == 0 || mapped.address == "" ||
+		// Gateway mappings are an IPv4 NAT traversal path only.
+		mapped.family != ipFamilyV4 ||
 		mapped.port == gathering.mappedPort {
 		return
 	}
@@ -106,7 +127,7 @@ func (gathering *localCandidateGathering) emitMappedCandidate(
 			" 1 udp " + strconv.Itoa(mappedCandidatePriority) + " " +
 			mapped.address + " " + strconv.Itoa(gathering.mappedPort) +
 			" typ srflx raddr 0.0.0.0 rport " +
-			strconv.Itoa(gathering.socket.localPort),
+			strconv.Itoa(mapped.localPort),
 		SDPMid: &mid, SDPMLineIndex: &line,
 	})
 }
@@ -155,17 +176,8 @@ func (gathering *localCandidateGathering) start() {
 						survey = nil
 						continue
 					}
-					mid := "0"
-					line := uint16(0)
-					gathering.emitCandidate(&webrtc.ICECandidateInit{
-						Candidate: "candidate:ns" + strconv.Itoa(mapped.serverIndex) +
-							" 1 udp " + strconv.Itoa(surveyCandidatePriority) + " " +
-							mapped.address + " " +
-							strconv.Itoa(mapped.port) + " typ srflx raddr 0.0.0.0 rport " +
-							strconv.Itoa(gathering.socket.localPort),
-						SDPMid: &mid, SDPMLineIndex: &line,
-					})
-					if mapping != nil {
+					gathering.emitSurveyCandidate(mapped)
+					if mapping != nil && mapped.family == ipFamilyV4 {
 						observed = append(observed, mapped)
 					} else {
 						gathering.emitMappedCandidate(mapped)

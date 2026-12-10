@@ -62,6 +62,63 @@ func InterfaceIPv4(addresses []Address, name string) (string, error) {
 	return "", errors.New("selected P2P interface has no active IPv4 address")
 }
 
+// ListIPv6 returns active non-loopback global or unique-local IPv6 addresses with their interface names.
+func ListIPv6() ([]Address, error) {
+	interfaces, err := anet.Interfaces()
+	if err != nil {
+		return nil, fmt.Errorf("list network interfaces: %w", err)
+	}
+	unique := make(map[string]Address)
+	for _, networkInterface := range interfaces {
+		if networkInterface.Flags&net.FlagUp == 0 || networkInterface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addresses, addressErr := anet.InterfaceAddrsByInterface(&networkInterface)
+		if addressErr != nil {
+			continue
+		}
+		for _, address := range addresses {
+			ip, _, parseErr := net.ParseCIDR(address.String())
+			if parseErr != nil || !isUsableIPv6(ip) {
+				continue
+			}
+			value := ip.String()
+			if previous, exists := unique[value]; !exists || networkInterface.Name < previous.Name {
+				unique[value] = Address{Address: value, Name: networkInterface.Name}
+			}
+		}
+	}
+	result := make([]Address, 0, len(unique))
+	for _, address := range unique {
+		result = append(result, address)
+	}
+	sort.Slice(result, func(left, right int) bool { return result[left].Address < result[right].Address })
+	if len(result) == 0 {
+		return nil, nil
+	}
+	return result, nil
+}
+
+// InterfaceIPv6 uses the deterministic address order of ListIPv6.
+func InterfaceIPv6(addresses []Address, name string) (string, error) {
+	for _, address := range addresses {
+		if address.Name == name {
+			return address.Address, nil
+		}
+	}
+	return "", errors.New("selected P2P interface has no active IPv6 address")
+}
+
+// isUsableIPv6 reports whether ip is a global or unique-local IPv6 unicast address
+// that can be offered as a P2P host candidate.
+func isUsableIPv6(ip net.IP) bool {
+	if ip == nil || ip.To4() != nil || ip.IsLoopback() || ip.IsUnspecified() ||
+		ip.IsLinkLocalUnicast() || ip.IsMulticast() {
+		return false
+	}
+	return ip.IsGlobalUnicast()
+}
+
 func Addresses() ([]string, error) {
 	addresses, err := List()
 	if err != nil {

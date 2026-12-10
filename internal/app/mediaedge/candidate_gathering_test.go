@@ -301,8 +301,8 @@ func TestSurveyReturnsWhenEveryDestinationAlreadyFailed(t *testing.T) {
 		t.Skipf("IPv6 loopback UDP is unavailable: %v", err)
 	}
 	_ = probe.Close()
-	// A concrete IPv6 loopback socket cannot send an IPv4 Binding request.
-	// This is an immediate transport error, not a missing STUN response.
+	// A concrete IPv6 loopback socket has no IPv4 survey socket, so the
+	// unavailable family is skipped before any doomed Binding request.
 	engine, err := NewEngine(EngineOptions{BindAddress: "[::1]:0"})
 	if err != nil {
 		t.Fatal(err)

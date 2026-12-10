@@ -38,9 +38,11 @@ type iceSocket struct {
 	engine          *Engine
 	scope           socketScope
 	mux             *ice.UDPMuxDefault
+	mux6            *ice.UDPMuxDefault
 	iceMux          ice.UDPMux
 	allowedLocalIPs map[netip.Addr]struct{}
 	localPort       int
+	localPort6      int
 	portMapping     *portmapping.Mapping
 	ctx             context.Context
 	cancel          context.CancelFunc
@@ -63,6 +65,31 @@ func (engine *Engine) socketBindAddress(scope socketScope) (string, error) {
 	ip, err := lan.InterfaceIPv4(addresses, name)
 	if err != nil {
 		return "", err
+	}
+	return net.JoinHostPort(ip, "0"), nil
+}
+
+// listIPv6Addresses is the interface-enumeration seam for the degradation test.
+var listIPv6Addresses = lan.ListIPv6
+
+// socketBindAddress6 resolves the selected interface's optional IPv6 address.
+// The unselected system route and every non-peer scope keep their single socket.
+func (engine *Engine) socketBindAddress6(scope socketScope) (string, error) {
+	if scope != peerSocket || engine.peerInterface == nil {
+		return "", nil
+	}
+	name := engine.peerInterface()
+	if name == "" {
+		return "", nil
+	}
+	addresses, err := listIPv6Addresses()
+	if err != nil {
+		return "", fmt.Errorf("resolve selected P2P interface IPv6: %w", err)
+	}
+	ip, err := lan.InterfaceIPv6(addresses, name)
+	if err != nil {
+		// An interface without IPv6 only loses the additional candidate family.
+		return "", nil
 	}
 	return net.JoinHostPort(ip, "0"), nil
 }
@@ -133,7 +160,48 @@ func (engine *Engine) newICESocket(servers []webrtc.ICEServer, scope socketScope
 	if err != nil {
 		return nil, errors.New("native media UDP socket is unavailable")
 	}
-	return engine.adoptICESocket(connection, servers, scope)
+	socket, err := engine.buildICESocket(connection, servers, scope)
+	if err != nil {
+		return nil, err
+	}
+	if scope == peerSocket {
+		// IPv6 is additive: an unavailable address, bind or mux failure leaves
+		// the IPv4 route, gateway mapping and punch recovery unchanged.
+		socket.addIPv6Mux(engine)
+	}
+	return engine.registerICESocket(socket)
+}
+
+// addIPv6Mux binds the selected interface's IPv6 address beside the primary
+// mux. The primary mux keeps owning localPort, gateway mapping and punching.
+func (socket *iceSocket) addIPv6Mux(engine *Engine) {
+	if socket == nil || socket.mux6 != nil {
+		return
+	}
+	address, err := engine.socketBindAddress6(peerSocket)
+	if err != nil {
+		slog.DebugContext(socket.ctx, "piik-client", "event", "peer-media-ipv6-unavailable", diagnostics.Error(err))
+		return
+	}
+	if address == "" {
+		return
+	}
+	connection, err := engine.listenPacket("udp6", address)
+	if err != nil {
+		slog.DebugContext(socket.ctx, "piik-client", "event", "peer-media-ipv6-bind-failed", diagnostics.Error(err))
+		return
+	}
+	mux, err := forwarding.NewUDPMux(ice.UDPMuxParams{
+		Logger: diagnostics.PionLoggerFactory().NewLogger("piik-ice"), UDPConn: connection,
+	}, "")
+	if err != nil {
+		_ = connection.Close()
+		slog.DebugContext(socket.ctx, "piik-client", "event", "peer-media-ipv6-mux-failed", diagnostics.Error(err))
+		return
+	}
+	socket.mux6 = mux
+	socket.localPort6 = connection.LocalAddr().(*net.UDPAddr).Port
+	socket.iceMux = ice.NewMultiUDPMuxDefault(socket.mux, socket.mux6)
 }
 
 func (engine *Engine) newLocalICESocket() (*iceSocket, error) {
@@ -185,7 +253,18 @@ func (engine *Engine) newLocalICESocket() (*iceSocket, error) {
 
 // Adoption happens before the one PeerConnection is constructed. Discovery and
 // media then keep this exact socket, including any authenticated punched tuple.
+// A punched IPv4 tuple never gains an IPv6 listener.
 func (engine *Engine) adoptICESocket(connection net.PacketConn, servers []webrtc.ICEServer, scope socketScope) (*iceSocket, error) {
+	socket, err := engine.buildICESocket(connection, servers, scope)
+	if err != nil {
+		return nil, err
+	}
+	return engine.registerICESocket(socket)
+}
+
+// buildICESocket owns the primary mux and lifecycle fields. Callers add optional
+// listeners before registration, so shutdown cannot race one into a retired engine.
+func (engine *Engine) buildICESocket(connection net.PacketConn, servers []webrtc.ICEServer, scope socketScope) (*iceSocket, error) {
 	var punchedPeer *net.UDPAddr
 	if prepared, ok := connection.(*PunchedSocket); ok {
 		punchedPeer = prepared.remote
@@ -209,7 +288,7 @@ func (engine *Engine) adoptICESocket(connection net.PacketConn, servers []webrtc
 	if engine.portMapping && scope == peerSocket && len(stunServers(servers)) > 0 {
 		socket.portMapping = portmapping.Start(local.Port, local.IP)
 	}
-	return engine.registerICESocket(socket)
+	return socket, nil
 }
 
 func (engine *Engine) registerICESocket(socket *iceSocket) (*iceSocket, error) {
@@ -298,11 +377,58 @@ func (socket *iceSocket) close() {
 	})
 }
 
+// ipFamily selects the socket and validation family of one STUN observation.
+type ipFamily uint8
+
+const (
+	ipFamilyV4 ipFamily = iota
+	ipFamilyV6
+)
+
+func (family ipFamily) String() string {
+	if family == ipFamilyV6 {
+		return "v6"
+	}
+	return "v4"
+}
+
+// lookupNetwork is the resolver query type for this family.
+func (family ipFamily) lookupNetwork() string {
+	if family == ipFamilyV6 {
+		return "ip6"
+	}
+	return "ip4"
+}
+
 type mappedAddress struct {
 	address string
 	port    int
 	// One-based position in the requested STUN list, independent of response order.
 	serverIndex int
+	// family and localPort identify the family and the local socket that
+	// observed this mapping; candidates must publish that exact local port.
+	family    ipFamily
+	localPort int
+}
+
+// surveySocket returns the mux and local port an observation of this family
+// must use. IPv6 prefers its own mux and otherwise reuses a dual-stack primary.
+func (socket *iceSocket) surveySocket(family ipFamily) (*ice.UDPMuxDefault, int, bool) {
+	if family == ipFamilyV6 && socket.mux6 != nil {
+		return socket.mux6, socket.localPort6, true
+	}
+	local := socket.mux.LocalAddr().(*net.UDPAddr)
+	switch {
+	case local.IP.To4() != nil:
+		// IPv4-bound primary, including 0.0.0.0: only its own family can use it.
+		return socket.mux, socket.localPort, family == ipFamilyV4
+	case local.IP.IsUnspecified():
+		// IPv6 wildcard: Go's dual-stack socket serves either family.
+		return socket.mux, socket.localPort, true
+	default:
+		// Specified IPv6 primary: only IPv6 can use it.
+		return socket.mux, socket.localPort, family == ipFamilyV6
+	}
 }
 
 func (socket *iceSocket) surveySTUN(
@@ -328,33 +454,45 @@ func (socket *iceSocket) surveySTUN(
 				uri.Proto != stun.ProtoTypeUDP || uri.Port < 1 || uri.Port > 65_535 {
 				continue
 			}
-			pending.Add(1)
-			go func() {
-				defer pending.Done()
-				// Resolve each destination independently inside the same bound as
-				// its Binding request; one broken resolver must not stall healthy STUN.
-				addresses, err := resolver.LookupNetIP(surveyContext, "ip4", uri.Host)
-				if err != nil || len(addresses) == 0 {
-					slog.DebugContext(surveyContext, "nat-survey", "event", "resolve-failed", "host", uri.Host, diagnostics.Error(err))
-					return
+			for _, family := range []ipFamily{ipFamilyV4, ipFamilyV6} {
+				mux, localPort, available := socket.surveySocket(family)
+				if !available {
+					slog.DebugContext(surveyContext, "nat-survey", "event", "socket-unavailable",
+						"host", uri.Host, "serverIndex", serverIndex, "family", family.String())
+					continue
 				}
-				address := net.UDPAddrFromAddrPort(netip.AddrPortFrom(addresses[0], uint16(uri.Port)))
-				started := time.Now()
-				mapped, err := socket.stunMapping(surveyContext, &queries, address)
-				if err != nil || mapped == nil || mapped.IP.To4() == nil ||
-					mapped.Port < 1 || mapped.Port > 65_535 {
-					slog.DebugContext(surveyContext, "nat-survey", "event", "binding-failed", "serverPort", address.Port,
-						"durationMs", time.Since(started).Milliseconds(), diagnostics.Error(err))
-					return
-				}
-				slog.DebugContext(surveyContext, "nat-survey", "event", "binding", "serverPort", address.Port,
-					"localPort", socket.localPort, "mappedAddress", diagnostics.ID(mapped.IP.String()), "mappedPort", mapped.Port,
-					"durationMs", time.Since(started).Milliseconds())
-				select {
-				case results <- mappedAddress{address: mapped.IP.String(), port: mapped.Port, serverIndex: serverIndex}:
-				case <-surveyContext.Done():
-				}
-			}()
+				// Resolve each family independently inside the same bound as its
+				// Binding request; a missing record must not hide the other family.
+				pending.Add(1)
+				go func() {
+					defer pending.Done()
+					addresses, err := resolver.LookupNetIP(surveyContext, family.lookupNetwork(), uri.Host)
+					if err != nil || len(addresses) == 0 {
+						slog.DebugContext(surveyContext, "nat-survey", "event", "resolve-failed",
+							"host", uri.Host, "family", family.String(), diagnostics.Error(err))
+						return
+					}
+					address := net.UDPAddrFromAddrPort(netip.AddrPortFrom(addresses[0], uint16(uri.Port)))
+					started := time.Now()
+					mapped, err := socket.stunMapping(surveyContext, &queries, mux, address)
+					if err != nil || mapped == nil || mapped.Port < 1 || mapped.Port > 65_535 ||
+						(family == ipFamilyV6) != (mapped.IP.To4() == nil) {
+						slog.DebugContext(surveyContext, "nat-survey", "event", "binding-failed",
+							"serverPort", address.Port, "family", family.String(), "localPort", localPort,
+							"durationMs", time.Since(started).Milliseconds(), diagnostics.Error(err))
+						return
+					}
+					slog.DebugContext(surveyContext, "nat-survey", "event", "binding",
+						"serverPort", address.Port, "family", family.String(), "localPort", localPort,
+						"mappedAddress", diagnostics.ID(mapped.IP.String()), "mappedPort", mapped.Port,
+						"durationMs", time.Since(started).Milliseconds())
+					select {
+					case results <- mappedAddress{address: mapped.IP.String(), port: mapped.Port,
+						serverIndex: serverIndex, family: family, localPort: localPort}:
+					case <-surveyContext.Done():
+					}
+				}()
+			}
 		}
 	}
 	go func() {

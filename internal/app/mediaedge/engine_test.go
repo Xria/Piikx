@@ -97,11 +97,23 @@ func TestEngineMediaAddressFamilies(t *testing.T) {
 					t.Fatalf("selected ICE pair did not use the requested interface: %v", err)
 				}
 			}
+			allowedPorts := map[int]struct{}{edge.socket.localPort: {}}
+			if edge.socket.localPort6 != 0 {
+				allowedPorts[edge.socket.localPort6] = struct{}{}
+			}
+			sawIPv6Candidate := false
 			for _, stats := range edge.connection.GetStats() {
-				if candidate, ok := stats.(webrtc.ICECandidateStats); ok && candidate.Type == webrtc.StatsTypeLocalCandidate &&
-					int(candidate.Port) != edge.socket.localPort {
-					t.Fatal("ICE candidate did not use the shared media port")
+				if candidate, ok := stats.(webrtc.ICECandidateStats); ok && candidate.Type == webrtc.StatsTypeLocalCandidate {
+					if _, allowed := allowedPorts[int(candidate.Port)]; !allowed {
+						t.Fatal("ICE candidate did not use the shared media port")
+					}
+					if net.ParseIP(candidate.IP).To4() == nil {
+						sawIPv6Candidate = true
+					}
 				}
+			}
+			if edge.socket.mux6 != nil && !sawIPv6Candidate {
+				t.Fatal("the selected interface's IPv6 mux did not gather a host candidate")
 			}
 			if err = writeSourceFrame(source, sfu.VP8KeyFrame8x8, time.Second, time.Second/30); err != nil {
 				t.Fatal(err)
@@ -124,6 +136,17 @@ func TestEngineMediaAddressFamilies(t *testing.T) {
 				t.Fatal("engine shutdown retained its UDP listener")
 			}
 			_ = reopened.Close()
+			if edge.socket.mux6 != nil {
+				address6, err := net.ResolveUDPAddr("udp", edge.socket.mux6.LocalAddr().String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				reopened6, err := net.ListenUDP("udp6", address6)
+				if err != nil {
+					t.Fatal("engine shutdown retained its IPv6 UDP listener")
+				}
+				_ = reopened6.Close()
+			}
 		})
 	}
 }
@@ -158,6 +181,9 @@ func TestOfflinePeerInterfaceDoesNotAffectPublication(t *testing.T) {
 	peer, err := engine.newICESocket(nil, peerSocket)
 	if err != nil || !peer.mux.LocalAddr().(*net.UDPAddr).IP.IsUnspecified() {
 		t.Fatalf("restoring system routing: %v", err)
+	}
+	if peer.mux6 != nil {
+		t.Fatal("the unselected system route opened a second media mux")
 	}
 }
 
@@ -199,24 +225,28 @@ func TestICESocketSTUNUsesOnePortForBothFamilies(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = server.Close() })
-			mapped, err := socket.querySTUN(t.Context(), listener.LocalAddr().(*net.UDPAddr))
+			mapped, err := socket.querySTUN(t.Context(), socket.mux, listener.LocalAddr().(*net.UDPAddr))
 			if err != nil {
 				t.Fatal(err)
 			}
 			if mapped.Port != socket.localPort || !mapped.IP.Equal(test.ip) {
 				t.Fatal("STUN observed a different socket or address family")
 			}
+			surveyURL := "stun:" + listener.LocalAddr().String()
+			observed := make([]mappedAddress, 0, 1)
+			socket.surveySTUN(t.Context(), []webrtc.ICEServer{{URLs: []string{surveyURL}}},
+				func(mapped mappedAddress) { observed = append(observed, mapped) })
 			if test.network == "udp4" {
-				observations := 0
-				socket.surveySTUN(t.Context(), []webrtc.ICEServer{{URLs: []string{"stun:" + listener.LocalAddr().String()}}},
-					func(mapped mappedAddress) {
-						observations++
-						if mapped.port != socket.localPort || net.ParseIP(mapped.address).To4() == nil {
-							t.Error("Native survey did not retain its IPv4 media socket")
-						}
-					})
-				if observations != 1 {
-					t.Fatal("Native IPv4 survey did not emit its observation")
+				if len(observed) != 1 || observed[0].family != ipFamilyV4 ||
+					observed[0].localPort != socket.localPort ||
+					net.ParseIP(observed[0].address).To4() == nil {
+					t.Fatalf("Native IPv4 survey did not retain its IPv4 media socket: %+v", observed)
+				}
+			} else {
+				if len(observed) != 1 || observed[0].family != ipFamilyV6 ||
+					observed[0].localPort != socket.localPort ||
+					net.ParseIP(observed[0].address).To4() != nil {
+					t.Fatalf("Native IPv6 survey did not retain its IPv6 media socket: %+v", observed)
 				}
 			}
 		})

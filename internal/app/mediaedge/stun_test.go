@@ -9,7 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TNTcraftHIM/Piik/internal/diagnostics"
+	"github.com/TNTcraftHIM/Piik/internal/media/forwarding"
 	"github.com/livekit/livekit-server/pkg/sfu"
+	"github.com/pion/ice/v4"
 	"github.com/pion/rtp"
 	"github.com/pion/stun/v4"
 	"github.com/pion/webrtc/v4"
@@ -17,7 +20,14 @@ import (
 
 func bindingServer(t *testing.T, respond func(*stun.Message, *net.UDPAddr, *net.UDPConn)) *net.UDPAddr {
 	t.Helper()
-	listener, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	return bindingServerAt(t, "udp4", net.IPv4(127, 0, 0, 1), respond)
+}
+
+// bindingServerAt binds a Binding-only server to the given local address. Both
+// families use the same response encoder, so tests can exercise IPv6 discovery.
+func bindingServerAt(t *testing.T, network string, ip net.IP, respond func(*stun.Message, *net.UDPAddr, *net.UDPConn)) *net.UDPAddr {
+	t.Helper()
+	listener, err := net.ListenUDP(network, &net.UDPAddr{IP: ip})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,5 +295,88 @@ func TestRestartedGatheringDoesNotReuseRetiredSTUNTransaction(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("new gathering waited for the retired transaction")
+	}
+}
+
+// listenUDPMux builds a concrete media mux for dual-family survey tests.
+func listenUDPMux(network, address string) (*ice.UDPMuxDefault, int, error) {
+	connection, err := net.ListenPacket(network, address)
+	if err != nil {
+		return nil, 0, err
+	}
+	mux, err := forwarding.NewUDPMux(ice.UDPMuxParams{
+		Logger: diagnostics.PionLoggerFactory().NewLogger("test"), UDPConn: connection,
+	}, "")
+	if err != nil {
+		_ = connection.Close()
+		return nil, 0, err
+	}
+	return mux, connection.LocalAddr().(*net.UDPAddr).Port, nil
+}
+
+func TestSurveyUsesObservingFamilySocket(t *testing.T) {
+	mux4, port4, err := listenUDPMux("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mux4.Close() })
+	mux6, port6, err := listenUDPMux("udp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback UDP is unavailable: %v", err)
+	}
+	t.Cleanup(func() { _ = mux6.Close() })
+	engine, err := NewEngine(EngineOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = engine.Close() })
+	ctx, cancel := context.WithCancel(engine.ctx)
+	socket := &iceSocket{
+		engine: engine, scope: peerSocket, mux: mux4, mux6: mux6,
+		iceMux:    ice.NewMultiUDPMuxDefault(mux4, mux6),
+		localPort: port4, localPort6: port6, ctx: ctx, cancel: cancel,
+	}
+	t.Cleanup(socket.close)
+	server4 := bindingServerAt(t, "udp4", net.IPv4(127, 0, 0, 1),
+		func(request *stun.Message, sender *net.UDPAddr, listener *net.UDPConn) {
+			answerBinding(request, sender, listener, 40_000)
+		})
+	server6 := bindingServerAt(t, "udp6", net.IPv6loopback,
+		func(request *stun.Message, sender *net.UDPAddr, listener *net.UDPConn) {
+			answerBinding(request, sender, listener, 41_000)
+		})
+	urls := []string{
+		"stun:" + server4.String(),
+		"stun:" + net.JoinHostPort(server6.IP.String(), strconv.Itoa(server6.Port)),
+	}
+	observed := make(map[ipFamily]mappedAddress)
+	socket.surveySTUN(t.Context(), []webrtc.ICEServer{{URLs: urls}}, func(mapped mappedAddress) {
+		observed[mapped.family] = mapped
+	})
+	if len(observed) != 2 {
+		t.Fatalf("family observations = %+v", observed)
+	}
+	if v4 := observed[ipFamilyV4]; v4.address != "127.0.0.1" || v4.port != 40_000 ||
+		v4.localPort != port4 || v4.serverIndex != 1 {
+		t.Fatalf("IPv4 observation = %+v", v4)
+	}
+	if v6 := observed[ipFamilyV6]; v6.address != "::1" || v6.port != 41_000 ||
+		v6.localPort != port6 || v6.serverIndex != 2 {
+		t.Fatalf("IPv6 observation used the wrong mux port or destination: %+v", v6)
+	}
+}
+
+func TestSurveySkipsFamilyWithoutSocket(t *testing.T) {
+	engine, err := NewEngine(EngineOptions{BindAddress: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = engine.Close() })
+	socket := testICESocket(t, engine)
+	started := time.Now()
+	socket.surveySTUN(t.Context(), []webrtc.ICEServer{{URLs: []string{"stun:[::1]:9"}}},
+		func(mappedAddress) { t.Error("survey without an IPv6 socket emitted a candidate") })
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("unavailable family retained its survey timer: %v", elapsed)
 	}
 }

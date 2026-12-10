@@ -6,18 +6,19 @@ import (
 	"net"
 
 	"github.com/TNTcraftHIM/Piik/internal/diagnostics"
+	"github.com/pion/ice/v4"
 	"github.com/pion/stun/v4"
 	"golang.org/x/sync/singleflight"
 )
 
 // A gathering owns its in-flight observations; retaining the media socket does
 // not let a successor reuse an earlier transaction's delayed mapping response.
-func (socket *iceSocket) stunMapping(ctx context.Context, queries *singleflight.Group, server *net.UDPAddr) (*stun.XORMappedAddress, error) {
+func (socket *iceSocket) stunMapping(ctx context.Context, queries *singleflight.Group, mux *ice.UDPMuxDefault, server *net.UDPAddr) (*stun.XORMappedAddress, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	result := queries.DoChan(server.String(), func() (any, error) {
-		return socket.querySTUN(ctx, server)
+		return socket.querySTUN(ctx, mux, server)
 	})
 	select {
 	case <-ctx.Done():
@@ -32,16 +33,16 @@ func (socket *iceSocket) stunMapping(ctx context.Context, queries *singleflight.
 	}
 }
 
-func (socket *iceSocket) querySTUN(ctx context.Context, server *net.UDPAddr) (*stun.XORMappedAddress, error) {
+func (socket *iceSocket) querySTUN(ctx context.Context, mux *ice.UDPMuxDefault, server *net.UDPAddr) (*stun.XORMappedAddress, error) {
 	request := stun.MustBuild(stun.TransactionID, stun.BindingRequest)
 	// Use an independent registration so late cleanup cannot retire the next
 	// query or an ICE connection. The UDP socket and healthy media stay intact.
 	key := fmt.Sprintf("stun-%x", request.TransactionID)
-	connection, err := socket.mux.GetConn(key, socket.mux.LocalAddr())
+	connection, err := mux.GetConn(key, mux.LocalAddr())
 	if err != nil {
 		return nil, err
 	}
-	defer socket.mux.RemoveConnByUfrag(key)
+	defer mux.RemoveConnByUfrag(key)
 	defer connection.Close()
 	return querySTUNBinding(ctx, connection, server, request)
 }
