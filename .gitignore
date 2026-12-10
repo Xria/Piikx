@@ -34,3 +34,6 @@ Thumbs.db
 
 # Scratch work from local sessions; keep durable findings in docs.
 /temp/
+
+# Private-branch notes and evidence stay on this machine.
+/docs/private/

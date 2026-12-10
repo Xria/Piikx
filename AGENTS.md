@@ -14,13 +14,15 @@
 - Follow the [documentation owner map](./docs/standards/documentation.md#owners)
   for private additions. Use the [Chinese private index](./docs/private/README.md)
   to find private notes and the original upstream documents edited on this branch.
+  `docs/private/` stays local and ignored by Git: edit it, never commit it.
 - Complete each requested change, run the relevant checks, inspect the diff, and
   create a local commit describing the actual changes. Use a clear Conventional
   Commit subject and include useful implementation and validation details in
   the body.
-- Never push, publish branches/tags, open remote PRs, or enable automatic
-  publication. Keep all Git delivery local. These user instructions override
-  upstream contribution instructions about pushing or opening PRs.
+- Push only when the user explicitly asks, and only to the user's own GitHub
+  fork. Never push to `origin` (upstream), publish tags, open remote PRs, or
+  enable automatic publication. These user instructions override upstream
+  contribution instructions about pushing or opening PRs.
 - Private **打包** builds both the Linux amd64 Server image and the complete
   Windows amd64 App from one committed revision through
   `scripts/package-private-release.ps1`. Advance the local `release` branch only

@@ -22,7 +22,7 @@ verification procedures stay in [CONTRIBUTING.md](../../CONTRIBUTING.md).
 | Current product behavior | [Rooms](./rooms-access.md), [routing](./routing-transport.md), [media](./media-quality.md), [lifecycle](./presentation-lifecycle.md) | One owner per domain; promises, boundaries and non-obvious invariants |
 | Architecture decisions | `docs/adr/` | Decision status, rationale and consequences; explicitly supersede changed clauses |
 | Measurements and external evidence | `docs/research/` | Date, sources, observations, inference, limits and license scope |
-| Private-branch additions | [私有分支文档](../private/README.md) | Chinese-only notes under `docs/private/`, with private evidence under `docs/private/research/`. Upstream documents keep their paths. |
+| Private-branch additions | [私有分支文档](../private/README.md) | Chinese-only notes under `docs/private/`, with private evidence under `docs/private/research/`; the folder stays local and ignored by Git. Upstream documents keep their paths. |
 | Deployment and configuration | `docs/deployment.md`, `docs/operations/`, `docs/standards/configuration.md` | Runnable operator reference; no per-release diary |
 | Compact product map | `docs/project-memory.md` | Stable summaries and domain navigation, not implementation inventories |
 | Current execution/deployment index | `docs/status.md` | Current boundaries and pointers; exact artifact identity stays in release metadata |
