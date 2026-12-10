@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const output = resolve(process.argv[2] ?? `${root}/docs/private/assets/color-test-1080p.png`);
+const output = resolve(process.argv[2] ?? `${root}/build/color-test-1080p.png`);
 
 const width = 1920;
 const height = 1080;

@@ -274,7 +274,7 @@ fixed for the current share and is reconsidered for a new share.
 ADR-0007 owns probe and negotiation mechanics.
 
 AV1 Main is an additional preference for Host Browser direct edges only, under
-[private ADR-P0003](../private/adr/p0003-browser-direct-av1.zh-CN.md). Auto adds
+private ADR-P0003. Auto adds
 it only when a separate bounded AV1 probe on the actual sender sustains the
 target cadence and reports a power-efficient encoder; MediaCapabilities may only
 skip that probe. The AV1 choice adds it whenever the Browser can send AV1 Main.
@@ -298,7 +298,7 @@ does not by itself prove hardware acceleration, and Web content cannot select a
 specific MFT, NVENC, AMF, or QSV implementation.
 
 Windows native capture uses the same controls. Its AV1 choice, under
-[private ADR-P0004](../private/adr/p0004-native-av1-full-chain.zh-CN.md), sends
+private ADR-P0004, sends
 hardware AV1 Main only (direct NVENC on NVIDIA, otherwise a Media Foundation
 encoder) when the App reports an AV1 encoder and an existing SFU advertises
 `sfuAv1`; otherwise it keeps native Auto and the Host is told which of the two
@@ -588,8 +588,8 @@ every path to `P` without restarting capture or connections.
   follows the cap. Apps without the `uploadBitrateLimit` capability keep Native
   edges at `P`.
 
-The [requirements](../private/research/host-upload-bandwidth-limit.zh-CN.md)
-own the detailed rules and acceptance list.
+The private requirements note `research/host-upload-bandwidth-limit.zh-CN.md`
+owns the detailed rules and acceptance list.
 
 ## Screen Audio
 

@@ -11,13 +11,10 @@
   `f2f9d27db66565f9234c16d46ddd10f4d143cc16`, and has merged upstream v2.9.0,
   revision `87b06f2f2d2b706ad214c1645eb4a72f425de768`.
 - Follow the [documentation owner map](./docs/standards/documentation.md#owners)
-  for private additions. Use the [Chinese private index](./docs/private/README.md)
-  to find private notes and the original upstream documents edited on this branch.
-  `docs/private/` is the separate private repository `Xria/Piikx-private-docs`,
-  ignored by this one: commit its changes inside `docs/private` and push them to
-  that repository, keeping viewer and server addresses and local user paths as
-  placeholders. Cloud agents first clone it with
-  `git clone https://github.com/Xria/Piikx-private-docs.git docs/private`.
+  for private additions. Private notes live in `D:\Code\PIIK-project\docs`, a
+  local Git repository kept apart from this one: commit their changes there and
+  never copy them back here. Its Chinese `README.md` indexes the private notes
+  and the original upstream documents edited on this branch.
 - Complete each requested change, run the relevant checks, inspect the diff, and
   create a local commit describing the actual changes. Use a clear Conventional
   Commit subject and include useful implementation and validation details in
@@ -32,8 +29,8 @@
   after both packages pass verification. Extract each verified App ZIP beside
   its archive and update the ignored `Piik App.lnk` in the packaging workspace
   to launch that build. **更新** uploads and upgrades the Server
-  package. [Private packaging](./docs/private/README.md#打包与更新)
-  owns the entry point, outputs and App replacement procedure.
+  package. 打包与更新 in the private notes' `README.md` owns the entry point,
+  outputs and App replacement procedure.
 - Server and App must not check upstream releases or probe the project website.
   App public invitations use the [documented STUN defaults](./docs/standards/configuration.md#piik-app-configuration)
   unless overridden with `PIIK_STUN_URLS`. The configured Site owns its STUN
@@ -114,10 +111,10 @@ invocation; follow their relevant guidance without importing unrelated workflows
 ## Durable Truth
 
 - Start substantial work by reading [project memory](./docs/project-memory.md),
-  [status](./docs/status.md), the relevant [private TODO](./docs/private/todo.zh-CN.md)
-  or [upstream TODO](./docs/todo.md), and only the relevant product module, ADR,
-  research, or operations document. Then inspect branch, HEAD, status, staged
-  diff, and worktrees.
+  [status](./docs/status.md), the relevant private TODO (`todo.zh-CN.md` in the
+  private notes) or [upstream TODO](./docs/todo.md), and only the relevant
+  product module, ADR, research, or operations document. Then inspect branch,
+  HEAD, status, staged diff, and worktrees.
 - Use the [standards index](./docs/standards/README.md) and
   [documentation owner map](./docs/standards/documentation.md#owners): product
   behavior, engineering, visual language, versions, evidence and operations each

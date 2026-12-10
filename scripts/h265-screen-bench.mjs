@@ -94,7 +94,7 @@ main{margin-left:284px;white-space:pre;tab-size:4} i{display:inline-block;width:
 }
 
 function docPage() {
-  const md = ["docs/private/research/one-to-one-quality.zh-CN.md", "docs/private/README.md"]
+  const md = ["docs/guide/network.zh-CN.md", "docs/guide/troubleshooting.zh-CN.md"]
     .flatMap((f) => readFileSync(join(repo, f), "utf8").split(/\r?\n/));
   const body = [];
   for (const line of md) {

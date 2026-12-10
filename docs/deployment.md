@@ -157,7 +157,7 @@ resulting network behavior. Prepare private upgrades from reviewed local commits
 
 ## Private Windows Packaging
 
-For the private Windows workspace, see [打包与更新](./private/README.md#打包与更新).
+For the private Windows workspace, see 打包与更新 in the private notes (`D:\Code\PIIK-project\docs\README.md`).
 
 ## Atomic Cutover
 

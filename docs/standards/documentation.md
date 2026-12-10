@@ -22,11 +22,11 @@ verification procedures stay in [CONTRIBUTING.md](../../CONTRIBUTING.md).
 | Current product behavior | [Rooms](./rooms-access.md), [routing](./routing-transport.md), [media](./media-quality.md), [lifecycle](./presentation-lifecycle.md) | One owner per domain; promises, boundaries and non-obvious invariants |
 | Architecture decisions | `docs/adr/` | Decision status, rationale and consequences; explicitly supersede changed clauses |
 | Measurements and external evidence | `docs/research/` | Date, sources, observations, inference, limits and license scope |
-| Private-branch additions | [私有分支文档](../private/README.md) | Chinese-only notes under `docs/private/`, with private evidence under `docs/private/research/`; the folder is the separate private repository `Xria/Piikx-private-docs`, ignored here and cloned into `docs/private/`. Upstream documents keep their paths. |
+| Private-branch additions | Private notes in `D:\Code\PIIK-project\docs` | Chinese-only notes indexed by their `README.md`, with private ADRs under `adr/` and private evidence under `research/`; a local Git repository kept apart from this one. Upstream documents keep their paths. |
 | Deployment and configuration | `docs/deployment.md`, `docs/operations/`, `docs/standards/configuration.md` | Runnable operator reference; no per-release diary |
 | Compact product map | `docs/project-memory.md` | Stable summaries and domain navigation, not implementation inventories |
 | Current execution/deployment index | `docs/status.md` | Current boundaries and pointers; exact artifact identity stays in release metadata |
-| Remaining work and decisions | [Upstream TODO](../todo.md) · [Private TODO](../private/todo.zh-CN.md) | One entry per item in its own scope, with executable work separated from parked ideas |
+| Remaining work and decisions | [Upstream TODO](../todo.md) · private TODO (`todo.zh-CN.md` in the private notes) | One entry per item in its own scope, with executable work separated from parked ideas |
 | Evidence boundaries | `docs/verification-status.md` | Compact limits that affect product claims; no duplicate retest ledger |
 | Completed history | Git commits and PRs | Changes and outcomes; do not reproduce them in memory or TODO |
 

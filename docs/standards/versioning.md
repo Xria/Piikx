@@ -149,8 +149,8 @@ with the Site's `piik-build.json` and offer a refresh when they differ; nothing
 checks upstream releases. The release and source procedures in this file
 are upstream reference material.
 [Configuration](./configuration.md#piik-app-configuration) owns the resulting
-network behavior and [private packaging](../private/README.md#打包与更新) the
-local packaging workflow.
+network behavior and the private notes' 打包与更新 section the local packaging
+workflow.
 
 ### Major-Upgrade Guidance
 

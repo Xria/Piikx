@@ -334,7 +334,7 @@ Force Relay. The Host page lists Agora economy, Agora realtime, then the server
 relay; an unset choice defaults to Agora economy, and a saved choice wins.
 Exhausting the monthly quota immediately retires the Agora publication and makes
 the share P2P-only in either mode. Remote input is unavailable over Agora edges.
-See [Private ADR-P0001](../private/adr/p0001-agora-rtc-sfu-video.zh-CN.md).
+See private ADR-P0001.
 
 Embedded SFU offer/answer, ICE and output demand use the existing authenticated room
 WebSocket. The server binds each physical connection to the current participant,

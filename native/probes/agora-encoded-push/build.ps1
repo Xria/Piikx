@@ -1,7 +1,7 @@
 #requires -Version 7.0
 # Builds the ADR-P0005 encoded-push probe into the ignored build/agora-native-spike
-# work directory. docs/private/research/agora-native-encoded-push.zh-CN.md owns
-# the procedure and results.
+# work directory. The private note research/agora-native-encoded-push.zh-CN.md
+# owns the procedure and results.
 param(
     [string] $Sdk = (Join-Path $PSScriptRoot '../../../build/agora-native-sdk/x/Agora_Native_SDK_for_Windows_FULL/sdk'),
     [string] $WorkDir = (Join-Path $PSScriptRoot '../../../build/agora-native-spike')

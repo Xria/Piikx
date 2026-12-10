@@ -100,7 +100,7 @@ voice. App Local and public-link mode use their existing P2P configuration.
 | `AGORA_MONTHLY_MINUTES` | Monthly budget in standard minutes, default `10000`. |
 | `AGORA_USAGE_PATH` | Absolute usage file path, default `agora-usage.json` beside `ROOM_DATABASE_PATH`. Required when `ROOM_DATABASE_PATH=:memory:`. |
 
-See [the Agora configuration and console setup](../private/adr/p0001-agora-rtc-sfu-video.zh-CN.md#配置与控制台).
+Private ADR-P0001 in the private notes owns the Agora configuration and console setup.
 
 The SQLite parent directory must exist and be writable. The systemd template
 sets `/var/lib/piik/rooms.sqlite` under its managed state directory; the

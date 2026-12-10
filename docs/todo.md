@@ -4,7 +4,7 @@ Last reviewed: 2026-11-21
 
 This ledger contains unfinished work and explicit owner holds. Product modules
 own behavior; research and Git/PRs own evidence and completed history.
-Private-branch work is tracked in the [Chinese private TODO](./private/todo.zh-CN.md).
+Private-branch work is tracked in the Chinese private TODO (`todo.zh-CN.md` in the private notes).
 
 ## Now
 

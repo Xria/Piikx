@@ -19,7 +19,7 @@ This page indexes developer and maintainer references.
 | Send a useful bug report | [Diagnostics and export](./standards/configuration.md#diagnostics) |
 | Translate Piik or improve wording | [Translation guide](./guide/translating.md) · [中文翻译教程](./guide/translating.zh-CN.md) |
 | Check release and platform readiness | [Current status](./status.md) |
-| Private branch changes, packaging and research | [私有分支文档（中文）](./private/README.md) |
+| Private branch changes, packaging and research | 私有分支文档（中文）, kept outside this repository in `D:\Code\PIIK-project\docs` |
 
 The introduction, getting-started, App, self-hosting, service-management and translation guides are available in English and Chinese.
 Technical references keep one shared version.
@@ -109,7 +109,7 @@ and [website preview and publishing](./operations/website.md).
 | Documentation or a duplicated rule | [Documentation ownership](./standards/documentation.md) |
 | Checks, PRs, integration or cleanup | [Contributing](../CONTRIBUTING.md) |
 
-For ongoing work, see the [upstream TODO](./todo.md) and [私有分支待办](./private/todo.zh-CN.md).
+For ongoing work, see the [upstream TODO](./todo.md) and the private TODO (`todo.zh-CN.md` in the private notes).
 [Project memory](./project-memory.md) provides the compact product map.
 [Status](./status.md) indexes current source and deployment boundaries.
 Completed work lives in Git history and pull requests.

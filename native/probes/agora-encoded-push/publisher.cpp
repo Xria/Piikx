@@ -1,6 +1,6 @@
 // ADR-P0005 probe: pushes a prerecorded Annex B H.264 stream to an Agora
 // channel through Native SDK 4.7.0's external encoded video source.
-// docs/private/research/agora-native-encoded-push.zh-CN.md owns the build and
+// The private note research/agora-native-encoded-push.zh-CN.md owns the build and
 // run procedure, the measured results and the SDK pitfalls. build.ps1 places the
 // executable in build/agora-native-spike/bin; that work directory holds logs.
 #define WIN32_LEAN_AND_MEAN
