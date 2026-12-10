@@ -19,10 +19,11 @@
   create a local commit describing the actual changes. Use a clear Conventional
   Commit subject and include useful implementation and validation details in
   the body.
-- Push only when the user explicitly asks, and only to the user's own GitHub
-  fork. Never push to `origin` (upstream), publish tags, open remote PRs, or
-  enable automatic publication. These user instructions override upstream
-  contribution instructions about pushing or opening PRs.
+- Push branches, push tags or publish Releases only when the user explicitly
+  asks, and only to the user's own GitHub fork (remote `fork`). Never push to
+  `origin` (upstream), open remote PRs, or enable automatic publication. These
+  user instructions override upstream contribution instructions about pushing
+  or opening PRs.
 - Private **打包** builds both the Linux amd64 Server image and the complete
   Windows amd64 App from one committed revision through
   `scripts/package-private-release.ps1`. Advance the local `release` branch only
