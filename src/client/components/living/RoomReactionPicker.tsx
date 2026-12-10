@@ -2,7 +2,6 @@ import { isThrow, type ReactionId } from "../../../shared/room-interactions";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { PawnSvg } from "./Pawn";
-import { participantColor } from "./participant-color";
 import { ReactionIcon } from "./RoomReaction";
 import { Tooltip } from "./Tooltip";
 
@@ -32,7 +31,7 @@ export function RoomReactionTarget({ person, selfPeerId, hostPeerId }: {
     aria-label={person ? t("interaction.withPerson", { name: person.displayName }) : t("interaction.express")}>
     <span className="lr-person-menu-name">
       <span className="lr-person-menu-portrait">{person
-        ? <PawnSvg color={participantColor(person.peerId)} host={person.peerId === hostPeerId} />
+        ? <PawnSvg identity={person.peerId} host={person.peerId === hostPeerId} />
         : <Glyph name="smile" size={22} />}</span>
       <span>{!vis && <small>{t(self ? "interaction.express" : "interaction.toPerson")}</small>}
         <Tooltip overflow={{ text: person?.displayName ?? t("interaction.participant"), selector: "b" }}>

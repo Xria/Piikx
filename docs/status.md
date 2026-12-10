@@ -1,6 +1,6 @@
 # Current Status
 
-Last updated: 2026-11-06
+Last updated: 2026-12-10
 
 This is the compact execution/deployment index. Product modules own behavior,
 [verification status](./verification-status.md) summarizes material evidence limits,
@@ -8,7 +8,7 @@ and Git/PRs own completed history.
 
 ## Accepted Release Contract
 
-- The 2.0 release boundary uses Browser/server v24, Native control v10 and
+- The 2.0 release boundary uses Browser/server v25, Native control v10 and
   capture v7. App and Site must upgrade together; 1.x cannot participate in a
   2.0 session. SQLite schema 2 is unchanged.
   [Versioning](./standards/versioning.md#public-compatibility-promise) owns

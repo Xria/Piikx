@@ -15,7 +15,6 @@ import {
 import { useCopy } from "../../ui/copy";
 import { PawnSvg } from "./Pawn";
 import { Tooltip } from "./Tooltip";
-import { participantColor } from "./participant-color";
 import {
   topologyLayoutForWidth,
   type TopologyLayout,
@@ -419,8 +418,7 @@ export const RouteTree = memo(function RouteTree({
           transform={`translate(${centeredPawnX(hostPos.x, PAWN_SCALE)}, ${centeredPawnY(hostPos.y, PAWN_SCALE)}) scale(${PAWN_SCALE})`}
         >
           <PawnSvg
-            color={participantColor(hostPeerId ?? hostIdentity ?? "host-pending")}
-            identity={hostPeerId ?? hostIdentity ?? undefined}
+            identity={hostPeerId ?? hostIdentity ?? "host-pending"}
             host
           />
         </g>
@@ -455,7 +453,7 @@ export const RouteTree = memo(function RouteTree({
               className={`lr-route-node${node.ready ? "" : " is-pending"}${hovered ? " is-hovered" : ""}${selected ? " is-selected" : ""}`}
               transform={`translate(${centeredPawnX(point.x, PAWN_SCALE)}, ${centeredPawnY(point.y, PAWN_SCALE)}) scale(${PAWN_SCALE})`}
             >
-              <PawnSvg color={participantColor(node.key)} identity={node.key} />
+              <PawnSvg identity={node.key} />
               {hovered && !selected ? (
                 <PawnOutline className="lr-route-hover" />
               ) : null}
@@ -478,7 +476,7 @@ export const RouteTree = memo(function RouteTree({
               className={`lr-route-node${point.waiting ? " is-pending" : ""}${hovered ? " is-hovered" : ""}${selected ? " is-selected" : ""}`}
               transform={`translate(${centeredPawnX(point.x, PAWN_SCALE)}, ${centeredPawnY(point.y, PAWN_SCALE)}) scale(${PAWN_SCALE})`}
             >
-              <PawnSvg color={participantColor(point.viewer.peerId)} identity={point.viewer.peerId} />
+              <PawnSvg identity={point.viewer.peerId} />
               {hovered && !selected ? (
                 <PawnOutline className="lr-route-hover" />
               ) : null}

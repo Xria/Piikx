@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
 import { HostMark } from "./HostMark";
 import { bindParticipantMotion, participantMotion } from "./participant-motion";
+import { useParticipantColor } from "./participant-appearance";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { Glyph } from "../../ui/icons";
 
@@ -52,10 +53,13 @@ function PawnAdornment({ voice, collaboration, host }: PawnState) {
 }
 
 export function PawnSvg({ color, host, identity, voice, collaboration }: PawnState & {
-  color: string; identity?: string;
+  /** Explicit colour for previews; the app lets the identity's accent decide. */
+  color?: string; identity?: string;
 }) {
   const root = useRef<SVGSVGElement>(null);
   const surfaceDocument = useSurfaceDocument();
+  const themed = useParticipantColor(identity, color ?? "var(--you)");
+  const fill = color ?? themed;
   const motion = identity ? participantMotion(identity) : null;
   useLayoutEffect(() => {
     if (identity && root.current) return bindParticipantMotion(root.current, identity);
@@ -67,7 +71,7 @@ export function PawnSvg({ color, host, identity, voice, collaboration }: PawnSta
       "--person-gaze-x": `${host ? 1.6 : motion.gaze}px`,
       "--person-gaze-y": host ? "-1.4px" : "0px",
     } as CSSProperties : undefined}>
-    <g className="lr-reaction-body"><g className="lr-person-body" fill={color}>
+    <g className="lr-reaction-body"><g className="lr-person-body" fill={fill}>
       <PersonShape host={host} />
       <PawnAdornment host={host} voice={voice} collaboration={collaboration} />
     </g></g>

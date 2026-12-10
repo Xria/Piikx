@@ -18,7 +18,7 @@ const (
 	MaxViewersPerRoomLimit      = 20
 	MaxParticipantsPerRoomLimit = MaxViewersPerRoomLimit + 1
 	MaxSignalBytes              = 64 * 1024
-	SignalingProtocol           = "piik-v24"
+	SignalingProtocol           = "piik-v25"
 	RoomCodeLength              = 4
 	MaxMediaRouteRevision       = MaxSafeInteger
 	MaxIceServerURLs            = 8
@@ -31,6 +31,7 @@ const (
 	PersistentNativeEdgeDegradedWindows = 3
 
 	MaxDisplayNameCodePoints     = 24
+	MaxAccentHue                 = 359 // OKLCH hue in degrees, see participantAccentSchema.
 	DefaultViewerDisplayName     = "观众"
 	DefaultHostDisplayNamePrefix = "房主"
 

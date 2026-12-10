@@ -4,7 +4,7 @@ import { CHAT_OVERLAY_LIMITS } from "../../lib/room-preferences";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { Btn, SwitchItem } from "./primitives";
-import { participantColor } from "./participant-color";
+import { useParticipantColor } from "./participant-appearance";
 import { Tooltip } from "./Tooltip";
 import "./room-chat-overlay.css";
 
@@ -78,8 +78,9 @@ function ConnectedOverlay({ session, visible }: { session: RoomInteractionSessio
 function ChatFlight({ message, now, colorBySender }: {
   message: ReturnType<RoomInteractionSession["getSnapshot"]>["overlayMessages"][number]; now: () => number; colorBySender: boolean;
 }) {
+  const personColor = useParticipantColor(message.sender.peerId, "var(--you)");
   return <span className={`lr-chat-flight${colorBySender ? " is-colored" : ""}`} data-lane={message.lane} style={{ "--chat-lane": message.lane,
-    "--chat-person-color": colorBySender ? participantColor(message.sender.peerId) : undefined,
+    "--chat-person-color": colorBySender ? personColor : undefined,
     animationDuration: `${message.durationMs}ms` } as CSSProperties} onAnimationStart={event => {
       // Mounting or returning from reduced motion uses the remaining lifetime.
       for (const animation of event.currentTarget.getAnimations()) {

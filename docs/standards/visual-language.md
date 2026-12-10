@@ -446,11 +446,15 @@ These are **identity/object colours**, not status. A green pawn remains green
 in a failed scene; a successful scene does not turn other people green. Real
 roster identities use the shared UUID colour function to generate stable hues,
 lightness and chroma outside the upholstery/crown's amber range, not a fixed
-list or the illustrative "you versus others" palette. The same identity keeps
-its colour across surfaces, themes and roster changes, without colour-assignment
-messages. Similar colours remain possible; names and self/Host marks identify
-people. Actor positions and identities remain stable from the first panel to
-the result.
+list or the illustrative "you versus others" palette. A participant may replace
+that automatic hue with one chosen from the ten-colour palette by opening the
+colour dot on their own name tag. The palette stays inside the automatic range,
+clear of the upholstery and crown; the chosen hue travels with presence like the
+display name and renders through the same function, keeping one lightness and
+chroma so it does not drift between sessions. The same identity keeps its colour
+across surfaces, themes and roster changes. Similar colours remain possible;
+names and self/Host marks identify people. Actor positions and identities remain
+stable from the first panel to the result.
 
 Room pawns, tooltip/status comics and introduction participants use
 a round head, half-oval body and two restrained eyes. Reuse the shared

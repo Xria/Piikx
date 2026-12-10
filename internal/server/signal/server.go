@@ -758,6 +758,7 @@ type authRequest struct {
 	routePolicy     protocol.RoutePolicy
 	viewerPresence  bool
 	displayName     *string
+	accent          *protocol.Int
 	roomOnly        bool
 	roomSession     bool
 }
@@ -776,6 +777,7 @@ func authRequestOf(message protocol.ClientMessage) (authRequest, bool) {
 			routePolicy:     m.RoutePolicy,
 			viewerPresence:  m.ViewerPresence,
 			displayName:     displayNameString(m.DisplayName),
+			accent:          m.Accent,
 			roomOnly:        m.RoomOnly,
 			roomSession:     m.RoomSession,
 		}, true
@@ -789,6 +791,7 @@ func authRequestOf(message protocol.ClientMessage) (authRequest, bool) {
 			routePreference: m.RoutePreference,
 			viewerPresence:  m.ViewerPresence,
 			displayName:     displayNameString(m.DisplayName),
+			accent:          m.Accent,
 		}, true
 	}
 	return authRequest{}, false
@@ -947,6 +950,7 @@ func (s *Server) completeAuthentication(sess *session, request authRequest, part
 		peerID:          participant.PeerID,
 		shareGeneration: shareGeneration,
 		displayName:     displayName,
+		accent:          request.accent,
 		viewerPresence:  request.viewerPresence,
 		roomSession:     request.roomSession,
 	}
@@ -1475,6 +1479,14 @@ func (s *Server) handleAuthenticatedMessage(sess *session, authenticated *authen
 		}
 		name := string(m.DisplayName)
 		authenticated.displayName = &name
+		s.sendViewerPresence(authenticated.roomID)
+	case protocol.SetAccentMessage:
+		if authenticated.role == protocol.RoleHost && !authenticated.viewerPresence {
+			s.sendError(sess, "FORBIDDEN", "Accents require the Web presence capability")
+			return
+		}
+		accent := m.Accent
+		authenticated.accent = &accent
 		s.sendViewerPresence(authenticated.roomID)
 	case protocol.SubscribeAudioPresenceMessage:
 		if authenticated.role == protocol.RoleViewer {

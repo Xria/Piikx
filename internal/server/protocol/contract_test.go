@@ -291,7 +291,7 @@ const (
 func authenticatedHost() []member {
 	return []member{
 		{"type", `"authenticated"`},
-		{"protocol", `"piik-v24"`},
+		{"protocol", `"piik-v25"`},
 		{"peerId", `"host_12345678"`},
 		{"maxViewers", `8`},
 		{"endpointMediaCopyCapacity", `2`},
@@ -509,18 +509,27 @@ func TestViewerPresence(t *testing.T) {
 		{"host entry with mediaReady", `{"type":"viewer-presence","viewers":[` +
 			`{"role":"host","peerId":"host_12345678","displayName":"分享者",` +
 			`"upstream":{"kind":"none"},"mediaReady":true}]}`, false},
+		{"chosen accent", `{"type":"viewer-presence","viewers":[{"role":"viewer",` +
+			`"peerId":"viewer_12345678","displayName":"小明","accent":215,` +
+			`"upstream":{"kind":"peer","peerId":"viewer_parent_12345678"}}]}`, true},
+		{"accent out of range", `{"type":"viewer-presence","viewers":[{"role":"viewer",` +
+			`"peerId":"viewer_12345678","displayName":"小明","accent":360,` +
+			`"upstream":{"kind":"peer","peerId":"viewer_parent_12345678"}}]}`, false},
+		{"null accent", `{"type":"viewer-presence","viewers":[{"role":"viewer",` +
+			`"peerId":"viewer_12345678","displayName":"小明","accent":null,` +
+			`"upstream":{"kind":"peer","peerId":"viewer_parent_12345678"}}]}`, false},
 	} {
 		assertServerMessage(t, sample.name, []byte(sample.raw), sample.want)
 	}
 }
 
 func TestViewerPresenceConstructors(t *testing.T) {
-	host := HostPresenceEntry("host_12345678", "分享者")
+	host := HostPresenceEntry("host_12345678", "分享者", nil)
 	if host.Upstream != NoUpstream() || host.MediaReady {
 		t.Fatalf("host presence entry must carry {kind:\"none\"} and no mediaReady: %+v", host)
 	}
 	encoded, err := marshalJSON(NewViewerPresenceEntry(
-		"viewer_12345678", "小明", SfuUpstream(), false))
+		"viewer_12345678", "小明", SfuUpstream(), false, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,12 +537,21 @@ func TestViewerPresenceConstructors(t *testing.T) {
 		t.Fatalf("mediaReady must be omitted when false: %s", encoded)
 	}
 	encoded, err = marshalJSON(NewViewerPresenceEntry(
-		"viewer_12345678", "小明", SfuUpstream(), true))
+		"viewer_12345678", "小明", SfuUpstream(), true, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Contains(encoded, []byte(`"mediaReady":true`)) {
 		t.Fatalf("mediaReady must be emitted when true: %s", encoded)
+	}
+	accent := Int(215)
+	encoded, err = marshalJSON(NewViewerPresenceEntry(
+		"viewer_12345678", "小明", SfuUpstream(), false, &accent))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(encoded, []byte(`"accent":215`)) {
+		t.Fatalf("a chosen accent must be emitted: %s", encoded)
 	}
 }
 
@@ -766,7 +784,7 @@ func TestEncodeServerMessageDoesNotEscapeHTML(t *testing.T) {
 	encoded, err := EncodeServerMessage(ViewerPresenceMessage{
 		Type: "viewer-presence",
 		Viewers: []ParticipantPresenceEntry{
-			HostPresenceEntry("host_12345678", "a<b>&c"),
+			HostPresenceEntry("host_12345678", "a<b>&c", nil),
 		},
 	})
 	if err != nil {
@@ -869,7 +887,7 @@ func TestOptionalAndNullableAreExact(t *testing.T) {
 // A host authenticate without routePolicy takes DEFAULT_ROUTE_POLICY.
 func TestAuthenticateAppliesTheRoutePolicyDefault(t *testing.T) {
 	message, err := DecodeClientMessage([]byte(
-		`{"type":"authenticate","protocol":"piik-v24","roomId":"1234","role":"host",` +
+		`{"type":"authenticate","protocol":"piik-v25","roomId":"1234","role":"host",` +
 			`"token":"` + repeat("a", 43) + `","clientId":"client_12345678"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -885,7 +903,7 @@ func TestAuthenticateAppliesTheRoutePolicyDefault(t *testing.T) {
 
 func TestAuthenticateAcceptsPersistentRoomSessionOptIn(t *testing.T) {
 	message, err := DecodeClientMessage([]byte(
-		`{"type":"authenticate","protocol":"piik-v24","roomId":"1234","role":"host",` +
+		`{"type":"authenticate","protocol":"piik-v25","roomId":"1234","role":"host",` +
 			`"token":"` + repeat("a", 43) + `","clientId":"client_12345678","roomSession":true,"roomOnly":true}`))
 	if err != nil {
 		t.Fatal(err)
@@ -895,7 +913,7 @@ func TestAuthenticateAcceptsPersistentRoomSessionOptIn(t *testing.T) {
 		t.Fatalf("decoded %#v, want room-session opt-in and room-only state", message)
 	}
 	if _, err := DecodeClientMessage([]byte(
-		`{"type":"authenticate","protocol":"piik-v24","roomId":"1234","role":"host",` +
+		`{"type":"authenticate","protocol":"piik-v25","roomId":"1234","role":"host",` +
 			`"token":"` + repeat("a", 43) + `","clientId":"client_12345678","roomOnly":true}`)); err == nil {
 		t.Fatal("accepted roomOnly without roomSession opt-in")
 	}

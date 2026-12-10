@@ -42,7 +42,8 @@ func (s *Server) sendViewerPresence(roomID string) {
 		hostState.roomID == roomID &&
 		hostState.peerID == host.PeerID &&
 		hostState.displayName != nil {
-		viewers = append(viewers, protocol.HostPresenceEntry(host.PeerID, protocol.DisplayName(*hostState.displayName)))
+		viewers = append(viewers, protocol.HostPresenceEntry(
+			host.PeerID, protocol.DisplayName(*hostState.displayName), hostState.accent))
 	}
 
 	for _, viewer := range connectedViewers {
@@ -67,7 +68,7 @@ func (s *Server) sendViewerPresence(roomID string) {
 			}
 		}
 		viewers = append(viewers, protocol.NewViewerPresenceEntry(
-			viewer.PeerID, protocol.DisplayName(*viewerState.displayName), upstream, mediaReady))
+			viewer.PeerID, protocol.DisplayName(*viewerState.displayName), upstream, mediaReady, viewerState.accent))
 	}
 	encoded, err := protocol.EncodeServerMessage(protocol.ViewerPresenceMessage{
 		Type:    "viewer-presence",

@@ -935,30 +935,32 @@ func (v *RouteDiagnosticSnapshot) UnmarshalJSON(data []byte) error {
 // ---------------------------------------------------------------------------
 
 // ParticipantPresenceEntry mirrors participantPresenceEntrySchema. The viewer
-// variant is viewerPresenceEntrySchema.
+// variant is viewerPresenceEntrySchema. Accent carries the chosen OKLCH hue;
+// nil means the rendering owner derives the automatic identity colour.
 type ParticipantPresenceEntry struct {
 	Role        Role               `json:"role"`
 	PeerID      string             `json:"peerId"`
 	DisplayName DisplayName        `json:"displayName"`
+	Accent      *Int               `json:"accent,omitempty"`
 	Upstream    MediaRouteUpstream `json:"upstream"`
 	MediaReady  bool               `json:"mediaReady,omitempty"`
 }
 
 // HostPresenceEntry builds the host entry, whose upstream is always
 // { kind: "none" } and which never carries mediaReady.
-func HostPresenceEntry(peerID string, displayName DisplayName) ParticipantPresenceEntry {
+func HostPresenceEntry(peerID string, displayName DisplayName, accent *Int) ParticipantPresenceEntry {
 	return ParticipantPresenceEntry{
-		Role: RoleHost, PeerID: peerID, DisplayName: displayName, Upstream: NoUpstream(),
+		Role: RoleHost, PeerID: peerID, DisplayName: displayName, Accent: accent, Upstream: NoUpstream(),
 	}
 }
 
 // NewViewerPresenceEntry builds a viewer entry; mediaReady is emitted only
 // when true, matching `...(mediaReady ? { mediaReady: true } : {})`.
 func NewViewerPresenceEntry(
-	peerID string, displayName DisplayName, upstream MediaRouteUpstream, mediaReady bool,
+	peerID string, displayName DisplayName, upstream MediaRouteUpstream, mediaReady bool, accent *Int,
 ) ParticipantPresenceEntry {
 	return ParticipantPresenceEntry{
-		Role: RoleViewer, PeerID: peerID, DisplayName: displayName,
+		Role: RoleViewer, PeerID: peerID, DisplayName: displayName, Accent: accent,
 		Upstream: upstream, MediaReady: mediaReady,
 	}
 }
@@ -973,6 +975,12 @@ func (v *ParticipantPresenceEntry) UnmarshalJSON(data []byte) error {
 	}
 	if err := present.require("role", "peerId", "displayName", "upstream"); err != nil {
 		return err
+	}
+	if err := present.optional("accent"); err != nil {
+		return err
+	}
+	if present.has("accent") && (v.Accent == nil || !inRangeInt(*v.Accent, 0, MaxAccentHue)) {
+		return errors.New("presence accent is out of range")
 	}
 	if !ValidOpaqueID(v.PeerID) {
 		return errors.New("presence peerId is not an opaque id")

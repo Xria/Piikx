@@ -329,6 +329,18 @@ export class SignalingClient {
     return this.send({ type: "set-display-name", displayName });
   }
 
+  /** The chosen accent travels with the identity and every presence update. */
+  setAccent(accent: number): boolean {
+    if (
+      this.identity.role === "host" &&
+      this.identity.viewerPresence !== true
+    ) {
+      return false;
+    }
+    this.identity.accent = accent;
+    return this.send({ type: "set-accent", accent });
+  }
+
   setSharingPaused(paused: boolean): boolean {
     if (this.identity.role !== "host") {
       return false;

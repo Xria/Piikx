@@ -121,6 +121,8 @@ import {
   readStoredDisplayName,
   saveDisplayName,
 } from "../lib/display-name";
+import { readStoredAccent, saveAccent } from "../lib/participant-accent";
+import { ParticipantAccentsProvider } from "../components/living/participant-appearance";
 import { useDocumentTitle } from "../ui/document-title";
 import { deriveHostStatus, deriveParticipantStatus, type HostPhase } from "../ui/media-status";
 import {
@@ -569,6 +571,7 @@ export function HostPage({
   const [displayNameDraft, setDisplayNameDraft] = useState(displayName);
   const [displayNameError, setDisplayNameError] = useState(false);
   const [editingDisplayName, setEditingDisplayName] = useState(false);
+  const [accent, setAccent] = useState<number | null>(() => readStoredAccent());
   const [viewerQualityEvidence, setViewerQualityEvidence] = useState<
     ReadonlyMap<string, ViewerQualityEvidencePresentation>
   >(() => new Map());
@@ -3188,6 +3191,8 @@ export function HostPage({
     setDisplayName(initialDisplayName);
     setDisplayNameDraft(initialDisplayName);
     setDisplayNameError(false);
+    const initialAccent = readStoredAccent();
+    setAccent(initialAccent);
     const signal = new SignalingClient(
       {
         roomId: activeRoom.roomId,
@@ -3200,6 +3205,7 @@ export function HostPage({
         routePolicy: shareRoutePolicy(),
         viewerPresence: true,
         displayName: initialDisplayName,
+        ...(initialAccent === null ? {} : { accent: initialAccent }),
       },
       {
         onStatus: (status) => {
@@ -4328,6 +4334,12 @@ export function HostPage({
     }
   }
 
+  function changeAccent(next: number): void {
+    setAccent(next);
+    saveAccent(next);
+    signalRef.current?.setAccent(next);
+  }
+
   function joinRoomFromStage(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     const route = roomRouteForExplicitEntry(joinRoomCode);
@@ -4343,6 +4355,16 @@ export function HostPage({
   // One identity for the Host body everywhere (couch, name tag, topology) so
   // the pawn is not recoloured per surface while the peer id is still pending.
   const hostIdentity = hostPeerId ?? hostClientIdRef.current ?? "host-pending";
+  // Presence owns every other participant's accent; the local choice covers the
+  // Host before its own presence entry arrives and while the room is offline.
+  const participantAccents = useMemo(() => {
+    const accents = new Map<string, number>();
+    for (const participant of participantPresence) {
+      if (participant.accent !== undefined) accents.set(participant.peerId, participant.accent);
+    }
+    if (accent !== null) accents.set(hostIdentity, accent);
+    return accents;
+  }, [participantPresence, accent, hostIdentity]);
 
   const couchEntries: CouchEntry[] = viewers.map((viewer) => {
     const grant = nativeActive && remoteControlState?.coPlay
@@ -4490,7 +4512,7 @@ export function HostPage({
       ? <p className="lr-upload-limit-status is-warn">{t("host.upload.status.appOutdated")}</p> : null}
   </>;
 
-  return (
+  const content = (
     <div className="lr-app">
       <AppHeader
         atHome
@@ -5077,6 +5099,8 @@ export function HostPage({
                     <NameTag
                       name={displayName}
                       identity={hostIdentity}
+                      accent={accent}
+                      onAccentChange={changeAccent}
                     />
                     <Btn
                       icon="pencil"
@@ -5396,4 +5420,6 @@ export function HostPage({
       </main>
     </div>
   );
+
+  return <ParticipantAccentsProvider accents={participantAccents}>{content}</ParticipantAccentsProvider>;
 }

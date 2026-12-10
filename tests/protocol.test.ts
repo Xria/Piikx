@@ -224,7 +224,7 @@ describe("client signaling protocol", () => {
   });
 
   it("uses the current strict signaling generation", () => {
-    expect(SIGNALING_PROTOCOL).toBe("piik-v24");
+    expect(SIGNALING_PROTOCOL).toBe("piik-v25");
   });
 
   it("keeps signaling challenges strict and sequence-only", () => {
@@ -564,6 +564,32 @@ describe("client signaling protocol", () => {
       clientMessageSchema.safeParse({
         type: "set-display-name",
         displayName: " Cafe\u0301 ",
+      }).success,
+    ).toBe(false);
+    expect(
+      clientMessageSchema.safeParse({
+        type: "authenticate",
+        protocol: SIGNALING_PROTOCOL,
+        roomId,
+        role: "viewer",
+        clientId: "client_12345678",
+        accent: 215,
+      }).success,
+    ).toBe(true);
+    for (const accent of [0, 359]) {
+      expect(clientMessageSchema.safeParse({ type: "set-accent", accent }).success).toBe(true);
+    }
+    for (const accent of [-1, 360, 12.5, null, "215"]) {
+      expect(clientMessageSchema.safeParse({ type: "set-accent", accent }).success).toBe(false);
+    }
+    expect(
+      clientMessageSchema.safeParse({
+        type: "authenticate",
+        protocol: SIGNALING_PROTOCOL,
+        roomId,
+        role: "viewer",
+        clientId: "client_12345678",
+        accent: 360,
       }).success,
     ).toBe(false);
     expect(DEFAULT_VIEWER_DISPLAY_NAME).toBe("观众");
@@ -1587,12 +1613,27 @@ describe("server signaling protocol", () => {
     expect(
       serverMessageSchema.safeParse({
         type: "viewer-presence",
+        viewers: [{ ...viewer, accent: 340, mediaReady: true }],
+      }).success,
+    ).toBe(true);
+    for (const accent of [-1, 360, 12.5, null]) {
+      expect(
+        serverMessageSchema.safeParse({
+          type: "viewer-presence",
+          viewers: [{ ...viewer, accent }],
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      serverMessageSchema.safeParse({
+        type: "viewer-presence",
         viewers: [
           viewer,
           {
             role: "host",
             peerId: "host_12345678",
             displayName: "分享者",
+            accent: 200,
             upstream: { kind: "none" },
           },
         ],

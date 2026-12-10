@@ -5,7 +5,6 @@ import { labelParticipantNames } from "../../lib/viewer-presence";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { BackButton, Btn } from "./primitives";
-import { participantColor } from "./participant-color";
 import { FloatingPanel } from "./FloatingPanel";
 import { PawnSvg } from "./Pawn";
 import { Couch, type CouchProps } from "./Couch";
@@ -196,7 +195,7 @@ function InteractionPanel({ session, state, voice, ...couch }: ConnectedProps & 
           const previous = state.messages[index - 1];
           const continuation = previous?.sender.peerId === message.sender.peerId && previous.sender.displayName === message.sender.displayName;
           const participant = participants.find(person => person.peerId === message.sender.peerId);
-          const avatar = <PawnSvg color={participantColor(message.sender.peerId)} host={message.sender.role === "host"} />;
+          const avatar = <PawnSvg identity={message.sender.peerId} host={message.sender.role === "host"} />;
           return <div key={message.id} className={`lr-chat-message${message.isSelf ? " is-self" : ""}${continuation ? " is-continuation" : ""}`}>
             {!continuation && (participant ? <Tooltip className="lr-chat-avatar" kind="hint-reaction-picker"
               text={vis ? undefined : t("interaction.withPerson", { name: participant.displayName })}>

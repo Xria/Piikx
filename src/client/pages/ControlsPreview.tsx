@@ -89,6 +89,7 @@ export function ControlsPreview() {
   const [paused, setPaused] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [name, setName] = useState("Piik friend");
+  const [accent, setAccent] = useState<number | null>(null);
   const [editingName, setEditingName] = useState(false);
   const [invalid, setInvalid] = useState(false);
   const [sourceOpen, setSourceOpen] = useState(displayPreview);
@@ -278,7 +279,8 @@ export function ControlsPreview() {
                 onChange={event => setName(event.target.value)} /></span>
               <Btn icon="check" title="host.nameSave" onClick={() => setEditingName(false)} />
               <Btn icon="x" title="host.nameCancel" onClick={() => setEditingName(false)} />
-            </> : <><NameTag name={name || "Piik friend"} identity={`preview-${role}-name`} />
+            </> : <><NameTag name={name || "Piik friend"} identity={`preview-${role}-name`} accent={accent}
+              onAccentChange={setAccent} />
               <Btn icon="pencil" cap="common.edit" collapsibleCaption title="host.nameEdit" hint="hint-rename" onClick={() => setEditingName(true)} /></>}
           </div>
           <div className={`lr-row-group lr-group-actions lr-${role === "host" ? "host-diagnostics" : "viewer-actions"}-slot`}>

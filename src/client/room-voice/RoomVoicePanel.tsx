@@ -7,7 +7,6 @@ import { AudioVolumeControl } from "../components/living/AudioVolumeControl";
 import { AudioVolumeMenu } from "../components/living/AudioVolumeMenu";
 import { PawnSvg } from "../components/living/Pawn";
 import { Tooltip } from "../components/living/Tooltip";
-import { participantColor } from "../components/living/participant-color";
 import { labelParticipantNames } from "../lib/viewer-presence";
 import { useCopy } from "../ui/copy";
 import { Glyph } from "../ui/icons";
@@ -136,8 +135,8 @@ export function RoomVoicePanel({ session, names, onSelectParticipant }: Props & 
               <button type="button" className="lr-voice-avatar"
               aria-label={t("interaction.withPerson", { name: member.label })}
               onClick={event => onSelectParticipant(member.peerId, event.currentTarget)}>
-              <PawnSvg color={participantColor(member.peerId)} identity={member.peerId} host={member.peerId === state.room?.hostPeerId} />
-            </button></Tooltip> : <PawnSvg color={participantColor(member.peerId)} identity={member.peerId} host={member.peerId === state.room?.hostPeerId} />}
+              <PawnSvg identity={member.peerId} host={member.peerId === state.room?.hostPeerId} />
+            </button></Tooltip> : <PawnSvg identity={member.peerId} host={member.peerId === state.room?.hostPeerId} />}
             <Tooltip className="lr-voice-name-tip" overflow={{ text: member.label, selector: ".lr-voice-name" }}><b><span className="lr-voice-name">{member.label}</span>{member.peerId === state.peerId && <span className={vis ? "visually-hidden" : undefined}>{`, ${t("voice.self")}`}</span>}</b></Tooltip>
             <Tooltip toggleOnClick kind={member.joined ? member.publicationId ? "hint-voice-microphone-on" : "hint-voice-microphone-off" : "hint-voice-join"}
               text={vis ? undefined : t(status.label)}>

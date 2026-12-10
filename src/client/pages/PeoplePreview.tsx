@@ -13,7 +13,6 @@ import { PawnDetail } from "../components/living/PawnDetail";
 import { RouteTree } from "../components/living/RouteTree";
 import { ViewerOverview } from "../components/living/ViewerOverview";
 import { Chip, Row, SwitchItem } from "../components/living/primitives";
-import { participantColor } from "../components/living/participant-color";
 import { labelParticipantSnapshot } from "../lib/viewer-presence";
 import { deriveParticipantStatus } from "../ui/media-status";
 import { useCopy } from "../ui/copy";
@@ -148,9 +147,9 @@ export function PeoplePreview() {
     </div>
     <div className="cp-people-room" data-guides={guides || undefined}>
       <div className="cp-sync" role="group" aria-label={en ? "The same Host in two places" : "同一位房主，两个位置"}>
-        <span><PawnSvg color={participantColor(HOST_ID)} identity={HOST_ID} host /><small>{en ? "Host view" : "房主这边"}</small></span>
+        <span><PawnSvg identity={HOST_ID} host /><small>{en ? "Host view" : "房主这边"}</small></span>
         <span className="cp-sync-caption">{en ? "One person, the same gesture" : "同一个人，同一个小动作"}</span>
-        <span><PawnSvg color={participantColor(HOST_ID)} identity={HOST_ID} host /><small>{en ? "Viewer view" : "朋友那边"}</small></span>
+        <span><PawnSvg identity={HOST_ID} host /><small>{en ? "Viewer view" : "朋友那边"}</small></span>
       </div>
       <Couch view={view} host={{ key: HOST_ID, name: hostName, you: view === "host" }}
         voiceState={roomVoice}

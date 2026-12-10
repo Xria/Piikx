@@ -74,6 +74,8 @@ import {
   readStoredDisplayName,
   saveDisplayName,
 } from "../lib/display-name";
+import { readStoredAccent, saveAccent } from "../lib/participant-accent";
+import { ParticipantAccentsProvider } from "../components/living/participant-appearance";
 import { useDocumentTitle } from "../ui/document-title";
 import { deriveViewerStatus, deriveParticipantStatus } from "../ui/media-status";
 import { clearViewerGrant, getStableClientId } from "../lib/session";
@@ -237,6 +239,7 @@ export function ViewerPage({
   const [displayNameDraft, setDisplayNameDraft] = useState(displayName);
   const [displayNameError, setDisplayNameError] = useState(false);
   const [editingDisplayName, setEditingDisplayName] = useState(false);
+  const [accent, setAccent] = useState<number | null>(() => readStoredAccent());
   const [participantPresence, setParticipantPresence] = useState<
     ParticipantPresenceEntry[] | null
   >(null);
@@ -337,6 +340,8 @@ export function ViewerPage({
     useRef<ViewerQualityEvidenceReporter | null>(null);
   const qualityFrameProofGenerationRef = useRef<number | null>(null);
   const displayNameRef = useRef(displayName);
+  const accentRef = useRef(accent);
+  accentRef.current = accent;
   useEffect(() => {
     if (hasCustomDisplayName) return;
     const fallback = defaultViewerDisplayName(vis);
@@ -655,6 +660,7 @@ export function ViewerPage({
           ? { viewerPassword: viewerPasswordAttempt.password }
           : {}),
         displayName: displayNameRef.current,
+        ...(accentRef.current === null ? {} : { accent: accentRef.current }),
         viewerPresence: true,
       },
       {
@@ -2245,6 +2251,12 @@ export function ViewerPage({
     signalRef.current?.setDisplayName(saved);
   }
 
+  function changeAccent(next: number): void {
+    setAccent(next);
+    saveAccent(next);
+    signalRef.current?.setAccent(next);
+  }
+
   function submitViewerPassword(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     if (!viewerPasswordSchema.safeParse(viewerPasswordDraft).success) {
@@ -2434,8 +2446,18 @@ export function ViewerPage({
     )
     .map((viewer) => viewer.peerId);
   const selectedRelayChild = viewers.find(viewer => viewer.peerId === selectedPawn && selectableRelayChildren.includes(viewer.peerId));
+  // Presence owns every other participant's accent; the local choice covers the
+  // Viewer before its own presence entry arrives and while the room is offline.
+  const participantAccents = useMemo(() => {
+    const accents = new Map<string, number>();
+    for (const participant of participantPresence ?? []) {
+      if (participant.accent !== undefined) accents.set(participant.peerId, participant.accent);
+    }
+    if (accent !== null) accents.set(selfPeerId ?? viewerClientId, accent);
+    return accents;
+  }, [participantPresence, accent, selfPeerId, viewerClientId]);
 
-  return (
+  const content = (
     <div className="lr-app">
       <AppHeader
         {...(debugReportManualUpload ? {
@@ -2699,6 +2721,8 @@ export function ViewerPage({
                     <NameTag
                       name={displayName}
                       identity={selfPeerId ?? viewerClientId}
+                      accent={accent}
+                      onAccentChange={changeAccent}
                     />
                     <Btn
                       key="edit-name"
@@ -2831,6 +2855,8 @@ export function ViewerPage({
       </main>
     </div>
   );
+
+  return <ParticipantAccentsProvider accents={participantAccents}>{content}</ParticipantAccentsProvider>;
 }
 
 function routeViaFromPresence(

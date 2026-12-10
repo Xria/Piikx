@@ -21,6 +21,7 @@ import {
   readDisplayName,
   saveDisplayName,
 } from "../src/client/lib/display-name.ts";
+import { readStoredAccent, saveAccent } from "../src/client/lib/participant-accent.ts";
 import { say, setCopy } from "../src/client/ui/copy.ts";
 import {
   clearHostRoom,
@@ -125,6 +126,26 @@ describe("browser-local display name", () => {
     expect(readDisplayName()).toBe("Café 玩家");
     expect(saveDisplayName("   ")).toBe("观众");
     expect(readDisplayName()).toBe("观众");
+  });
+
+  it("stores a bounded accent and drops a malformed preference", () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => values.set(key, value),
+        removeItem: (key: string) => values.delete(key),
+      },
+    });
+
+    expect(readStoredAccent()).toBeNull();
+    saveAccent(215);
+    expect(readStoredAccent()).toBe(215);
+    for (const malformed of ["360", "12.5", "sky", "-1"]) {
+      values.set("piik:accent:v1", malformed);
+      expect(readStoredAccent()).toBeNull();
+      expect(values.has("piik:accent:v1")).toBe(false);
+    }
   });
 
   it("extends only colliding room-scoped peer ID suffixes", () => {

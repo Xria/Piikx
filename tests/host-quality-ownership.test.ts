@@ -960,7 +960,8 @@ describe("Host room ownership", () => {
       SignalingClient: Signal, hostRoomSessionAvailable: true, roomInteractionsAvailable: true, roomReactionIds: undefined,
       visRef: ref(false), hostClientIdRef: ref(null), displayNameRef: ref("Host"),
       getStableClientId: () => "host-client", defaultHostDisplayName: () => "Host", readDisplayName: () => "Host",
-      setDisplayName: vi.fn(), setDisplayNameDraft: vi.fn(), setDisplayNameError: vi.fn(),
+      readStoredAccent: () => null,
+      setDisplayName: vi.fn(), setDisplayNameDraft: vi.fn(), setDisplayNameError: vi.fn(), setAccent: vi.fn(),
       setInteractionSession: vi.fn(), resetDebugScreenshot: vi.fn(), handleDebugScreenshotMessage: vi.fn(), setServerDebugScreenshot: vi.fn(), setSignalStatus: vi.fn(), forgetRoom,
       onAuthorizationRequired: vi.fn(), clearHostRoom: vi.fn(), writePreferredRoom: vi.fn(),
     });

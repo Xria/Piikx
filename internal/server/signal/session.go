@@ -14,13 +14,15 @@ import (
 
 // Handlers compare authenticatedSession pointers to reject work from an
 // authentication replaced between dispatch and use. Empty shareGeneration
-// means no share; nil displayName means the participant has no display name.
+// means no share; nil displayName means the participant has no display name;
+// nil accent keeps that participant's automatic identity colour.
 type authenticatedSession struct {
 	roomID          string
 	role            protocol.Role
 	peerID          string
 	shareGeneration string
 	displayName     *string
+	accent          *protocol.Int
 	viewerPresence  bool
 	roomSession     bool
 }

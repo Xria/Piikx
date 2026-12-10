@@ -3,7 +3,6 @@ import { formatPacketLossPercent } from "../connection-details";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import { PawnSvg } from "./Pawn";
-import { participantColor } from "./participant-color";
 import type { StatusDescriptor } from "../../ui/media-status";
 import { Tooltip } from "./Tooltip";
 import { METRIC_PRESENTATION, metricHintText, type MetricLabel } from "./metric-presentation";
@@ -117,7 +116,7 @@ export function ViewerOverview({
               >
                 <span className="lr-viewer-overview-person">
                   <span className="lr-viewer-overview-pawn">
-                    <PawnSvg color={participantColor(entry.key)} identity={entry.key} />
+                    <PawnSvg identity={entry.key} />
                     <i className="lr-pawn-led" data-tone={entry.status.tone}
                       data-pulse={entry.status.pulse || undefined} aria-hidden="true" />
                   </span>

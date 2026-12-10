@@ -1024,6 +1024,7 @@ type presenceEntry struct {
 	Role        string                      `json:"role"`
 	PeerID      string                      `json:"peerId"`
 	DisplayName string                      `json:"displayName"`
+	Accent      *protocol.Int               `json:"accent,omitempty"`
 	Upstream    protocol.MediaRouteUpstream `json:"upstream"`
 	MediaReady  *bool                       `json:"mediaReady,omitempty"`
 }
@@ -1104,6 +1105,7 @@ func isMediaReady(entry presenceEntry) bool {
 type presenceOptions struct {
 	routePreference *protocol.ViewerRoutePreference
 	displayName     string
+	accent          *int
 	viewerPresence  bool
 	viewerPassword  string
 	codeOnly        bool
@@ -1160,6 +1162,9 @@ func authenticate(
 		if presence.displayName != "" {
 			message["displayName"] = presence.displayName
 		}
+		if presence.accent != nil {
+			message["accent"] = *presence.accent
+		}
 	} else {
 		if presence.viewerPassword != "" {
 			message["viewerPassword"] = presence.viewerPassword
@@ -1168,6 +1173,9 @@ func authenticate(
 		}
 		if presence.displayName != "" {
 			message["displayName"] = presence.displayName
+		}
+		if presence.accent != nil {
+			message["accent"] = *presence.accent
 		}
 		if presence.viewerPresence {
 			message["viewerPresence"] = true
@@ -1842,10 +1850,48 @@ func TestSignalReportsEveryOnlineViewerWithoutExpandingHostMediaFanout(t *testin
 	expectStrings(t, "display names after disconnect", displayNames(viewerPresenceEntries(afterDisconnect)), []string{"阿明", "阿青"})
 }
 
+// A chosen participant accent travels with presence exactly like a display name.
+func TestSignalBroadcastsAChosenParticipantAccent(t *testing.T) {
+	h := startHarness(t, harnessOptions{})
+	hostAccent, viewerAccent := 140, 215
+	host := openClient(t, h)
+	authenticate(t, host, h.room, protocol.RoleHost, "accent-host", 1, "",
+		presenceOptions{viewerPresence: true, displayName: "房主", accent: &hostAccent})
+	nextViewerPresenceMatching(t, host, func(message presenceMessage) bool {
+		return len(viewerPresenceEntries(message)) == 0
+	})
+
+	viewer := openClient(t, h)
+	viewerAuth := authenticate(t, viewer, h.room, protocol.RoleViewer, "accent-viewer", 1, "",
+		presenceOptions{viewerPresence: true, displayName: "小明", accent: &viewerAccent})
+	joined := nextViewerPresenceMatching(t, host, func(message presenceMessage) bool {
+		entries := viewerPresenceEntries(message)
+		return len(entries) == 1 && entries[0].Accent != nil && int(*entries[0].Accent) == viewerAccent
+	})
+	if entry := hostPresenceEntry(joined); entry == nil || entry.Accent == nil || int(*entry.Accent) != hostAccent {
+		t.Fatalf("host accent missing from roster: %s", joined.raw)
+	}
+	self := nextViewerPresenceMatching(t, viewer, func(message presenceMessage) bool {
+		entries := viewerPresenceEntries(message)
+		return len(entries) == 1 && entries[0].PeerID == viewerAuth.PeerID
+	})
+	if entries := viewerPresenceEntries(self); entries[0].Accent == nil || int(*entries[0].Accent) != viewerAccent {
+		t.Fatalf("the Viewer must see its own accent: %s", self.raw)
+	}
+
+	viewer.sendJSON(map[string]any{"type": "set-accent", "accent": 340})
+	changed := nextViewerPresenceMatching(t, host, func(message presenceMessage) bool {
+		entries := viewerPresenceEntries(message)
+		return len(entries) == 1 && entries[0].Accent != nil && int(*entries[0].Accent) == 340
+	})
+	if entry := hostPresenceEntry(changed); entry == nil || entry.Accent == nil || int(*entry.Accent) != hostAccent {
+		t.Fatalf("host accent must survive a Viewer accent change: %s", changed.raw)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // quality evidence forwarding
 // ---------------------------------------------------------------------------
-
 func TestSignalForwardsExactDirectViewerReceiveEvidenceToHost(t *testing.T) {
 	now := newClock(10_000)
 	h := startHarness(t, harnessOptions{now: now.now})

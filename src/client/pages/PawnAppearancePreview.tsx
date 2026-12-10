@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { PawnSvg, type PawnState } from "../components/living/Pawn";
-import { participantColor } from "../components/living/participant-color";
 import { SwitchItem } from "../components/living/primitives";
 import { useCopy } from "../ui/copy";
 import "./pawn-appearance-preview.css";
@@ -44,7 +43,7 @@ export function PawnAppearancePreview({ guides, onGuides }: {
       </div>
       <div className="cp-pawn-motion-figures">
         {[false, true].map(large => <figure key={String(large)} className={large ? "is-large" : undefined}>
-          <span className="cp-pawn-figure"><PawnSvg color={participantColor(SAMPLE_ID)} identity={SAMPLE_ID}
+          <span className="cp-pawn-figure"><PawnSvg identity={SAMPLE_ID}
             host={host} voice={voice ? { microphone, deafened } : undefined} collaboration={collaboration} /></span>
           <figcaption>{large ? "2×" : "48px"}</figcaption>
         </figure>)}
@@ -52,7 +51,7 @@ export function PawnAppearancePreview({ guides, onGuides }: {
     </div>
     <div className="cp-pawn-samples">
       {SAMPLES.map(({ label, state }, index) => <figure key={index}>
-        <span className="cp-pawn-figure"><PawnSvg color={participantColor(SAMPLE_ID)} identity={SAMPLE_ID} {...state} /></span>
+        <span className="cp-pawn-figure"><PawnSvg identity={SAMPLE_ID} {...state} /></span>
         <figcaption>{label[en ? 1 : 0].split(en ? ", " : "，").map(part => <span key={part}>{part}</span>)}</figcaption>
       </figure>)}
     </div>
@@ -61,7 +60,7 @@ export function PawnAppearancePreview({ guides, onGuides }: {
       : "正常收听时戴在头上，闭耳机时挂在脖子上。麦克风与远控权限仍独立显示。"}</p>
     <div className="cp-pawn-headphone-comparison">
       {[false, true].flatMap(deafened => [true, false].map(microphone => <figure key={`${deafened}-${microphone}`}>
-        <span className="cp-pawn-figure"><PawnSvg color={participantColor(SAMPLE_ID)} identity={SAMPLE_ID}
+        <span className="cp-pawn-figure"><PawnSvg identity={SAMPLE_ID}
           voice={{ microphone, deafened }} collaboration /></span>
         <figcaption><span>{en ? deafened ? "Deafened" : "Listening" : deafened ? "闭耳机" : "收听中"}</span>
           <span>{en ? microphone ? "Mic on" : "Muted" : microphone ? "开麦" : "闭麦"}</span></figcaption>

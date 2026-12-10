@@ -1,16 +1,41 @@
 import { identityHash } from "../../lib/identity-hash";
 
-// Identity alone owns the colour across the couch, chat and topology. Leave the
-// upholstery/crown's amber range out; vary lightness and chroma independently.
-export function participantColor(identity: string): string {
+// Identity owns the automatic colour across the couch, chat and topology.
+// Leave the upholstery/crown's amber range out; vary lightness and chroma
+// independently. A participant may replace the hue with a chosen accent; a
+// chosen colour keeps one lightness and chroma so it does not drift between
+// sessions the way a fresh identity would.
+const ACCENT_LIGHTNESS = 0.7;
+const ACCENT_CHROMA = 0.15;
+
+// Chosen accent hues stay inside the automatic range (140°–30° across zero),
+// away from the couch's amber/orange and the crown's gold. The rendering owner,
+// not a stored colour, produces the final sRGB value on every client.
+export const PARTICIPANT_ACCENT_CHOICES = [
+  { hue: 140, id: "pine" },
+  { hue: 165, id: "teal" },
+  { hue: 190, id: "lagoon" },
+  { hue: 215, id: "sky" },
+  { hue: 240, id: "cobalt" },
+  { hue: 265, id: "ultramarine" },
+  { hue: 290, id: "violet" },
+  { hue: 315, id: "magenta" },
+  { hue: 340, id: "rose" },
+  { hue: 5, id: "scarlet" },
+] as const;
+
+export function participantColor(
+  identity: string,
+  accent: number | null = null,
+): string {
   // Avalanche the decorative hash so similar IDs do not cluster in one hue.
   let seed = identityHash(identity);
   seed = Math.imul(seed ^ (seed >>> 16), 0x85ebca6b);
   seed = Math.imul(seed ^ (seed >>> 13), 0xc2b2ae35);
   seed = (seed ^ (seed >>> 16)) >>> 0;
-  const hue = (140 + (seed & 0xffff) / 0xffff * 250) % 360;
-  const lightness = 0.59 + ((seed >>> 16) & 255) / 255 * 0.18;
-  const chroma = 0.11 + (seed >>> 24) / 255 * 0.08;
+  const hue = accent ?? (140 + (seed & 0xffff) / 0xffff * 250) % 360;
+  const lightness = accent === null ? 0.59 + ((seed >>> 16) & 255) / 255 * 0.18 : ACCENT_LIGHTNESS;
+  const chroma = accent === null ? 0.11 + (seed >>> 24) / 255 * 0.08 : ACCENT_CHROMA;
   return oklchToRgb(Number(lightness.toFixed(4)), Number(chroma.toFixed(4)), Number(hue.toFixed(4)));
 }
 

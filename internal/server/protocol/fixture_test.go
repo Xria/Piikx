@@ -56,6 +56,7 @@ func TestFixtureConstants(t *testing.T) {
 		"viewerQualityEvidenceExpiryMs":       float64(ViewerQualityEvidenceExpiryMs),
 		"persistentNativeEdgeDegradedWindows": float64(PersistentNativeEdgeDegradedWindows),
 		"maxDisplayNameCodePoints":            float64(MaxDisplayNameCodePoints),
+		"maxAccentHue":                        float64(MaxAccentHue),
 		"maxChatCodePoints":                   float64(MaxChatCodePoints),
 		"interactionIntervalMs":               float64(InteractionIntervalMs),
 		"defaultViewerDisplayName":            DefaultViewerDisplayName,

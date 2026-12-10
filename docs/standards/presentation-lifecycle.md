@@ -410,6 +410,10 @@ at most 24 Unicode code points, and rejects unsafe control or bidirectional
 characters. It is a label, not an account, authorization identity, or routing
 input. Duplicate names are allowed and receive a room-scoped peer suffix only
 when disambiguation is needed.
+A participant's optional accent is Browser-local for the same reason: it is a
+decorative hue in the shared pawn palette, carried with presence and rejected
+outside the bounded range, never an authorization or routing input. Without one,
+the rendering owner keeps the automatic identity colour.
 Chat applies the same labeling rule to recorded sender names; repeated messages
 from one peer do not create another identity. Media readiness never owns identity.
 

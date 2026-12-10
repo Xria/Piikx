@@ -8,7 +8,7 @@ import { NAT_TRAVERSAL_PATHS } from "./nat-candidate.js";
 export const MAX_VIEWERS_PER_ROOM_LIMIT = 20;
 export const MAX_PARTICIPANTS_PER_ROOM_LIMIT = MAX_VIEWERS_PER_ROOM_LIMIT + 1;
 export const MAX_SIGNAL_BYTES = 64 * 1024;
-export const SIGNALING_PROTOCOL = "piik-v24";
+export const SIGNALING_PROTOCOL = "piik-v25";
 export const SIGNAL_CLOSE_CODES = {
   serviceRestart: 1012,
   sessionReplaced: 4001,
@@ -25,6 +25,9 @@ export const VIEWER_QUALITY_EVIDENCE_INTERVAL_MS = 2_000;
 export const VIEWER_QUALITY_EVIDENCE_EXPIRY_MS = 5_000;
 export const PERSISTENT_NATIVE_EDGE_DEGRADED_WINDOWS = 3;
 export const MAX_DISPLAY_NAME_CODE_POINTS = 24;
+// A participant accent is an OKLCH hue in degrees; the rendering owner derives
+// lightness and chroma so every client draws the same pawn colour.
+export const MAX_ACCENT_HUE = 359;
 export const DEFAULT_VIEWER_DISPLAY_NAME = "观众";
 export const DEFAULT_HOST_DISPLAY_NAME_PREFIX = "房主";
 export const MIN_VIEWER_PASSWORD_LENGTH = 1;
@@ -59,6 +62,13 @@ export const displayNameSchema = z
     message: "Display name must be canonical",
   });
 export type DisplayName = z.infer<typeof displayNameSchema>;
+
+export const participantAccentSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_ACCENT_HUE);
+export type ParticipantAccent = z.infer<typeof participantAccentSchema>;
 
 const opaqueIdSchema = z
   .string()
@@ -124,6 +134,7 @@ export const viewerPresenceEntrySchema = z
     role: z.literal("viewer"),
     peerId: opaqueIdSchema,
     displayName: displayNameSchema,
+    accent: participantAccentSchema.optional(),
     upstream: mediaRouteUpstreamSchema,
     mediaReady: z.literal(true).optional(),
   })
@@ -136,6 +147,7 @@ export const participantPresenceEntrySchema = z.discriminatedUnion("role", [
       role: z.literal("host"),
       peerId: opaqueIdSchema,
       displayName: displayNameSchema,
+      accent: participantAccentSchema.optional(),
       upstream: z.object({ kind: z.literal("none") }).strict(),
     })
     .strict(),
@@ -918,6 +930,7 @@ const authenticateMessageSchema = z.discriminatedUnion("role", [
       routePolicy: routePolicySchema.default(DEFAULT_ROUTE_POLICY),
       viewerPresence: z.literal(true).optional(),
       displayName: displayNameSchema.optional(),
+      accent: participantAccentSchema.optional(),
     })
     .strict()
     .superRefine((message, context) => {
@@ -940,6 +953,7 @@ const authenticateMessageSchema = z.discriminatedUnion("role", [
       viewerPassword: viewerPasswordSchema.optional(),
       routePreference: viewerRoutePreferenceSchema.optional(),
       displayName: displayNameSchema.optional(),
+      accent: participantAccentSchema.optional(),
       viewerPresence: z.literal(true).optional(),
     })
     .strict(),
@@ -1092,6 +1106,12 @@ export const clientMessageSchema = z.union([
     .object({
       type: z.literal("set-display-name"),
       displayName: displayNameSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("set-accent"),
+      accent: participantAccentSchema,
     })
     .strict(),
   z

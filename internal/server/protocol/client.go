@@ -25,6 +25,7 @@ type AuthenticateHostMessage struct {
 	RoutePolicy     RoutePolicy      `json:"routePolicy"`
 	ViewerPresence  bool             `json:"viewerPresence,omitempty"`
 	DisplayName     *DisplayName     `json:"displayName,omitempty"`
+	Accent          *Int             `json:"accent,omitempty"` // Chosen OKLCH hue; nil keeps the automatic colour.
 	RoomOnly        bool             `json:"roomOnly,omitempty"`
 	RoomSession     bool             `json:"roomSession,omitempty"`
 }
@@ -39,6 +40,7 @@ type AuthenticateViewerMessage struct {
 	ViewerGrant     string                 `json:"viewerGrant,omitempty"`
 	ViewerPassword  string                 `json:"viewerPassword,omitempty"`
 	DisplayName     *DisplayName           `json:"displayName,omitempty"`
+	Accent          *Int                   `json:"accent,omitempty"`
 	ViewerPresence  bool                   `json:"viewerPresence,omitempty"`
 	RoutePreference *ViewerRoutePreference `json:"routePreference,omitempty"`
 }
@@ -164,6 +166,12 @@ type SetDisplayNameMessage struct {
 	DisplayName DisplayName `json:"displayName"`
 }
 
+// SetAccentMessage is { type: "set-accent", accent }.
+type SetAccentMessage struct {
+	Type   string `json:"type"`
+	Accent Int    `json:"accent"`
+}
+
 // SetSharingPausedMessage is { type: "set-sharing-paused", shareGeneration, paused }.
 type SetSharingPausedMessage struct {
 	Type            string `json:"type"`
@@ -217,6 +225,7 @@ func (SenderQualityEvidenceMessage) isClientMessage()       {}
 func (SfuPublisherQualityEvidenceMessage) isClientMessage() {}
 func (ResetSenderQualityMessage) isClientMessage()          {}
 func (SetDisplayNameMessage) isClientMessage()              {}
+func (SetAccentMessage) isClientMessage()                   {}
 func (SetSharingPausedMessage) isClientMessage()            {}
 func (SetRoutePolicyMessage) isClientMessage()              {}
 func (StopSharingMessage) isClientMessage()                 {}
@@ -325,6 +334,8 @@ func DecodeClientMessage(data []byte) (ClientMessage, error) {
 		return decodeEmptyClientMessage(data, ResetSenderQualityMessage{Type: messageType})
 	case "set-display-name":
 		return decodeSetDisplayName(data)
+	case "set-accent":
+		return decodeSetAccent(data)
 	case "set-sharing-paused":
 		return decodeSetSharingPaused(data)
 	case "set-route-policy":
@@ -369,7 +380,7 @@ func decodeAuthenticate(data []byte) (ClientMessage, error) {
 			return nil, err
 		}
 		if err := present.optional("shareGeneration", "roomOnly", "roomSession", "sharingPaused", "qualitySettings",
-			"routePolicy", "viewerPresence", "displayName"); err != nil {
+			"routePolicy", "viewerPresence", "displayName", "accent"); err != nil {
 
 			return nil, err
 		}
@@ -400,6 +411,9 @@ func decodeAuthenticate(data []byte) (ClientMessage, error) {
 		if present.has("viewerPresence") && !message.ViewerPresence {
 			return nil, errors.New("viewerPresence must be true when present")
 		}
+		if present.has("accent") && (message.Accent == nil || !inRangeInt(*message.Accent, 0, MaxAccentHue)) {
+			return nil, errors.New("accent is out of range")
+		}
 		if !present.has("routePolicy") {
 			message.RoutePolicy = DefaultRoutePolicy
 		}
@@ -414,7 +428,7 @@ func decodeAuthenticate(data []byte) (ClientMessage, error) {
 			return nil, err
 		}
 		if err := present.optional(
-			"viewerGrant", "viewerPassword", "displayName", "viewerPresence", "routePreference"); err != nil {
+			"viewerGrant", "viewerPassword", "displayName", "accent", "viewerPresence", "routePreference"); err != nil {
 			return nil, err
 		}
 		if message.Protocol != SignalingProtocol {
@@ -434,6 +448,9 @@ func decodeAuthenticate(data []byte) (ClientMessage, error) {
 		}
 		if present.has("viewerPresence") && !message.ViewerPresence {
 			return nil, errors.New("viewerPresence must be true when present")
+		}
+		if present.has("accent") && (message.Accent == nil || !inRangeInt(*message.Accent, 0, MaxAccentHue)) {
+			return nil, errors.New("accent is out of range")
 		}
 		return message, nil
 	}
@@ -759,6 +776,21 @@ func decodeSetDisplayName(data []byte) (ClientMessage, error) {
 	}
 	if err := present.require("type", "displayName"); err != nil {
 		return nil, err
+	}
+	return message, nil
+}
+
+func decodeSetAccent(data []byte) (ClientMessage, error) {
+	var message SetAccentMessage
+	present, err := decodeObject(data, &message)
+	if err != nil {
+		return nil, err
+	}
+	if err := present.require("type", "accent"); err != nil {
+		return nil, err
+	}
+	if !inRangeInt(message.Accent, 0, MaxAccentHue) {
+		return nil, errors.New("accent is out of range")
 	}
 	return message, nil
 }

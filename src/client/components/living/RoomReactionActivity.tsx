@@ -2,7 +2,6 @@ import { useRef } from "react";
 import type { RoomInteraction } from "../../lib/room-interactions";
 import { Glyph } from "../../ui/icons";
 import { PawnSvg } from "./Pawn";
-import { participantColor } from "./participant-color";
 import { RoomReaction } from "./RoomReaction";
 import type { InteractionParticipant } from "./RoomReactionPicker";
 
@@ -24,7 +23,7 @@ export function RoomReactionActivity({ reaction, participants, hostPeerId, now }
       {[sender, ...(recipient ? [recipient] : [])].map((person, index) => <span key={person.peerId}>
         {index > 0 && <Glyph name="arrowRight" size={14} />}
         <span className="lr-interaction-activity-person" data-room-peer={person.peerId}>
-          <PawnSvg color={participantColor(person.peerId)} identity={person.peerId} host={person.peerId === hostPeerId} />
+          <PawnSvg identity={person.peerId} host={person.peerId === hostPeerId} />
           <span>{person.displayName}</span>
         </span>
       </span>)}

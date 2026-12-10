@@ -2,7 +2,8 @@
 // tooltip/aria; text modes add a visible caption from the same catalog.
 import { useId, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { Tooltip } from "./Tooltip";
-import { participantColor } from "./participant-color";
+import { useParticipantColor } from "./participant-appearance";
+import { ParticipantAccentPicker } from "./ParticipantAccentPicker";
 import type { ComicKind } from "./Comic";
 import type { HintKind } from "./hints";
 import type { ComicTone, ComicMotion } from "./comic-presentation";
@@ -364,14 +365,23 @@ export function SwitchItem({
   </span>;
 }
 
-export function NameTag({ name, identity }: { name: string; identity: string }) {
+export function NameTag({ name, identity, accent, onAccentChange }: {
+  name: string;
+  identity: string;
+  accent?: number | null;
+  /** Supplying this turns the colour dot into the participant's palette. */
+  onAccentChange?: (accent: number) => void;
+}) {
+  const color = useParticipantColor(identity, "var(--you)");
   return (
     <Tooltip overflow={{ text: name, selector: ".lr-name-tag > span" }} className="lr-name-hint">
       <span className="lr-name-tag">
-        <i
-          aria-hidden="true"
-          style={{ backgroundColor: participantColor(identity) }}
-        />
+        {onAccentChange
+          ? <ParticipantAccentPicker identity={identity} accent={accent ?? null} onChange={onAccentChange} />
+          : <i
+            aria-hidden="true"
+            style={{ backgroundColor: color }}
+          />}
         <span>{name}</span>
       </span>
     </Tooltip>
