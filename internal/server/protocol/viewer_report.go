@@ -6,7 +6,9 @@ import (
 	"time"
 )
 
-var ViewerReportFilenamePattern = regexp.MustCompile(`^viewer-([0-9]{8}T[0-9]{6}\.[0-9]{9}(?:Z|\+0800))-r[1-9][0-9]{3}-[0-9]+\.json\.gz$`)
+// ViewerReportFilenamePattern accepts the legacy Viewer archive name and the
+// classified forms used by host-requested manual uploads.
+var ViewerReportFilenamePattern = regexp.MustCompile(`^viewer-(?:auto-|manual-)?([0-9]{8}T[0-9]{6}\.[0-9]{9}(?:Z|\+0800))-r[1-9][0-9]{3}-[0-9]+\.json\.gz$`)
 
 var viewerReportSavedAtPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$`)
 

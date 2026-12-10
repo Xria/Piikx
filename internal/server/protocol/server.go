@@ -406,6 +406,8 @@ func DecodeServerMessage(data []byte) (ServerMessage, error) {
 			return nil, errors.New("invalid report upload credential")
 		}
 		return message, nil
+	case "debug-report-upload":
+		return decodeDebugReportUpload(data)
 	case "signal":
 		return decodeServerSignal(data)
 	case "restart-request":

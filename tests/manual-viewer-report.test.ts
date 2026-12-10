@@ -56,7 +56,7 @@ async function startUploads() {
   // Debug opt-in is evaluated when the module loads.
   vi.resetModules();
   const debug = await import("../src/client/lib/debug");
-  const { startViewerDebugUploads } = await import("../src/client/lib/viewer-debug-upload");
+  const { startViewerDebugUploads } = await import("../src/client/lib/debug-report-upload");
   const uninstall = debug.installBrowserDebug();
   const diagnostics = window.__PIIK_DEBUG__!;
   const record = (event: string) => {

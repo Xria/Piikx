@@ -62,6 +62,24 @@
       "valid": true
     },
     {
+      "name": "debug report requests an automatic upload",
+      "schema": "client",
+      "json": "{\"type\":\"request-debug-report-upload\"}",
+      "valid": true
+    },
+    {
+      "name": "debug report requests a manual upload",
+      "schema": "client",
+      "json": "{\"type\":\"request-debug-report-upload\",\"manual\":true}",
+      "valid": true
+    },
+    {
+      "name": "debug report upload request rejects unknown fields",
+      "schema": "client",
+      "json": "{\"type\":\"request-debug-report-upload\",\"manual\":true,\"role\":\"host\"}",
+      "valid": false
+    },
+    {
       "name": "viewer report request rejects unknown fields",
       "schema": "client",
       "json": "{\"type\":\"request-viewer-reports\",\"requestId\":\"report-round_01\",\"roomId\":\"1234\"}",
@@ -1565,6 +1583,20 @@
     {
       "name": "viewer report upload request rejects a short token",
       "json": "{\"type\":\"viewer-report-request\",\"requestId\":\"report-round_01\",\"uploadToken\":\"AAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\"}",
+      "valid": false
+    },
+    {
+      "name": "debug report upload credential",
+      "json": "{\"type\":\"debug-report-upload\",\"uploadToken\":\"AAAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\",\"role\":\"host\",\"manual\":false}"
+    },
+    {
+      "name": "debug report upload credential rejects an unknown role",
+      "json": "{\"type\":\"debug-report-upload\",\"uploadToken\":\"AAAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\",\"role\":\"peer\",\"manual\":false}",
+      "valid": false
+    },
+    {
+      "name": "debug report upload credential rejects a short token",
+      "json": "{\"type\":\"debug-report-upload\",\"uploadToken\":\"AAAAAAAAAAAAAAAAAAAAA.bbbbbbbbbbbbbbbbbbbbbb\",\"role\":\"viewer\",\"manual\":true}",
       "valid": false
     },
     {

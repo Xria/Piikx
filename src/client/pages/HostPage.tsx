@@ -24,6 +24,7 @@ import {
   type RouteRelay,
 } from "../../shared/protocol";
 import { AppHeader, BrowserDiagnosticsButton, LedStrip } from "../components/living/Header";
+import { DebugReportUploadButton } from "../components/living/DebugReportUploadButton";
 import { ViewerReportButton, ViewerReportResults } from "../components/living/ViewerReportControl";
 import { WelcomeLine } from "../components/living/WelcomeLine";
 import type { CouchEntry } from "../components/living/Couch";
@@ -111,7 +112,8 @@ import {
 import { readPreferredQuality, savePreferredQuality } from "../lib/quality-preference";
 import { AppQualityPreference } from "../native/quality-preference";
 import { createOpaqueId } from "../lib/opaque-id";
-import { browserDebugEnabled, debugError, debugEvent, debugOperation } from "../lib/debug";
+import { browserDebugEnabled, browserDebugSequence, debugError, debugEvent, debugOperation } from "../lib/debug";
+import { startDebugReportUploads, type DebugReportUpload } from "../lib/debug-report-upload";
 import { observeDebugPlayback } from "../lib/debug-webrtc";
 import {
   defaultHostDisplayName,
@@ -745,6 +747,35 @@ export function HostPage({
   const nativeSourcePathRef = useRef<NativeCapturePath | null>(null);
   const nativeShareCleanupRef = useRef<Promise<void>>(Promise.resolve());
   const [serverViewerReportCollection, setServerViewerReportCollection] = useState(false);
+  const [serverHostReportUpload, setServerHostReportUpload] = useState(false);
+  const [serverDebugReportManualUpload, setServerDebugReportManualUpload] = useState(false);
+  const [debugReportUpload, setDebugReportUpload] = useState<DebugReportUpload | null>(null);
+  const debugReportUploadRef = useRef<DebugReportUpload | null>(null);
+  // The Host uploads its own classified diagnostics; the role and token come
+  // from signaling and the report travels over HTTP.
+  useEffect(() => {
+    if (!browserDebugEnabled || room === null || (!serverHostReportUpload && !serverDebugReportManualUpload)) {
+      setDebugReportUpload(null);
+      return;
+    }
+    const uploads = startDebugReportUploads({
+      role: "host",
+      initialSequence: browserDebugSequence(),
+      ...(serverHostReportUpload ? {
+        requestAutoTicket: () => signalRef.current?.send({ type: "request-debug-report-upload" }) === true,
+      } : {}),
+      ...(serverDebugReportManualUpload ? {
+        requestManualTicket: () => signalRef.current?.send({ type: "request-debug-report-upload", manual: true }) === true,
+      } : {}),
+    });
+    debugReportUploadRef.current = uploads;
+    setDebugReportUpload(uploads);
+    return () => {
+      if (debugReportUploadRef.current === uploads) debugReportUploadRef.current = null;
+      uploads?.dispose();
+      setDebugReportUpload(current => current === uploads ? null : current);
+    };
+  }, [room?.roomId, serverHostReportUpload, serverDebugReportManualUpload]);
   const {
     control: viewerReports,
     handleMessage: handleViewerReportMessage,
@@ -3139,6 +3170,8 @@ export function HostPage({
     setServerDebugScreenshot(false);
     resetViewerReports();
     setServerViewerReportCollection(false);
+    setServerHostReportUpload(false);
+    setServerDebugReportManualUpload(false);
     hostRelayAvailableRef.current = false;
     requestedRelayCapacityRef.current = null;
     setHostRelaySupported(false);
@@ -3173,6 +3206,7 @@ export function HostPage({
               setNoticeValue(current => current?.kind === "key" && current.key === "host.pause.signalRecovering" ? null : current);
             } else {
               handleViewerReportDisconnected();
+              debugReportUploadRef.current?.cancel();
             }
           }
         },
@@ -3197,6 +3231,10 @@ export function HostPage({
           if (message.type === "viewer-report-started" || message.type === "viewer-report-rejected" ||
             message.type === "viewer-report-saved" || message.type === "viewer-report-failed") {
             handleViewerReportMessage(message);
+            return;
+          }
+          if (message.type === "debug-report-upload") {
+            debugReportUploadRef.current?.accept(message);
             return;
           }
           if (message.type === "relay-volunteer") {
@@ -3344,6 +3382,8 @@ export function HostPage({
       if (signalRef.current === signal) {
         setServerDebugScreenshot(capabilities.debugScreenshot === true);
         setServerViewerReportCollection(capabilities.viewerReportCollection === true);
+        setServerHostReportUpload(capabilities.hostReportUpload === true);
+        setServerDebugReportManualUpload(capabilities.debugReportManualUpload === true);
         hostRelayAvailableRef.current = capabilities.roomRelayCapacity === true && !capabilities.sfuOnly;
         setHostRelaySupported(hostRelayAvailableRef.current);
         updateHostRelayCapacity();
@@ -4451,12 +4491,13 @@ export function HostPage({
     <div className="lr-app">
       <AppHeader
         atHome
-        {...(viewerReports ? {
+        {...(viewerReports || serverDebugReportManualUpload ? {
           diagnosticControl: <>
             <BrowserDiagnosticsButton size="compact" quiet />
-            <ViewerReportButton control={viewerReports} />
+            {viewerReports ? <ViewerReportButton control={viewerReports} /> : null}
+            {serverDebugReportManualUpload ? <DebugReportUploadButton control={debugReportUpload} /> : null}
           </>,
-          diagnosticPanel: <ViewerReportResults control={viewerReports} />,
+          ...(viewerReports ? { diagnosticPanel: <ViewerReportResults control={viewerReports} /> } : {}),
         } : {})}
         onAppConnected={() => {
           if (nativeSourceRequestRef.current) void openCaptureSourcePicker();

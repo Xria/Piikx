@@ -25,7 +25,8 @@ import {
   viewerReconnectRoute,
   viewerRouteEvidence,
 } from "../components/status-badge-model";
-import { AppHeader, LedStrip } from "../components/living/Header";
+import { AppHeader, BrowserDiagnosticsButton, LedStrip } from "../components/living/Header";
+import { DebugReportUploadButton } from "../components/living/DebugReportUploadButton";
 import type { CouchEntry } from "../components/living/Couch";
 import { RoomInteractions } from "../components/living/RoomInteractions";
 import { RoomChatOverlay, RoomChatOverlaySettings, RoomChatToggle } from "../components/living/RoomChatOverlay";
@@ -37,7 +38,7 @@ import { describeVoiceConnection, voiceConnectionDetails } from "../room-voice/V
 import { RoomVoicePanel, RoomVoiceControls, RoomVoiceSettings } from "../room-voice/RoomVoicePanel";
 import { getRuntimeCapabilities } from "../lib/api";
 import { browserDebugSequence } from "../lib/debug";
-import { startViewerDebugUploads } from "../lib/viewer-debug-upload";
+import { startDebugReportUploads, type DebugReportUpload } from "../lib/debug-report-upload";
 import { createViewerDebugClip } from "../media/viewer-debug-clip";
 import { createViewerDebugScreenshotUpload } from "../media/viewer-debug-screenshot";
 import { clipRecorderSupported } from "../media/video-clip";
@@ -203,6 +204,8 @@ export function ViewerPage({
   const accessState = presentationState.access;
   const signalStatus = presentationState.signal;
   const [debugUploadEnabled, setDebugUploadEnabled] = useState(false);
+  const [debugReportUpload, setDebugReportUpload] = useState<DebugReportUpload | null>(null);
+  const [debugReportManualUpload, setDebugReportManualUpload] = useState(false);
   const [remoteMedia, setRemoteMedia] = useState<RemoteMediaBinding | null>(
     null,
   );
@@ -515,7 +518,7 @@ export function ViewerPage({
   useEffect(() => {
     let active = true;
     const debugUploadStart = browserDebugSequence();
-    let debugUploads: ReturnType<typeof startViewerDebugUploads> = null;
+    let debugUploads: DebugReportUpload | null = null;
     let currentIceConfig: IceConfig | null = null;
     let currentHostPaused = false;
     let currentPeerId: string | null = null;
@@ -681,6 +684,10 @@ export function ViewerPage({
           if (!active) {
             return;
           }
+          if (message.type === "debug-report-upload") {
+            debugUploads?.accept(message);
+            return;
+          }
           if (message.type === "viewer-report-upload") {
             void debugUploads?.upload(message.uploadToken);
             return;
@@ -722,6 +729,8 @@ export function ViewerPage({
 
     setInteractionSession(null);
     setDebugUploadEnabled(false);
+    setDebugReportUpload(null);
+    setDebugReportManualUpload(false);
     setRouteOptions(null);
     setRelayVolunteerSupported(false);
     setRelayVolunteerEnabled(false);
@@ -760,13 +769,28 @@ export function ViewerPage({
     };
     setAudioAvailable(null);
     void getRuntimeCapabilities().then(capabilities => {
-      if (active && capabilities.viewerReportUpload) {
-        debugUploads = startViewerDebugUploads(
-          () => signal.send({ type: "request-viewer-report-upload" }), debugUploadStart,
-          (requestId, reason) => signal.sendViewerReportFailed(requestId, reason),
-        );
-        setDebugUploadEnabled(debugUploads !== null);
+      if (!active) return;
+      // The classified protocol carries both automatic and self-initiated
+      // manual credentials. Servers without it keep the legacy Viewer flow.
+      const classified = capabilities.debugReportManualUpload === true;
+      setDebugReportManualUpload(classified);
+      if (capabilities.viewerReportUpload || classified) {
+        debugUploads = startDebugReportUploads({
+          role: "viewer",
+          initialSequence: debugUploadStart,
+          ...(capabilities.viewerReportUpload ? {
+            requestAutoTicket: () => signal.send(classified
+              ? { type: "request-debug-report-upload" }
+              : { type: "request-viewer-report-upload" }),
+          } : {}),
+          ...(classified ? {
+            requestManualTicket: () => signal.send({ type: "request-debug-report-upload", manual: true }),
+          } : {}),
+          sendFailure: (requestId, reason) => signal.sendViewerReportFailed(requestId, reason),
+        });
+        if (active && debugUploads) setDebugReportUpload(debugUploads);
       }
+      setDebugUploadEnabled(debugUploads !== null && capabilities.viewerReportUpload === true);
       if (active && capabilities.audioPresence) signal.enableAudioPresence();
       if (active && capabilities.coPlayPresence) signal.enableCoPlayPresence();
       if (active && capabilities.debugScreenshot === true) signal.enableDebugScreenshot(clipRecorderSupported());
@@ -2061,6 +2085,7 @@ export function ViewerPage({
     return () => {
       active = false;
       debugUploads?.dispose();
+      setDebugReportUpload(null);
       screenshotUpload.cancel();
       debugClip.cancel();
       applyScreenBufferRef.current = null;
@@ -2410,6 +2435,12 @@ export function ViewerPage({
   return (
     <div className="lr-app">
       <AppHeader
+        {...(debugReportManualUpload ? {
+          diagnosticControl: <>
+            <BrowserDiagnosticsButton size="compact" quiet />
+            <DebugReportUploadButton control={debugReportUpload} />
+          </>,
+        } : {})}
         led={
           <LedStrip
             state={viewerStatus.connection.tone}

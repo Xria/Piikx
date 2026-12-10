@@ -92,14 +92,16 @@ describe("opt-in Browser diagnostics", () => {
     vi.useFakeTimers();
     browser();
     const { browserDebugSequence, debugEvent, exportBrowserDebug } = await import("../src/client/lib/debug");
-    const { startViewerDebugUploads } = await import("../src/client/lib/viewer-debug-upload");
+    const { startDebugReportUploads } = await import("../src/client/lib/debug-report-upload");
     const requestTicket = vi.fn(() => true);
     const fetchReport = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockImplementation(async () => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchReport);
     debugEvent("app", "prior-page");
-    const uploads = startViewerDebugUploads(requestTicket, browserDebugSequence())!;
+    const uploads = startDebugReportUploads({
+      role: "viewer", initialSequence: browserDebugSequence(), requestAutoTicket: requestTicket,
+    })!;
 
     debugEvent("viewer", "begin", { viewerGrant: "secret-invitation" });
     await vi.advanceTimersByTimeAsync(299_999);
@@ -129,12 +131,150 @@ describe("opt-in Browser diagnostics", () => {
     expect(fetchReport).toHaveBeenCalledTimes(3);
   });
 
+  it("requests classified Host tokens every five minutes and posts deltas to /api/debug-report", async () => {
+    vi.useFakeTimers();
+    browser();
+    const { browserDebugSequence, debugEvent } = await import("../src/client/lib/debug");
+    const { startDebugReportUploads } = await import("../src/client/lib/debug-report-upload");
+    const requestTicket = vi.fn(() => true);
+    const fetchReport = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchReport);
+    debugEvent("app", "prior-page");
+    const initialSequence = browserDebugSequence();
+    const uploads = startDebugReportUploads({ role: "host", initialSequence, requestAutoTicket: requestTicket })!;
+    debugEvent("host", "before-auto");
+
+    await vi.advanceTimersByTimeAsync(299_999);
+    expect(requestTicket).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requestTicket).toHaveBeenCalledOnce();
+    await uploads.accept({ type: "debug-report-upload", uploadToken: "auto-token", role: "host", manual: false });
+    expect(fetchReport).toHaveBeenCalledOnce();
+    const [path, init] = fetchReport.mock.calls[0]!;
+    expect(path).toBe("/api/debug-report");
+    expect(new Headers(init!.headers).get("Authorization")).toBe("Bearer auto-token");
+    expect(JSON.parse(gunzipSync(new Uint8Array(await (init!.body as Blob).arrayBuffer())).toString())
+      .events.map((event: { event: string }) => event.event)).toEqual(["before-auto"]);
+
+    debugEvent("host", "after-auto");
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(requestTicket).toHaveBeenCalledTimes(2);
+    await uploads.accept({ type: "debug-report-upload", uploadToken: "auto-token-2", role: "host", manual: false });
+    expect(fetchReport).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(gunzipSync(new Uint8Array(await (fetchReport.mock.calls[1]![1]!.body as Blob).arrayBuffer())).toString())
+      .events.map((event: { event: string }) => event.event)).toEqual(["saved", "after-auto"]);
+    uploads.dispose();
+  });
+
+  it("uploads the full retained history for a self-initiated manual report and parses the receipt", async () => {
+    vi.useFakeTimers();
+    browser();
+    const { browserDebugSequence, debugEvent } = await import("../src/client/lib/debug");
+    const { startDebugReportUploads } = await import("../src/client/lib/debug-report-upload");
+    const filename = "viewer-manual-20260102T030405.678901234+0800-r9527-12.json.gz";
+    const savedAt = "2026-01-01T19:04:05.678Z";
+    const requestAuto = vi.fn(() => true);
+    const requestManual = vi.fn(() => true);
+    const fetchReport = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({
+      role: "viewer", mode: "manual", filename, savedAt,
+    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchReport);
+    debugEvent("app", "before-uploader");
+    const initialSequence = browserDebugSequence();
+    const uploads = startDebugReportUploads({
+      role: "viewer", initialSequence, requestAutoTicket: requestAuto, requestManualTicket: requestManual,
+    })!;
+    debugEvent("viewer", "after-uploader");
+
+    const manual = uploads.requestManual();
+    expect(requestManual).toHaveBeenCalledOnce();
+    expect(uploads.manualCooldownSeconds()).toBe(60);
+    await uploads.accept({ type: "debug-report-upload", uploadToken: "manual-token", role: "viewer", manual: true });
+    expect(await manual).toEqual({ role: "viewer", filename, savedAt });
+    expect(fetchReport).toHaveBeenCalledOnce();
+    const [path, init] = fetchReport.mock.calls[0]!;
+    expect(path).toBe("/api/debug-report");
+    expect(new Headers(init!.headers).get("Authorization")).toBe("Bearer manual-token");
+    const report = JSON.parse(gunzipSync(new Uint8Array(await (init!.body as Blob).arrayBuffer())).toString());
+    // Manual self uploads are self-contained: history starts at sequence 1,
+    // including events retained before the uploader was created.
+    expect(report.events[0].sequence).toBe(1);
+    expect(report.events.map((event: { event: string }) => event.event)).toEqual(
+      expect.arrayContaining(["before-uploader", "after-uploader"]));
+
+    // The manual file does not move the automatic delta cursor.
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(requestAuto).toHaveBeenCalledOnce();
+    await uploads.accept({ type: "debug-report-upload", uploadToken: "auto-token", role: "viewer", manual: false });
+    expect(fetchReport).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(gunzipSync(new Uint8Array(await (fetchReport.mock.calls[1]![1]!.body as Blob).arrayBuffer())).toString())
+      .events.map((event: { event: string }) => event.event)).toEqual(
+        ["after-uploader", "manual-token-requested", "saved"]);
+    uploads.dispose();
+  });
+
+  it("times out an unanswered manual token request and mirrors the Server cooldown locally", async () => {
+    vi.useFakeTimers();
+    browser();
+    const { startDebugReportUploads } = await import("../src/client/lib/debug-report-upload");
+    const requestManual = vi.fn(() => true);
+    const uploads = startDebugReportUploads({ role: "host", initialSequence: 0, requestManualTicket: requestManual })!;
+    const manual = uploads.requestManual().then(() => null, error => error);
+    expect(requestManual).toHaveBeenCalledOnce();
+    expect(uploads.manualCooldownSeconds()).toBe(60);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(uploads.manualCooldownSeconds()).toBe(51);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await manual).toMatchObject({ name: "DebugReportManualError", reason: "timeout" });
+    expect(uploads.manualCooldownSeconds()).toBe(50);
+    expect(await uploads.requestManual().then(() => null, error => error)).toMatchObject({ reason: "cooldown" });
+    expect(requestManual).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(uploads.manualCooldownSeconds()).toBe(0);
+    uploads.dispose();
+  });
+
+  it("rejects a failed manual upload without moving the automatic delta cursor", async () => {
+    browser();
+    const { startDebugReportUploads } = await import("../src/client/lib/debug-report-upload");
+    const requestManual = vi.fn(() => true);
+    const fetchReport = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetchReport);
+    const uploads = startDebugReportUploads({ role: "host", initialSequence: 0, requestManualTicket: requestManual })!;
+    const manual = uploads.requestManual().then(() => null, error => error);
+    await uploads.accept({ type: "debug-report-upload", uploadToken: "manual-token", role: "host", manual: true });
+    expect(await manual).toMatchObject({ reason: "upload-failed" });
+    uploads.dispose();
+  });
+
+  it("keeps host-requested Viewer uploads on the legacy endpoint and reports failures", async () => {
+    browser();
+    const { browserDebugSequence, debugEvent } = await import("../src/client/lib/debug");
+    const { startDebugReportUploads } = await import("../src/client/lib/debug-report-upload");
+    const sendFailure = vi.fn();
+    const fetchReport = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetchReport);
+    debugEvent("viewer", "before-manual");
+    const uploads = startDebugReportUploads({
+      role: "viewer", initialSequence: browserDebugSequence(), sendFailure,
+    })!;
+    await uploads.uploadManual("round-one", "legacy-token");
+    expect(fetchReport.mock.calls[0]![0]).toBe("/api/viewer-debug-report");
+    expect(new Headers(fetchReport.mock.calls[0]![1]!.headers).get("Authorization")).toBe("Bearer legacy-token");
+    expect(sendFailure).not.toHaveBeenCalled();
+    await uploads.uploadManual("round-two", "legacy-token-2");
+    expect(sendFailure).toHaveBeenCalledWith("round-two", "upload-failed");
+    uploads.dispose();
+  });
+
   it("skips automatic reports outside Browser debug mode", async () => {
     vi.useFakeTimers();
     browser("?debug=0");
-    const { startViewerDebugUploads } = await import("../src/client/lib/viewer-debug-upload");
+    const { startDebugReportUploads } = await import("../src/client/lib/debug-report-upload");
     const requestTicket = vi.fn();
-    expect(startViewerDebugUploads(requestTicket, 0)).toBeNull();
+    expect(startDebugReportUploads({ role: "host", initialSequence: 0, requestAutoTicket: requestTicket })).toBeNull();
     await vi.advanceTimersByTimeAsync(300_000);
     expect(requestTicket).not.toHaveBeenCalled();
   });

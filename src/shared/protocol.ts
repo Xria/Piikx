@@ -260,6 +260,10 @@ export const runtimeCapabilitiesSchema = z.object({
   liveRoutePolicy: z.boolean().default(false),
   viewerReportUpload: z.boolean().optional(),
   viewerReportCollection: z.boolean().default(false),
+  // The classified debug-report upload feature keeps its two roles explicit:
+  // Hosts may auto-upload, and either role may request one manual upload.
+  hostReportUpload: z.boolean().default(false),
+  debugReportManualUpload: z.boolean().default(false),
   audioPresence: z.boolean().default(false),
   coPlayPresence: z.boolean().default(false),
   debugScreenshot: z.boolean().default(false),
@@ -965,6 +969,9 @@ const viewerReportUploadFailureReasons = ["upload-failed", "timeout"] as const;
 
 export const clientMessageSchema = z.union([
   z.object({ type: z.literal("request-viewer-report-upload") }).strict(),
+  // The classified upload credential is single-use: absent manual means the
+  // periodic automatic report, true means one self-initiated manual report.
+  z.object({ type: z.literal("request-debug-report-upload"), manual: z.boolean().optional() }).strict(),
   z.object({ type: z.literal("subscribe-viewer-report"), status: viewerReportSubscriptionStatusSchema }).strict(),
   z.object({ type: z.literal("request-viewer-reports"), requestId: opaqueIdSchema }).strict(),
   z.object({
@@ -1119,6 +1126,7 @@ export const clientMessageSchema = z.union([
   z.object({ type: z.literal("abandon-room") }).strict(),
 ]);
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
+export type RequestDebugReportUploadMessage = Extract<ClientMessage, { type: "request-debug-report-upload" }>;
 
 const errorCodeSchema = z.enum([
   "AUTH_REQUIRED",
@@ -1235,8 +1243,10 @@ const viewerReportTargetSchema = z.object({
   displayName: displayNameSchema,
   status: z.enum(["waiting", "debug-disabled", "unsupported"]),
 }).strict();
+// Host-requested Viewer uploads save into the classified archives, while older
+// servers answered with the legacy unclassified Viewer filename.
 const viewerReportFilenameSchema = z.string().regex(
-  /^viewer-[0-9]{8}T[0-9]{6}\.[0-9]{9}(?:Z|\+0800)-r[1-9][0-9]{3}-[0-9]+\.json\.gz$/,
+  /^viewer-(?:auto-|manual-)?[0-9]{8}T[0-9]{6}\.[0-9]{9}(?:Z|\+0800)-r[1-9][0-9]{3}-[0-9]+\.json\.gz$/,
 );
 
 export const serverMessageSchema = z.union([
@@ -1357,6 +1367,12 @@ export const serverMessageSchema = z.union([
   z.object({
     type: z.literal("viewer-report-upload"),
     uploadToken: sessionTokenSchema,
+  }).strict(),
+  z.object({
+    type: z.literal("debug-report-upload"),
+    uploadToken: sessionTokenSchema,
+    role: z.enum(["host", "viewer"]),
+    manual: z.boolean(),
   }).strict(),
   z
     .object({
@@ -1506,6 +1522,7 @@ export const serverMessageSchema = z.union([
     .strict(),
 ]);
 export type ServerMessage = z.infer<typeof serverMessageSchema>;
+export type DebugReportUploadMessage = Extract<ServerMessage, { type: "debug-report-upload" }>;
 
 export const createRoomResponseSchema = z
   .object({

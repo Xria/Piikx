@@ -2,14 +2,15 @@ package signal
 
 import (
 	"crypto/subtle"
-	"time"
 
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 )
 
 const (
 	viewerReportCooldownMs = 30_000
-	viewerReportTokenTTLMs = 60_000
+	reportTokenTTLMs       = 60_000
+	reportAutoIntervalMs   = 4 * 60_000
+	reportManualCooldownMs = 60_000
 )
 
 type viewerReportRound struct {
@@ -26,30 +27,79 @@ type viewerReportTarget struct {
 	expiresAtMs int64
 }
 
-// ViewerReportGrant identifies the archive destination and, for a manual
-// upload, the round that should receive the result once the write completes.
-type ViewerReportGrant struct {
+// DebugReportGrant identifies the archive classification and, for a
+// host-requested Viewer upload, the round that receives the saved result.
+type DebugReportGrant struct {
 	RoomID        string
+	Role          string
 	Manual        bool
+	Receipt       bool
 	RequestID     string
 	HostSessionID string
 	PeerID        string
 	DisplayName   protocol.DisplayName
 }
 
-// issueViewerReportToken runs under the signaling lock for a current session.
-func (s *Server) issueViewerReportToken(sess *session, authenticated *authenticatedSession) {
-	now := s.now()
-	if !s.viewerReportUpload || authenticated.role != protocol.RoleViewer || now < sess.nextViewerReportAtMs {
+// issueLegacyViewerReportToken answers the pre-classification Viewer message.
+// It keeps the old message shape while sharing the classified automatic token
+// state, so old Viewers keep uploading to the Viewer auto archive.
+func (s *Server) issueLegacyViewerReportToken(sess *session, authenticated *authenticatedSession) {
+	if authenticated.role != protocol.RoleViewer {
 		return
 	}
-	sess.viewerReportNonce = opaqueID()
-	sess.viewerReportExpiresAtMs = now + time.Minute.Milliseconds()
-	sess.nextViewerReportAtMs = now + (4 * time.Minute).Milliseconds()
+	token, ok := s.issueAutomaticReportToken(sess, authenticated)
+	if !ok {
+		return
+	}
 	s.send(sess, protocol.ViewerReportUploadMessage{
-		Type:        "viewer-report-upload",
-		UploadToken: sess.sessionID + "." + sess.viewerReportNonce,
+		Type: "viewer-report-upload", UploadToken: token,
 	})
+}
+
+// issueDebugReportToken issues an automatic or self-initiated manual token for
+// the authenticated role. Tokens are single-use and bounded by the store.
+func (s *Server) issueDebugReportToken(sess *session, authenticated *authenticatedSession, manual bool) {
+	now := s.now()
+	if !s.reportUpload || now < 0 {
+		return
+	}
+	var token string
+	var ok bool
+	if manual {
+		if now < sess.nextReportManualAtMs {
+			return
+		}
+		sess.reportManualNonce = opaqueID()
+		sess.reportManualExpiresAtMs = now + reportTokenTTLMs
+		sess.nextReportManualAtMs = now + reportManualCooldownMs
+		token, ok = sess.sessionID+"."+sess.reportManualNonce, true
+	} else {
+		token, ok = s.issueAutomaticReportToken(sess, authenticated)
+	}
+	if !ok {
+		return
+	}
+	s.send(sess, protocol.DebugReportUploadMessage{
+		Type: "debug-report-upload", UploadToken: token,
+		Role: string(authenticated.role), Manual: manual,
+	})
+}
+
+// issueAutomaticReportToken shares the periodic token state across both roles
+// and the legacy Viewer message. The caller holds the signaling lock.
+func (s *Server) issueAutomaticReportToken(sess *session, authenticated *authenticatedSession) (string, bool) {
+	now := s.now()
+	if !s.reportUpload || now < sess.nextReportAutoAtMs || authenticated == nil {
+		return "", false
+	}
+	role := authenticated.role
+	if role != protocol.RoleHost && role != protocol.RoleViewer {
+		return "", false
+	}
+	sess.reportAutoNonce = opaqueID()
+	sess.reportAutoExpiresAtMs = now + reportTokenTTLMs
+	sess.nextReportAutoAtMs = now + reportAutoIntervalMs
+	return sess.sessionID + "." + sess.reportAutoNonce, true
 }
 
 func (s *Server) requestViewerReports(sess *session, actor *authenticatedSession, requestID string) {
@@ -60,7 +110,7 @@ func (s *Server) requestViewerReports(sess *session, actor *authenticatedSession
 	if !s.isCurrentSession(sess) {
 		return
 	}
-	if !s.viewerReportUpload {
+	if !s.reportUpload {
 		s.send(sess, protocol.ViewerReportRejectedMessage{
 			Type: "viewer-report-rejected", RequestID: requestID, Reason: "unavailable",
 		})
@@ -97,7 +147,7 @@ func (s *Server) requestViewerReports(sess *session, actor *authenticatedSession
 		case "ready":
 			status = "waiting"
 			round.pending[viewerSession.sessionID] = &viewerReportTarget{
-				peerID: viewer.PeerID, displayName: name, nonce: opaqueID(), expiresAtMs: now + viewerReportTokenTTLMs,
+				peerID: viewer.PeerID, displayName: name, nonce: opaqueID(), expiresAtMs: now + reportTokenTTLMs,
 			}
 			ready = append(ready, viewerSession)
 		case "debug-disabled":
@@ -164,71 +214,90 @@ func (s *Server) viewerReportHost(round *viewerReportRound) *session {
 	return nil
 }
 
-// AuthorizeViewerReportUpload checks authority before reading the body.
-func (s *Server) AuthorizeViewerReportUpload(token string) bool {
+// AuthorizeDebugReportUpload checks authority before reading the body and
+// returns the session role the token belongs to.
+func (s *Server) AuthorizeDebugReportUpload(token string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, ok := s.viewerReportGrant(token, false)
-	return ok
+	grant, ok := s.debugReportGrant(token, false)
+	return grant.Role, ok
 }
 
-// ConsumeViewerReportToken rechecks authority and retires the one-use token.
-func (s *Server) ConsumeViewerReportToken(token string) (ViewerReportGrant, bool) {
+// ConsumeDebugReportToken rechecks authority and retires the one-use token.
+func (s *Server) ConsumeDebugReportToken(token string) (DebugReportGrant, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.viewerReportGrant(token, true)
+	return s.debugReportGrant(token, true)
 }
 
-// viewerReportGrant requires the signaling lock for both token paths.
-func (s *Server) viewerReportGrant(token string, consume bool) (ViewerReportGrant, bool) {
+// debugReportGrant requires the signaling lock for every token path.
+func (s *Server) debugReportGrant(token string, consume bool) (DebugReportGrant, bool) {
 	sessionID, nonce, valid := protocol.SessionTokenParts(token)
 	if !valid {
-		return ViewerReportGrant{}, false
+		return DebugReportGrant{}, false
 	}
 	sess := s.sessionsByID[sessionID]
 	if s.closing || sess == nil || !sess.open() || sess.revoked ||
-		sess.authenticated == nil || sess.authenticated.role != protocol.RoleViewer || !s.isCurrentSession(sess) {
-		return ViewerReportGrant{}, false
+		sess.authenticated == nil || !s.isCurrentSession(sess) {
+		return DebugReportGrant{}, false
 	}
-	roomID, now := sess.authenticated.roomID, s.now()
-	if now < sess.viewerReportExpiresAtMs && subtle.ConstantTimeCompare([]byte(nonce), []byte(sess.viewerReportNonce)) == 1 {
+	role, roomID, now := sess.authenticated.role, sess.authenticated.roomID, s.now()
+	if role != protocol.RoleHost && role != protocol.RoleViewer {
+		return DebugReportGrant{}, false
+	}
+	if now < sess.reportAutoExpiresAtMs &&
+		subtle.ConstantTimeCompare([]byte(nonce), []byte(sess.reportAutoNonce)) == 1 {
 		if consume {
-			sess.viewerReportNonce = ""
+			sess.reportAutoNonce = ""
 		}
-		return ViewerReportGrant{RoomID: roomID}, true
+		return DebugReportGrant{RoomID: roomID, Role: string(role)}, true
+	}
+	if now < sess.reportManualExpiresAtMs &&
+		subtle.ConstantTimeCompare([]byte(nonce), []byte(sess.reportManualNonce)) == 1 {
+		if consume {
+			sess.reportManualNonce = ""
+		}
+		return DebugReportGrant{RoomID: roomID, Role: string(role), Manual: true, Receipt: true}, true
+	}
+	// Legacy host-requested Viewer upload: the round owns the token and the
+	// host receives the saved/failed message after the write.
+	if role != protocol.RoleViewer {
+		return DebugReportGrant{}, false
 	}
 	round := s.viewerReportRounds[roomID]
 	if round == nil || s.viewerReportHost(round) == nil {
-		return ViewerReportGrant{}, false
+		return DebugReportGrant{}, false
 	}
 	target := round.pending[sessionID]
-	if target == nil || now >= target.expiresAtMs || subtle.ConstantTimeCompare([]byte(nonce), []byte(target.nonce)) != 1 {
-		return ViewerReportGrant{}, false
+	if target == nil || now >= target.expiresAtMs ||
+		subtle.ConstantTimeCompare([]byte(nonce), []byte(target.nonce)) != 1 {
+		return DebugReportGrant{}, false
 	}
 	if consume {
 		delete(round.pending, sessionID)
 	}
-	return ViewerReportGrant{
-		RoomID: roomID, Manual: true, RequestID: round.requestID, HostSessionID: round.hostSessionID,
+	return DebugReportGrant{
+		RoomID: roomID, Role: string(protocol.RoleViewer), Manual: true,
+		RequestID: round.requestID, HostSessionID: round.hostSessionID,
 		PeerID: target.peerID, DisplayName: target.displayName,
 	}, true
 }
 
-func (s *Server) CompleteManualViewerReport(grant ViewerReportGrant, filename, savedAt string) {
-	s.sendManualViewerReportResult(grant, protocol.ViewerReportSavedMessage{
+func (s *Server) CompleteManualDebugReport(grant DebugReportGrant, filename, savedAt string) {
+	s.sendManualDebugReportResult(grant, protocol.ViewerReportSavedMessage{
 		Type: "viewer-report-saved", RequestID: grant.RequestID, PeerID: grant.PeerID,
 		DisplayName: grant.DisplayName, Filename: filename, SavedAt: savedAt,
 	})
 }
 
-func (s *Server) FailManualViewerReport(grant ViewerReportGrant, reason string) {
-	s.sendManualViewerReportResult(grant, protocol.ViewerReportFailedMessage{
+func (s *Server) FailManualDebugReport(grant DebugReportGrant, reason string) {
+	s.sendManualDebugReportResult(grant, protocol.ViewerReportFailedMessage{
 		Type: "viewer-report-failed", RequestID: grant.RequestID, PeerID: grant.PeerID,
 		DisplayName: grant.DisplayName, Reason: reason,
 	})
 }
 
-func (s *Server) sendManualViewerReportResult(grant ViewerReportGrant, result protocol.ServerMessage) {
+func (s *Server) sendManualDebugReportResult(grant DebugReportGrant, result protocol.ServerMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	round := s.viewerReportRounds[grant.RoomID]

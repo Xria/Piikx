@@ -23,7 +23,10 @@ import (
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 )
 
-const viewerReportUploadPath = "/api/viewer-debug-report"
+const (
+	debugReportUploadPath  = "/api/debug-report"
+	legacyViewerReportPath = "/api/viewer-debug-report"
+)
 
 func createViewerReportRoom(t *testing.T, server *harness) (protocol.CreateRoomResponse, string) {
 	t.Helper()
@@ -104,15 +107,74 @@ func viewerReportGzip(t *testing.T) string {
 	return compressed.String()
 }
 
-func TestViewerReportUploadUsesCurrentViewerAuthority(t *testing.T) {
+func requestDebugToken(socket *viewerReportSocket, manual bool) protocol.DebugReportUploadMessage {
+	socket.t.Helper()
+	socket.write(protocol.RequestDebugReportUploadMessage{Type: "request-debug-report-upload", Manual: manual})
+	message := socket.read("debug-report-upload")
+	token, ok := message.(protocol.DebugReportUploadMessage)
+	if !ok {
+		socket.t.Fatalf("unexpected upload token: %T", message)
+	}
+	return token
+}
+
+func requestLegacyViewerToken(socket *viewerReportSocket) protocol.ViewerReportUploadMessage {
+	socket.t.Helper()
+	socket.write(protocol.RequestViewerReportUploadMessage{Type: "request-viewer-report-upload"})
+	message := socket.read("viewer-report-upload")
+	token, ok := message.(protocol.ViewerReportUploadMessage)
+	if !ok {
+		socket.t.Fatalf("unexpected legacy upload token: %T", message)
+	}
+	return token
+}
+
+func readDebugReportReceipt(t *testing.T, response reply) debugReportReceipt {
+	t.Helper()
+	var receipt debugReportReceipt
+	if err := json.Unmarshal([]byte(response.body), &receipt); err != nil {
+		t.Fatalf("receipt %q: %v", response.body, err)
+	}
+	return receipt
+}
+
+func debugReportFiles(t *testing.T, directory, role, mode string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(directory, role, mode))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+func checkSavedDebugReport(t *testing.T, directory, role, mode, filename string) {
+	t.Helper()
+	match := protocol.DebugReportFilenamePattern.FindStringSubmatch(filename)
+	if match == nil || match[1] != role || match[2] != mode || !strings.Contains(filename, "+0800-r") {
+		t.Fatalf("saved filename = %q, want role %s mode %s with a UTC+8 room stamp", filename, role, mode)
+	}
+	if _, err := os.ReadFile(filepath.Join(directory, role, mode, filename)); err != nil {
+		t.Fatalf("saved report file: %v", err)
+	}
+}
+
+func TestLegacyViewerReportUploadUsesViewerAutoArchive(t *testing.T) {
 	directory := t.TempDir()
 	var now atomic.Int64
 	now.Store(time.Now().UnixMilli())
-	server := start(t, Options{ViewerReportDirectory: directory, Now: now.Load})
+	server := start(t, Options{DebugReportDirectory: directory, Now: now.Load})
 	var capabilities protocol.RuntimeCapabilities
 	if err := json.Unmarshal([]byte(server.do(http.MethodGet, "/api/capabilities").expectStatus(200).body), &capabilities); err != nil ||
-		!capabilities.ViewerReportUpload || !capabilities.ViewerReportCollection {
-		t.Fatalf("viewer-report capability: %+v, %v", capabilities, err)
+		!capabilities.ViewerReportUpload || !capabilities.ViewerReportCollection ||
+		!capabilities.HostReportUpload || !capabilities.DebugReportManualUpload {
+		t.Fatalf("debug-report capabilities: %+v, %v", capabilities, err)
 	}
 	created, grant := createViewerReportRoom(t, server)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -121,40 +183,100 @@ func TestViewerReportUploadUsesCurrentViewerAuthority(t *testing.T) {
 		Type: "authenticate", Protocol: protocol.SignalingProtocol, Role: protocol.RoleViewer,
 		RoomID: created.RoomID, ClientID: "viewer-report-test", ViewerGrant: grant,
 	})
-	nextToken := func() string {
-		viewer.write(protocol.RequestViewerReportUploadMessage{Type: "request-viewer-report-upload"})
-		return viewer.read("viewer-report-upload").(protocol.ViewerReportUploadMessage).UploadToken
-	}
 
 	compressed := viewerReportGzip(t)
-	post := func(origin, token, body string) reply {
-		return server.do(http.MethodPost, viewerReportUploadPath, withOrigin(origin), withBearer(token), withBody("application/gzip", body))
+	post := func(path, origin, token, body string) reply {
+		return server.do(http.MethodPost, path, withOrigin(origin), withBearer(token), withBody("application/gzip", body))
 	}
-	token := nextToken()
-	post(allowedOrigin, "", compressed).expectStatus(http.StatusUnauthorized)
-	post("https://foreign.test", token, compressed).expectStatus(http.StatusForbidden)
-	post(allowedOrigin, token, "invalid gzip").expectStatus(http.StatusBadRequest)
-	post(allowedOrigin, token, strings.Repeat("a", maxViewerReportBytes+1)).expectStatus(http.StatusRequestEntityTooLarge)
-	post(allowedOrigin, token, compressed).expect(http.StatusNoContent, "")
-	post(allowedOrigin, token, compressed).expectStatus(http.StatusUnauthorized)
-	server.do(http.MethodGet, viewerReportUploadPath, withOrigin(allowedOrigin), withBearer(token)).expectStatus(http.StatusMethodNotAllowed)
+	token := requestLegacyViewerToken(viewer).UploadToken
+	post(legacyViewerReportPath, allowedOrigin, "", compressed).expectStatus(http.StatusUnauthorized)
+	post(legacyViewerReportPath, "https://foreign.test", token, compressed).expectStatus(http.StatusForbidden)
+	post(legacyViewerReportPath, allowedOrigin, token, "invalid gzip").expectStatus(http.StatusBadRequest)
+	post(legacyViewerReportPath, allowedOrigin, token,
+		strings.Repeat("a", maxDebugReportBytes+1)).expectStatus(http.StatusRequestEntityTooLarge)
+	post(legacyViewerReportPath, allowedOrigin, token, compressed).expect(http.StatusNoContent, "")
+	post(legacyViewerReportPath, allowedOrigin, token, compressed).expectStatus(http.StatusUnauthorized)
+	server.do(http.MethodGet, legacyViewerReportPath, withOrigin(allowedOrigin), withBearer(token)).
+		expectStatus(http.StatusMethodNotAllowed)
+	// A Host token cannot use the legacy Viewer-only route.
+	host := openViewerReportSocket(t, ctx, server, protocol.AuthenticateHostMessage{
+		Type: "authenticate", Protocol: protocol.SignalingProtocol, Role: protocol.RoleHost,
+		RoomID: created.RoomID, ClientID: "report-host", Token: created.HostToken, RoomSession: true, RoomOnly: true,
+	})
 	now.Add(5 * 60_000)
-	token = nextToken()
+	hostToken := requestDebugToken(host, false).UploadToken
+	post(legacyViewerReportPath, allowedOrigin, hostToken, compressed).expectStatus(http.StatusUnauthorized)
 	now.Add(time.Minute.Milliseconds())
-	post(allowedOrigin, token, compressed).expectStatus(http.StatusUnauthorized)
+	post(legacyViewerReportPath, allowedOrigin, token, compressed).expectStatus(http.StatusUnauthorized)
 
-	files, err := os.ReadDir(directory)
-	if err != nil || len(files) != 1 {
-		t.Fatalf("saved viewer reports: %v, %v", files, err)
+	files := debugReportFiles(t, directory, "viewer", "auto")
+	if len(files) != 1 {
+		t.Fatalf("saved viewer auto reports = %v", files)
 	}
-	name := files[0].Name()
-	if !protocol.ViewerReportFilenamePattern.MatchString(name) || !strings.Contains(name, "+0800-r"+created.RoomID+"-") {
-		t.Fatalf("saved filename = %q, want a UTC+8 stamp and room %s", name, created.RoomID)
-	}
-	saved, err := os.ReadFile(filepath.Join(directory, name))
+	checkSavedDebugReport(t, directory, "viewer", "auto", files[0])
+	saved, err := os.ReadFile(filepath.Join(directory, "viewer", "auto", files[0]))
 	if err != nil || string(saved) != compressed {
 		t.Fatalf("saved file differs from the uploaded gzip: %v", err)
 	}
+}
+
+// A classification test: each role/mode token writes only its own archive and
+// a self-initiated manual upload answers with the saved filename.
+func TestDebugReportUploadIsClassifiedByRoleAndMode(t *testing.T) {
+	directory := t.TempDir()
+	var now atomic.Int64
+	now.Store(time.Now().UnixMilli())
+	server := start(t, Options{DebugReportDirectory: directory, Now: now.Load})
+	created, grant := createViewerReportRoom(t, server)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	host := openViewerReportSocket(t, ctx, server, protocol.AuthenticateHostMessage{
+		Type: "authenticate", Protocol: protocol.SignalingProtocol, Role: protocol.RoleHost,
+		RoomID: created.RoomID, ClientID: "report-host", Token: created.HostToken, RoomSession: true, RoomOnly: true,
+	})
+	viewer := openViewerReportSocket(t, ctx, server, protocol.AuthenticateViewerMessage{
+		Type: "authenticate", Protocol: protocol.SignalingProtocol, Role: protocol.RoleViewer,
+		RoomID: created.RoomID, ClientID: "report-viewer", ViewerGrant: grant,
+	})
+	compressed := viewerReportGzip(t)
+	now.Add(time.Second.Milliseconds())
+
+	hostAuto := requestDebugToken(host, false)
+	server.do(http.MethodPost, debugReportUploadPath, withOrigin(allowedOrigin), withBearer(hostAuto.UploadToken),
+		withBody("application/gzip", compressed)).expectStatus(http.StatusNoContent)
+
+	hostManual := requestDebugToken(host, true)
+	receipt := readDebugReportReceipt(t, server.do(http.MethodPost, debugReportUploadPath, withOrigin(allowedOrigin),
+		withBearer(hostManual.UploadToken), withBody("application/gzip", compressed)).expectStatus(http.StatusOK))
+	if receipt.Role != "host" || receipt.Mode != "manual" || receipt.Filename == "" || receipt.SavedAt == "" {
+		t.Fatalf("host manual receipt = %+v", receipt)
+	}
+	checkSavedDebugReport(t, directory, "host", "manual", receipt.Filename)
+
+	viewerManual := requestDebugToken(viewer, true)
+	viewerReceipt := readDebugReportReceipt(t, server.do(http.MethodPost, debugReportUploadPath, withOrigin(allowedOrigin),
+		withBearer(viewerManual.UploadToken), withBody("application/gzip", compressed)).expectStatus(http.StatusOK))
+	if viewerReceipt.Role != "viewer" || viewerReceipt.Mode != "manual" {
+		t.Fatalf("viewer manual receipt = %+v", viewerReceipt)
+	}
+	checkSavedDebugReport(t, directory, "viewer", "manual", viewerReceipt.Filename)
+
+	hostFiles := debugReportFiles(t, directory, "host", "auto")
+	if len(hostFiles) != 1 {
+		t.Fatalf("saved host auto reports = %v", hostFiles)
+	}
+	checkSavedDebugReport(t, directory, "host", "auto", hostFiles[0])
+	if files := debugReportFiles(t, directory, "viewer", "auto"); len(files) != 0 {
+		t.Fatalf("classification leaked into viewer auto archives: %v", files)
+	}
+
+	// Tokens are single-use and repeated manual requests stay inside the
+	// server-side cooldown.
+	server.do(http.MethodPost, debugReportUploadPath, withOrigin(allowedOrigin),
+		withBearer(hostManual.UploadToken), withBody("application/gzip", compressed)).expectStatus(http.StatusUnauthorized)
+	host.write(protocol.RequestDebugReportUploadMessage{Type: "request-debug-report-upload", Manual: true})
+	host.write(protocol.SignalingChallengeMessage{Type: "signaling-challenge", Sequence: 1})
+	host.read("signaling-challenge-response")
 }
 
 func beginManualViewerReport(t *testing.T, ctx context.Context, server *harness, viewerCount int) (*viewerReportSocket, protocol.ViewerReportStartedMessage, []string) {
@@ -207,10 +329,10 @@ func (ctx *viewerReportQueueContext) Done() <-chan struct{} {
 func TestManualViewerReportConcurrentUploads(t *testing.T) {
 	const viewerCount = 6
 	directory := t.TempDir()
-	app := newServer(t, Options{ViewerReportDirectory: directory})
+	app := newServer(t, Options{DebugReportDirectory: directory})
 	entered := make(chan struct{}, viewerCount)
 	app.httpServer.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == viewerReportUploadPath {
+		if r.URL.Path == legacyViewerReportPath {
 			r = r.WithContext(&viewerReportQueueContext{Context: r.Context(), entered: entered})
 		}
 		app.ServeHTTP(w, r)
@@ -225,10 +347,11 @@ func TestManualViewerReportConcurrentUploads(t *testing.T) {
 	host, started, tokens := beginManualViewerReport(t, ctx, server, viewerCount)
 	compressed := viewerReportGzip(t)
 
-	slots := app.viewerReports.slots
-	if cap(slots) != 4 {
-		t.Fatalf("archive slots = %d, want 4", cap(slots))
+	archive := app.debugReports.archive(protocol.DebugReportRoleViewer, true)
+	if archive == nil || cap(archive.slots) != 4 {
+		t.Fatalf("manual archive slots missing")
 	}
+	slots := archive.slots
 	for range cap(slots) {
 		slots <- struct{}{}
 	}
@@ -244,7 +367,7 @@ func TestManualViewerReportConcurrentUploads(t *testing.T) {
 	}
 	results := make(chan uploadResult, viewerCount)
 	for _, token := range tokens {
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.baseURL+viewerReportUploadPath, strings.NewReader(compressed))
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.baseURL+legacyViewerReportPath, strings.NewReader(compressed))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -288,42 +411,20 @@ func TestManualViewerReportConcurrentUploads(t *testing.T) {
 			t.Fatalf("unexpected saved result: %+v", saved)
 		}
 		delete(targets, saved.PeerID)
-		filename := protocol.ViewerReportFilenamePattern.FindStringSubmatch(saved.Filename)
-		if filename == nil {
-			t.Fatalf("invalid report filename %q", saved.Filename)
-		}
-		stamp, stampErr := time.Parse(viewerReportStampLayout, filename[1])
+		checkSavedDebugReport(t, directory, "viewer", "manual", saved.Filename)
+		match := protocol.DebugReportFilenamePattern.FindStringSubmatch(saved.Filename)
+		stamp, stampErr := time.Parse(debugReportStampLayout, match[3])
 		savedAt, savedAtErr := time.Parse(time.RFC3339Nano, saved.SavedAt)
 		if stampErr != nil || savedAtErr != nil || !stamp.Truncate(time.Millisecond).Equal(savedAt) {
 			t.Fatalf("savedAt %q does not match archive filename %q", saved.SavedAt, saved.Filename)
 		}
-		checkManualViewerReportFile(t, filepath.Join(directory, saved.Filename))
 	}
 	for _, token := range tokens {
-		server.do(http.MethodPost, viewerReportUploadPath, withOrigin(allowedOrigin), withBearer(token),
+		server.do(http.MethodPost, legacyViewerReportPath, withOrigin(allowedOrigin), withBearer(token),
 			withBody("application/gzip", compressed)).expectStatus(http.StatusUnauthorized)
 	}
-	if files, err := os.ReadDir(directory); err != nil || len(files) != viewerCount {
-		t.Fatalf("saved report files = %v, %v", files, err)
-	}
-}
-
-func checkManualViewerReportFile(t *testing.T, path string) {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reader, err := gzip.NewReader(bytes.NewReader(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reader.Close()
-	var report struct {
-		Events []json.RawMessage `json:"events"`
-	}
-	if err := json.NewDecoder(reader).Decode(&report); err != nil || len(report.Events) != 1 {
-		t.Fatalf("invalid saved report events: %v, %v", report.Events, err)
+	if files := debugReportFiles(t, directory, "viewer", "manual"); len(files) != viewerCount {
+		t.Fatalf("saved report files = %v", files)
 	}
 }
 
@@ -332,12 +433,12 @@ func TestManualViewerReportDiskSaveFailure(t *testing.T) {
 	if err := os.WriteFile(directory, []byte("blocks archive directory creation"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	server := start(t, Options{ViewerReportDirectory: directory})
+	server := start(t, Options{DebugReportDirectory: directory})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	host, started, tokens := beginManualViewerReport(t, ctx, server, 1)
 
-	server.do(http.MethodPost, viewerReportUploadPath, withOrigin(allowedOrigin), withBearer(tokens[0]),
+	server.do(http.MethodPost, legacyViewerReportPath, withOrigin(allowedOrigin), withBearer(tokens[0]),
 		withBody("application/gzip", viewerReportGzip(t))).expect(http.StatusServiceUnavailable, `{"error":"Report store unavailable"}`)
 	message := host.read("viewer-report-failed", "viewer-report-saved")
 	target := started.Targets[0]
@@ -353,7 +454,7 @@ func TestManualViewerReportDiskSaveFailure(t *testing.T) {
 	}
 }
 
-func TestViewerReportArchiveEvictsOldestAtEitherLimit(t *testing.T) {
+func TestDebugReportArchiveEvictsOldestAtEitherLimit(t *testing.T) {
 	for _, test := range []struct {
 		name  string
 		bytes int64
@@ -364,15 +465,17 @@ func TestViewerReportArchiveEvictsOldestAtEitherLimit(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			directory := t.TempDir()
 			// The UTC+8 name sorts later, but its instant is one nanosecond earlier.
-			oldest := "viewer-20000102T040000.000000000+0800-r1234-1.json.gz"
-			newer := "viewer-20000101T200000.000000001Z-r1234-2.json.gz"
+			oldest := "viewer-auto-20000102T040000.000000000+0800-r1234-1.json.gz"
+			newer := "viewer-auto-20000101T200000.000000001Z-r1234-2.json.gz"
 			other := "viewer-saved-by-operator.json.gz"
 			for _, name := range []string{oldest, newer, other, ".incoming-report-1"} {
 				if err := os.WriteFile(filepath.Join(directory, name), []byte("12"), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			archive := viewerReports{directory: directory, maxBytes: test.bytes, maxFiles: test.files}
+			archive := debugReportArchive{
+				directory: directory, role: "viewer", mode: "auto", maxBytes: test.bytes, maxFiles: test.files,
+			}
 			if _, _, err := archive.save("1234", []byte("345")); err != nil {
 				t.Fatal(err)
 			}

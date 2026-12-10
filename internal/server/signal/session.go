@@ -65,10 +65,13 @@ type session struct {
 	inputEndpoint              string
 	inputSecret                string
 	nextInteractionAtMs        int64
-	viewerReportNonce          string
+	reportAutoNonce            string
+	reportAutoExpiresAtMs      int64
+	nextReportAutoAtMs         int64
+	reportManualNonce          string
+	reportManualExpiresAtMs    int64
+	nextReportManualAtMs       int64
 	viewerReportStatus         string
-	viewerReportExpiresAtMs    int64
-	nextViewerReportAtMs       int64
 
 	// authStop stops the authentication deadline; authGeneration is
 	// bumped whenever the timer is cleared so a callback that lost the

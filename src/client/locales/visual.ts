@@ -59,6 +59,19 @@ export const visualViewerReportCopy = {
   "debug.viewerReports.requestTimeout": "⌛",
 } satisfies Record<Extract<CopyKey, `debug.viewerReports.${string}`>, string>;
 
+export const visualDebugReportCopy = {
+  "debug.reportUpload.action": "⇡",
+  "debug.reportUpload.hint": "⇡ 🧭",
+  "debug.reportUpload.retry": "↻",
+  "debug.reportUpload.requesting": "…",
+  "debug.reportUpload.uploading": "⏳",
+  "debug.reportUpload.saved": "✓",
+  "debug.reportUpload.failed": "⚠️",
+  "debug.reportUpload.unavailable": "⇡ ⊘",
+  "debug.reportUpload.timeout": "⌛",
+  "debug.reportUpload.cooldown": "⏳ {seconds}″",
+} satisfies Record<Extract<CopyKey, `debug.reportUpload.${string}`>, string>;
+
 // Visual mode expresses the same title states without language-specific copy.
 export const visualTitleFrames = {
   hostActive: { label: "📺", variations: [

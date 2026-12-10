@@ -131,6 +131,8 @@ function fixture(launchedByClient = true, nativeConnected = true) {
     nativeModeRef: ref(false), nativeSingleOutputRef: ref(false), nativeConnection: new NativeClientConnection(signal => context.connectNativeClient(signal),
       () => context.handleNativeClientClosed()), nativeShareGenerationRef: ref<string | null>("share"),
     resetViewerReports: vi.fn(), setServerViewerReportCollection: vi.fn(),
+    setServerHostReportUpload: vi.fn(), setServerDebugReportManualUpload: vi.fn(),
+    debugReportUploadRef: ref<{ cancel: () => void; accept: (message: unknown) => Promise<void> } | null>(null),
     handleViewerReportDisconnected: vi.fn(), handleViewerReportMessage: vi.fn(),
     hostAudioRef: ref<{ sourceStream: MediaStream } | null>(null),
     shareVolumeChangeRef: ref<object | null>(null), setShareVolume: vi.fn(), shareVolumeRef: ref({ level: 1, muted: false }),

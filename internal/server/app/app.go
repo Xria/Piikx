@@ -58,8 +58,9 @@ type Options struct {
 	Listeners []net.Listener
 	// Assets is the built Browser UI. A nil FS serves the API only.
 	Assets fs.FS
-	// ViewerReportDirectory enables uploads on the Hosted Server.
-	ViewerReportDirectory string
+	// DebugReportDirectory enables classified Host/Viewer diagnostic uploads
+	// on the Hosted Server.
+	DebugReportDirectory string
 	// Now returns Unix milliseconds; nil uses the wall clock.
 	Now func() int64
 	// Logger receives the request-failure record; nil uses slog.Default().
@@ -85,7 +86,7 @@ type Server struct {
 	siteAccess             *siteAccessGate
 	frontend               http.Handler
 	logger                 *slog.Logger
-	viewerReports          *viewerReports
+	debugReports           *debugReports
 	debugScreenshotUploads chan struct{}
 	media                  *sfu.Media
 	agora                  *agora.Relay
@@ -156,13 +157,8 @@ func New(options Options) (*Server, error) {
 		done:                   make(chan error, 1),
 	}
 	server.listeners = append([]net.Listener(nil), options.Listeners...)
-	if options.ViewerReportDirectory != "" {
-		server.viewerReports = &viewerReports{
-			directory: options.ViewerReportDirectory,
-			maxBytes:  viewerReportArchiveBytes,
-			maxFiles:  viewerReportArchiveFiles,
-			slots:     make(chan struct{}, 4),
-		}
+	if options.DebugReportDirectory != "" {
+		server.debugReports = newDebugReports(options.DebugReportDirectory)
 	}
 	if options.Assets != nil {
 		server.frontend = staticHandler(withSiteBase(options.Assets, configuration.PublicBaseURL.Path), http.HandlerFunc(notFoundJSON))
@@ -175,7 +171,7 @@ func New(options Options) (*Server, error) {
 		// The prediction capability is separate from the wire-shaped ICE settings.
 		NATPredictionEnabled: configuration.NATPredictionEnabled,
 		AllowedOrigins:       configuration.AllowedOrigins,
-		ViewerReportUpload:   server.viewerReports != nil,
+		ReportUpload:         server.debugReports != nil,
 		SiteAccessAtUpgrade: func(request *http.Request) bool {
 			return server.siteAccessForRequest(request).isAuthenticated(cookieHeader(request))
 		},

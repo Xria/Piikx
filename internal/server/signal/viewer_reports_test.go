@@ -18,6 +18,11 @@ func nextReportEvent[T protocol.ServerMessage](client *testClient, kind string) 
 	return message.(T)
 }
 
+func authorizeReportUpload(server *Server, token string) bool {
+	_, ok := server.AuthorizeDebugReportUpload(token)
+	return ok
+}
+
 func requestViewerReports(client *testClient, requestID string) {
 	client.sendJSON(map[string]any{"type": "request-viewer-reports", "requestId": requestID})
 }
@@ -55,7 +60,7 @@ func TestViewerReportCollectionAuthority(t *testing.T) {
 	})
 	t.Run("empty room", func(t *testing.T) {
 		now := time.Now().UnixMilli()
-		h := startHarness(t, harnessOptions{viewerReportUpload: true, now: func() int64 { return now }})
+		h := startHarness(t, harnessOptions{reportUpload: true, now: func() int64 { return now }})
 		host := openClient(t, h)
 		authenticate(t, host, h.room, protocol.RoleHost, "report-host", -1, "", presenceOptions{roomSession: true, roomOnly: true})
 		requestViewerReports(host, "empty-round")
@@ -70,7 +75,7 @@ func TestViewerReportCollectionAuthority(t *testing.T) {
 func TestViewerReportCollectionTargetsCooldownAndAutomaticToken(t *testing.T) {
 	var now atomic.Int64
 	now.Store(time.Now().UnixMilli())
-	h := startHarness(t, harnessOptions{viewerReportUpload: true, now: now.Load})
+	h := startHarness(t, harnessOptions{reportUpload: true, now: now.Load})
 	host := openClient(t, h)
 	authenticate(t, host, h.room, protocol.RoleHost, "report-host", -1, "", presenceOptions{roomSession: true, roomOnly: true})
 
@@ -110,7 +115,7 @@ func TestViewerReportCollectionTargetsCooldownAndAutomaticToken(t *testing.T) {
 		delete(wantTargets, target.PeerID)
 	}
 	first := nextReportEvent[protocol.ViewerReportRequestMessage](ready, "viewer-report-request")
-	if first.RequestID != started.RequestID || first.UploadToken == auto || !h.server.AuthorizeViewerReportUpload(first.UploadToken) {
+	if first.RequestID != started.RequestID || first.UploadToken == auto || !authorizeReportUpload(h.server, first.UploadToken) {
 		t.Fatalf("first round Viewer request = %+v", first)
 	}
 	for _, status := range []string{"debug-disabled", "unsupported", ""} {
@@ -129,19 +134,19 @@ func TestViewerReportCollectionTargetsCooldownAndAutomaticToken(t *testing.T) {
 		t.Fatalf("round at 30 seconds = %+v", second)
 	}
 	second := nextReportEvent[protocol.ViewerReportRequestMessage](ready, "viewer-report-request")
-	if second.RequestID != "second-round" || !h.server.AuthorizeViewerReportUpload(second.UploadToken) {
+	if second.RequestID != "second-round" || !authorizeReportUpload(h.server, second.UploadToken) {
 		t.Fatalf("second round Viewer request = %+v", second)
 	}
-	if h.server.AuthorizeViewerReportUpload(first.UploadToken) {
+	if authorizeReportUpload(h.server, first.UploadToken) {
 		t.Fatal("replaced round left an active token")
 	}
 	h.locked(func() {
 		session := h.server.sessionsByID[sessionID]
-		if session.nextViewerReportAtMs != wantNextAuto || session.viewerReportNonce != autoNonce {
-			t.Fatalf("manual rounds changed the automatic upload state, next at %d", session.nextViewerReportAtMs)
+		if session.nextReportAutoAtMs != wantNextAuto || session.reportAutoNonce != autoNonce {
+			t.Fatalf("manual rounds changed the automatic upload state, next at %d", session.nextReportAutoAtMs)
 		}
 	})
-	if !h.server.AuthorizeViewerReportUpload(auto) {
+	if !authorizeReportUpload(h.server, auto) {
 		t.Fatal("manual rounds invalidated the automatic token")
 	}
 }
@@ -169,7 +174,7 @@ func checkViewerReportFailure(h *harness, host *testClient, peerID string, reque
 		failure.DisplayName != "Report viewer" || failure.Reason != reason {
 		h.t.Fatalf("Viewer report failure = %+v, want reason %q", failure, reason)
 	}
-	if h.server.AuthorizeViewerReportUpload(request.UploadToken) {
+	if authorizeReportUpload(h.server, request.UploadToken) {
 		h.t.Fatal("failed report still has an active token")
 	}
 }
@@ -177,7 +182,7 @@ func checkViewerReportFailure(h *harness, host *testClient, peerID string, reque
 func TestViewerReportPendingViewerDeparture(t *testing.T) {
 	for _, action := range []string{"disconnect", "revoke", "replace"} {
 		t.Run(action, func(t *testing.T) {
-			h := startHarness(t, harnessOptions{viewerReportUpload: true})
+			h := startHarness(t, harnessOptions{reportUpload: true})
 			host, viewer, peerID, request := startPendingViewerReport(h, false)
 			switch action {
 			case "disconnect":
@@ -196,7 +201,7 @@ func TestViewerReportViewerFailure(t *testing.T) {
 	for _, reason := range []string{"upload-failed", "timeout"} {
 		t.Run(reason, func(t *testing.T) {
 			now := time.Now().UnixMilli()
-			h := startHarness(t, harnessOptions{viewerReportUpload: true, now: func() int64 { return now }})
+			h := startHarness(t, harnessOptions{reportUpload: true, now: func() int64 { return now }})
 			host, viewer, peerID, request := startPendingViewerReport(h, false)
 			viewer.sendJSON(map[string]any{"type": "viewer-report-failed", "requestId": request.RequestID, "reason": reason})
 			checkViewerReportFailure(h, host, peerID, request, reason)
@@ -210,12 +215,12 @@ func TestViewerReportHeartbeatExpiry(t *testing.T) {
 	var now atomic.Int64
 	now.Store(time.Now().UnixMilli())
 	timers := &timerQueue{}
-	h := startHarness(t, harnessOptions{viewerReportUpload: true, now: now.Load, afterFunc: timers.afterFunc})
+	h := startHarness(t, harnessOptions{reportUpload: true, now: now.Load, afterFunc: timers.afterFunc})
 	host, _, peerID, request := startPendingViewerReport(h, false)
 	now.Add(29_999)
 	h.locked(h.server.expireViewerReportRounds)
 	checkReportCooldown(host, "before-cooldown-ends", 1)
-	if !h.server.AuthorizeViewerReportUpload(request.UploadToken) {
+	if !authorizeReportUpload(h.server, request.UploadToken) {
 		t.Fatal("heartbeat cleanup expired the token during cooldown")
 	}
 	now.Add(30_001)
@@ -227,11 +232,11 @@ func TestViewerReportHeartbeatExpiry(t *testing.T) {
 
 func TestViewerReportSurvivesStopSharing(t *testing.T) {
 	now := time.Now().UnixMilli()
-	h := startHarness(t, harnessOptions{viewerReportUpload: true, now: func() int64 { return now }})
+	h := startHarness(t, harnessOptions{reportUpload: true, now: func() int64 { return now }})
 	host, viewer, _, request := startPendingViewerReport(h, true)
 	host.sendText(`{"type":"stop-sharing","shareGeneration":"report-share"}`)
 	viewer.next("sharing-stopped")
-	if !h.server.AuthorizeViewerReportUpload(request.UploadToken) {
+	if !authorizeReportUpload(h.server, request.UploadToken) {
 		t.Fatal("stopping sharing invalidated a room report token")
 	}
 	checkReportCooldown(host, "after-stop-sharing", 30_000)
@@ -242,14 +247,14 @@ func TestViewerReportHostDepartureRetainsCooldown(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			var now atomic.Int64
 			now.Store(time.Now().UnixMilli())
-			h := startHarness(t, harnessOptions{viewerReportUpload: true, now: now.Load})
+			h := startHarness(t, harnessOptions{reportUpload: true, now: now.Load})
 			host, _, _, request := startPendingViewerReport(h, false)
 			if action == "disconnect" {
 				h.closeClient(host)
 			}
 			nextHost := openClient(t, h)
 			authenticate(t, nextHost, h.room, protocol.RoleHost, "report-host", -1, "", presenceOptions{roomSession: true, roomOnly: true})
-			if h.server.AuthorizeViewerReportUpload(request.UploadToken) {
+			if authorizeReportUpload(h.server, request.UploadToken) {
 				t.Fatal("Host departure left an active token")
 			}
 			h.locked(func() {
@@ -270,7 +275,7 @@ func TestViewerReportHostDepartureRetainsCooldown(t *testing.T) {
 func TestViewerReportRoundClearedOnClose(t *testing.T) {
 	for _, action := range []string{"room", "server"} {
 		t.Run(action, func(t *testing.T) {
-			h := startHarness(t, harnessOptions{viewerReportUpload: true})
+			h := startHarness(t, harnessOptions{reportUpload: true})
 			host, viewer, _, request := startPendingViewerReport(h, false)
 			if action == "room" {
 				host.sendText(`{"type":"abandon-room"}`)
@@ -283,9 +288,92 @@ func TestViewerReportRoundClearedOnClose(t *testing.T) {
 					t.Fatal("closing left a manual report round or cooldown behind")
 				}
 			})
-			if h.server.AuthorizeViewerReportUpload(request.UploadToken) {
+			if authorizeReportUpload(h.server, request.UploadToken) {
 				t.Fatal("closing left an active report token")
 			}
 		})
+	}
+}
+
+// Both roles use the same classified token endpoint, but a token only grants
+// the role and mode of the session that requested it. Automatic and manual
+// issuance keep independent cooldowns.
+func TestDebugReportUploadTokensAreRoleScopedAndClassified(t *testing.T) {
+	var now atomic.Int64
+	now.Store(time.Now().UnixMilli())
+	h := startHarness(t, harnessOptions{reportUpload: true, now: now.Load})
+	host := openClient(t, h)
+	authenticate(t, host, h.room, protocol.RoleHost, "report-host", -1, "", presenceOptions{roomSession: true, roomOnly: true})
+	viewer := openClient(t, h)
+	authenticate(t, viewer, h.room, protocol.RoleViewer, "report-viewer", -1, "", presenceOptions{})
+
+	now.Add(minSignalingChallengeIntervalMs)
+	host.sendJSON(map[string]any{"type": "request-debug-report-upload"})
+	auto := nextReportEvent[protocol.DebugReportUploadMessage](host, "debug-report-upload")
+	if auto.Role != "host" || auto.Manual {
+		t.Fatalf("host automatic token = %+v", auto)
+	}
+	if role, ok := h.server.AuthorizeDebugReportUpload(auto.UploadToken); !ok || role != "host" {
+		t.Fatalf("automatic token role = %q, %v", role, ok)
+	}
+	grant, ok := h.server.ConsumeDebugReportToken(auto.UploadToken)
+	if !ok || grant.Role != "host" || grant.Manual || grant.Receipt || grant.RoomID != h.room.RoomID {
+		t.Fatalf("host automatic grant = %+v, %v", grant, ok)
+	}
+	if _, ok := h.server.ConsumeDebugReportToken(auto.UploadToken); ok {
+		t.Fatal("automatic token was reusable")
+	}
+
+	// The automatic interval suppresses a second token without a response.
+	host.sendJSON(map[string]any{"type": "request-debug-report-upload"})
+	host.sendText(`{"type":"signaling-challenge","sequence":1}`)
+	host.next("signaling-challenge-response")
+	if _, ok := host.tryNext("debug-report-upload", 0); ok {
+		t.Fatal("automatic token ignored its cooldown")
+	}
+	now.Add(4 * time.Minute.Milliseconds())
+	host.sendJSON(map[string]any{"type": "request-debug-report-upload"})
+	if next := nextReportEvent[protocol.DebugReportUploadMessage](host, "debug-report-upload"); next.Role != "host" || next.Manual {
+		t.Fatalf("later automatic token = %+v", next)
+	}
+
+	host.sendJSON(map[string]any{"type": "request-debug-report-upload", "manual": true})
+	manual := nextReportEvent[protocol.DebugReportUploadMessage](host, "debug-report-upload")
+	if manual.Role != "host" || !manual.Manual {
+		t.Fatalf("host manual token = %+v", manual)
+	}
+	manualGrant, ok := h.server.ConsumeDebugReportToken(manual.UploadToken)
+	if !ok || manualGrant.Role != "host" || !manualGrant.Manual || !manualGrant.Receipt {
+		t.Fatalf("host manual grant = %+v, %v", manualGrant, ok)
+	}
+	host.sendJSON(map[string]any{"type": "request-debug-report-upload", "manual": true})
+	host.sendText(`{"type":"signaling-challenge","sequence":1}`)
+	host.next("signaling-challenge-response")
+	if _, ok := host.tryNext("debug-report-upload", 0); ok {
+		t.Fatal("manual token ignored its cooldown")
+	}
+	now.Add((60 * time.Second).Milliseconds())
+	host.sendJSON(map[string]any{"type": "request-debug-report-upload", "manual": true})
+	if next := nextReportEvent[protocol.DebugReportUploadMessage](host, "debug-report-upload"); !next.Manual {
+		t.Fatalf("manual token after cooldown = %+v", next)
+	}
+
+	// The legacy Viewer request keeps its old message but shares the automatic
+	// state and grants only the Viewer role.
+	viewer.sendText(`{"type":"request-viewer-report-upload"}`)
+	legacy := nextReportEvent[protocol.ViewerReportUploadMessage](viewer, "viewer-report-upload").UploadToken
+	legacyGrant, ok := h.server.ConsumeDebugReportToken(legacy)
+	if !ok || legacyGrant.Role != "viewer" || legacyGrant.Manual || legacyGrant.Receipt {
+		t.Fatalf("legacy viewer grant = %+v, %v", legacyGrant, ok)
+	}
+
+	viewer.sendJSON(map[string]any{"type": "request-debug-report-upload", "manual": true})
+	viewerManual := nextReportEvent[protocol.DebugReportUploadMessage](viewer, "debug-report-upload")
+	if viewerManual.Role != "viewer" || !viewerManual.Manual {
+		t.Fatalf("viewer manual token = %+v", viewerManual)
+	}
+	viewerGrant, ok := h.server.ConsumeDebugReportToken(viewerManual.UploadToken)
+	if !ok || viewerGrant.Role != "viewer" || !viewerGrant.Receipt {
+		t.Fatalf("viewer manual grant = %+v, %v", viewerGrant, ok)
 	}
 }

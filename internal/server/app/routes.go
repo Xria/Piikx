@@ -133,8 +133,10 @@ func (s *Server) route(
 			RemoteInput:                true,
 			ViewerRouteSelection:       true,
 			LiveRoutePolicy:            true,
-			ViewerReportUpload:         s.viewerReports != nil,
-			ViewerReportCollection:     s.viewerReports != nil,
+			ViewerReportUpload:         s.debugReports != nil,
+			ViewerReportCollection:     s.debugReports != nil,
+			HostReportUpload:           s.debugReports != nil,
+			DebugReportManualUpload:    s.debugReports != nil,
 			AudioPresence:              true,
 			CoPlayPresence:             true,
 			DebugScreenshot:            true,
@@ -147,8 +149,13 @@ func (s *Server) route(
 		s.handleSiteAccess(writer, request)
 		return
 	}
-	if path == "/api/viewer-debug-report" && s.viewerReports != nil {
-		s.handleViewerReport(writer, request, signaling)
+	if path == "/api/debug-report" && s.debugReports != nil {
+		s.handleDebugReport(writer, request, signaling, false)
+		return
+	}
+	// Older Viewers and host-requested Viewer uploads keep the legacy path.
+	if path == "/api/viewer-debug-report" && s.debugReports != nil {
+		s.handleDebugReport(writer, request, signaling, true)
 		return
 	}
 	if path == debugScreenshotPath {

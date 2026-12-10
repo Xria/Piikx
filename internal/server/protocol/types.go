@@ -227,6 +227,8 @@ type RuntimeCapabilities struct {
 	LiveRoutePolicy            bool     `json:"liveRoutePolicy,omitempty"`
 	ViewerReportUpload         bool     `json:"viewerReportUpload,omitempty"`
 	ViewerReportCollection     bool     `json:"viewerReportCollection,omitempty"`
+	HostReportUpload           bool     `json:"hostReportUpload,omitempty"`
+	DebugReportManualUpload    bool     `json:"debugReportManualUpload,omitempty"`
 	AudioPresence              bool     `json:"audioPresence,omitempty"`
 	CoPlayPresence             bool     `json:"coPlayPresence,omitempty"`
 	DebugScreenshot            bool     `json:"debugScreenshot,omitempty"`
@@ -243,7 +245,7 @@ func (v *RuntimeCapabilities) UnmarshalJSON(data []byte) error {
 	if present == nil {
 		return errors.New("runtime capabilities must be an object")
 	}
-	if err := present.optional("sfu", "sfuOnly", "sfuAv1", "roomInteractions", "roomVoice", "roomVoiceListeningPresence", "roomVoiceBitrate", "relayVolunteer", "roomRelayCapacity", "hostRoomSession", "natPrediction", "remoteInput", "viewerRouteSelection", "liveRoutePolicy", "viewerReportUpload", "viewerReportCollection", "audioPresence", "coPlayPresence", "debugScreenshot", "agoraRelay", "roomReactionIds"); err != nil {
+	if err := present.optional("sfu", "sfuOnly", "sfuAv1", "roomInteractions", "roomVoice", "roomVoiceListeningPresence", "roomVoiceBitrate", "relayVolunteer", "roomRelayCapacity", "hostRoomSession", "natPrediction", "remoteInput", "viewerRouteSelection", "liveRoutePolicy", "viewerReportUpload", "viewerReportCollection", "hostReportUpload", "debugReportManualUpload", "audioPresence", "coPlayPresence", "debugScreenshot", "agoraRelay", "roomReactionIds"); err != nil {
 		return err
 	}
 	for key, target := range map[string]*bool{
@@ -259,6 +261,8 @@ func (v *RuntimeCapabilities) UnmarshalJSON(data []byte) error {
 		"liveRoutePolicy":            &v.LiveRoutePolicy,
 		"viewerReportUpload":         &v.ViewerReportUpload,
 		"viewerReportCollection":     &v.ViewerReportCollection,
+		"hostReportUpload":           &v.HostReportUpload,
+		"debugReportManualUpload":    &v.DebugReportManualUpload,
 		"audioPresence":              &v.AudioPresence,
 		"coPlayPresence":             &v.CoPlayPresence,
 		"debugScreenshot":            &v.DebugScreenshot,

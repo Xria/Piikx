@@ -297,13 +297,23 @@ otherwise `logs` under the working directory. The service unit supplies
 journal; detailed dependency records go into the report. Windows Server has no
 Unix signal trigger; forced process termination cannot create a final snapshot.
 
-The `viewer-reports` subdirectory of the Hosted log directory holds `*.json.gz`
-files named with server receipt time in UTC and the room code. It has its own
-retention limits of 1 MiB compressed per report, 64 MiB total and 512 reports.
-Before saving a report, the Server removes the oldest received reports until it
-fits. Uploads require a short-lived, single-use credential from the admitted
-Viewer's room connection. The files can include network addresses and device
-details present in the Browser report.
+The `debug-reports` subdirectory of the Hosted log directory classifies
+`*.json.gz` browser diagnostics by role and trigger:
+`host/auto`, `host/manual`, `viewer/auto`, and `viewer/manual`. Files are named
+`<role>-<mode>-<UTC+8 receipt time>-r<room>-<suffix>.json.gz`. Automatic and
+manual archives rotate independently: 1 MiB compressed per report, 64 MiB and
+512 reports for each automatic role archive, 32 MiB and 256 reports for each
+manual role archive. Before saving a report, the Server removes the oldest
+received reports in that archive until it fits.
+
+Both admitted Host and Viewer room connections can request a short-lived,
+single-use upload credential: automatically every five minutes, and on demand
+for a manual upload. The Server decides the archive role and mode from that
+credential; a manual self-upload receives the saved filename as its response and
+the Host-requested Viewer collection continues to report results through the
+room channel. The legacy `viewer-reports` directory remains read-only history.
+These files can include network addresses and device details present in the
+Browser report, so manual upload stays an explicit user action.
 
 The report combines operation history and existing runtime evidence:
 
