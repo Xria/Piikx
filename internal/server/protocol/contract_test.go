@@ -307,7 +307,7 @@ const (
 func authenticatedHost() []member {
 	return []member{
 		{"type", `"authenticated"`},
-		{"protocol", `"piik-v27"`},
+		{"protocol", `"piik-v26"`},
 		{"peerId", `"host_12345678"`},
 		{"maxViewers", `8`},
 		{"endpointMediaCopyCapacity", `2`},
@@ -920,7 +920,7 @@ func TestViewerReceiveFailureMessageContract(t *testing.T) {
 // A host authenticate without routePolicy takes DEFAULT_ROUTE_POLICY.
 func TestAuthenticateAppliesTheRoutePolicyDefault(t *testing.T) {
 	message, err := DecodeClientMessage([]byte(
-		`{"type":"authenticate","protocol":"piik-v27","roomId":"1234","role":"host",` +
+		`{"type":"authenticate","protocol":"piik-v26","roomId":"1234","role":"host",` +
 			`"token":"` + repeat("a", 43) + `","clientId":"client_12345678"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -936,7 +936,7 @@ func TestAuthenticateAppliesTheRoutePolicyDefault(t *testing.T) {
 
 func TestAuthenticateAcceptsPersistentRoomSessionOptIn(t *testing.T) {
 	message, err := DecodeClientMessage([]byte(
-		`{"type":"authenticate","protocol":"piik-v27","roomId":"1234","role":"host",` +
+		`{"type":"authenticate","protocol":"piik-v26","roomId":"1234","role":"host",` +
 			`"token":"` + repeat("a", 43) + `","clientId":"client_12345678","roomSession":true,"roomOnly":true}`))
 	if err != nil {
 		t.Fatal(err)
@@ -946,7 +946,7 @@ func TestAuthenticateAcceptsPersistentRoomSessionOptIn(t *testing.T) {
 		t.Fatalf("decoded %#v, want room-session opt-in and room-only state", message)
 	}
 	if _, err := DecodeClientMessage([]byte(
-		`{"type":"authenticate","protocol":"piik-v27","roomId":"1234","role":"host",` +
+		`{"type":"authenticate","protocol":"piik-v26","roomId":"1234","role":"host",` +
 			`"token":"` + repeat("a", 43) + `","clientId":"client_12345678","roomOnly":true}`)); err == nil {
 		t.Fatal("accepted roomOnly without roomSession opt-in")
 	}
