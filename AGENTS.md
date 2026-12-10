@@ -14,7 +14,11 @@
 - Follow the [documentation owner map](./docs/standards/documentation.md#owners)
   for private additions. Use the [Chinese private index](./docs/private/README.md)
   to find private notes and the original upstream documents edited on this branch.
-  `docs/private/` stays local and ignored by Git: edit it, never commit it.
+  `docs/private/` is the separate private repository `Xria/Piikx-private-docs`,
+  ignored by this one: commit its changes inside `docs/private` and push them to
+  that repository, keeping viewer and server addresses and local user paths as
+  placeholders. Cloud agents first clone it with
+  `git clone https://github.com/Xria/Piikx-private-docs.git docs/private`.
 - Complete each requested change, run the relevant checks, inspect the diff, and
   create a local commit describing the actual changes. Use a clear Conventional
   Commit subject and include useful implementation and validation details in
