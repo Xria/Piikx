@@ -1,4 +1,5 @@
 import { parse } from "sdp-transform";
+import type { VideoReceiveFailure } from "../../shared/protocol";
 
 /** The compatible codec that every Browser, App, relay and SFU path can carry. */
 export type BrowserVideoCodec = "h264" | "vp8";
@@ -197,9 +198,6 @@ export function normalizeVideoOfferSdp(sdp: string): string {
   });
   return changed ? lines.join(sdp.includes("\r\n") ? "\r\n" : "\n") : sdp;
 }
-
-/** AV1_REJECTED names an AV1-only offer, which the Host can replace with H264. */
-export type VideoReceiveFailure = "VIDEO_REJECTED" | "AV1_REJECTED";
 
 export class VideoReceiveRejectedError extends Error {
   constructor(readonly failure: VideoReceiveFailure) { super("Browser rejected the offered video"); }

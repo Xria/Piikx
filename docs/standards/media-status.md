@@ -61,7 +61,10 @@ over a reused comic's default; text and pure-visual tooltips retain that context
   media-connection failure instead of replacing it with a generic stop notice.
 - Host couch: each Viewer has one round lamp. Grey means present without a media
   connection, blue means connecting, green means a committed picture or voice
-  route, and amber means a recent picture receive freeze. `participantConnection`
+  route, amber means a recent picture receive freeze, and red means the Viewer's
+  Browser rejected the current share's picture (naming AV1 when only AV1 was
+  offered); the first AV1 rejection in a share also raises one operation notice
+  telling the Host that H264 lets that Viewer watch. `participantConnection`
   projects the server's confirmed picture/voice facts for both the lamp and
   topology; microphone capture and sharing controls do not own connectivity.
   The Host's own pawn has no duplicate lamp. `deriveParticipantStatus` supplies
@@ -138,7 +141,11 @@ Current roster messages expose committed `mediaReady` to both roles, not a
 complete remote quality/failure state. Missing readiness means waiting or
 recovery, not confirmed disconnection; departed participants leave the roster.
 Viewer receive evidence is shared with its parent and the Host, not with every
-other Viewer. No additional remote-quality broadcast is needed.
+other Viewer. No additional remote-quality broadcast is needed. The one
+terminal receive fact is a Viewer's own codec rejection (`AV1_REJECTED` or
+`VIDEO_REJECTED`): the Viewer reports it for its current share generation, and
+only the Host's roster copy carries it while that Viewer lacks `mediaReady`. A
+new share generation, the Viewer leaving or its committed readiness clears it.
 
 The Host's amber participant lamp requires an active share, committed readiness,
 fresh receive evidence for the current upstream, and a positive

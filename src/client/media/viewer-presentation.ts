@@ -1,7 +1,6 @@
-import type { ServerMessage } from "../../shared/protocol";
+import type { ServerMessage, VideoReceiveFailure } from "../../shared/protocol";
 import type { CopyKey } from "../ui/copy";
 import type { SignalConnectionState } from "../types";
-import type { VideoReceiveFailure } from "../webrtc/video-codec";
 
 export type ViewerHostState =
   | "unknown"

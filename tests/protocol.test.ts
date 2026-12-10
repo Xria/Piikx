@@ -224,7 +224,7 @@ describe("client signaling protocol", () => {
   });
 
   it("uses the current strict signaling generation", () => {
-    expect(SIGNALING_PROTOCOL).toBe("piik-v25");
+    expect(SIGNALING_PROTOCOL).toBe("piik-v26");
   });
 
   it("keeps signaling challenges strict and sequence-only", () => {

@@ -1,5 +1,5 @@
 import { applyPlaybackBufferTarget, validatePlaybackBufferTarget, type PlaybackBufferStatus } from "../webrtc/receiver-buffer-target";
-import type { SfuSignalMessage } from "../../shared/protocol";
+import type { SfuSignalMessage, VideoReceiveFailure } from "../../shared/protocol";
 import { RemoteInputChannel } from "../webrtc/remote-input-channel";
 import type { ConnectionMetrics } from "../types";
 import { debugRtcFailure, debugRtcStats } from "../lib/debug-webrtc";
@@ -9,7 +9,7 @@ import {
   decodedVideoFrameSamples,
 } from "../webrtc/stats";
 import { preferScreenAudioStereo } from "../webrtc/opus-receive-sdp";
-import { requireReceivingVideo, VideoReceiveRejectedError, type VideoReceiveFailure } from "../webrtc/video-codec";
+import { requireReceivingVideo, VideoReceiveRejectedError } from "../webrtc/video-codec";
 import { observeDecodedFrameProof } from "../media/decoded-frame-proof";
 import { SfuPeer, type SfuConnectionConfig } from "./peer";
 

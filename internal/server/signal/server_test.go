@@ -1021,12 +1021,13 @@ func parseRouteUpdate(t *testing.T, raw []byte) routeUpdate {
 }
 
 type presenceEntry struct {
-	Role        string                      `json:"role"`
-	PeerID      string                      `json:"peerId"`
-	DisplayName string                      `json:"displayName"`
-	Accent      *protocol.Int               `json:"accent,omitempty"`
-	Upstream    protocol.MediaRouteUpstream `json:"upstream"`
-	MediaReady  *bool                       `json:"mediaReady,omitempty"`
+	Role           string                       `json:"role"`
+	PeerID         string                       `json:"peerId"`
+	DisplayName    string                       `json:"displayName"`
+	Accent         *protocol.Int                `json:"accent,omitempty"`
+	Upstream       protocol.MediaRouteUpstream  `json:"upstream"`
+	MediaReady     *bool                        `json:"mediaReady,omitempty"`
+	ReceiveFailure protocol.VideoReceiveFailure `json:"receiveFailure,omitempty"`
 }
 
 type presenceMessage struct {

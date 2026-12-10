@@ -22,6 +22,15 @@ const presentation = (...extra: ViewerPresentationAction[]) => deriveViewerPrese
 );
 
 describe("media status projection", () => {
+  it.each([
+    ["AV1_REJECTED", "state.peer.av1Rejected"],
+    ["VIDEO_REJECTED", "state.peer.videoRejected"],
+  ] as const)("shows %s while the shared picture is unready", (receiveFailure, labelKey) => {
+    const participant = { upstream: { kind: "sfu" as const }, receiveFailure };
+    expect(deriveParticipantStatus(participant, true)).toEqual({ tone: "bad", icon: "alert", comic: "playback-failed", labelKey });
+    expect(deriveParticipantStatus(participant, false).labelKey).toBe("state.peer.present");
+  });
+
   it("uses committed room connections independently of picture demand and microphone state", () => {
     const participant = { peerId: "viewer", upstream: { kind: "none" as const } };
     const member: RoomVoiceState["members"][number] = { peerId: "viewer", connected: true, joined: true, upstream: { kind: "peer", peerId: "host" } };

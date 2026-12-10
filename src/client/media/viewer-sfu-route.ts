@@ -6,10 +6,10 @@ import type {
   PreparedRouteCandidate,
   ServerMessage,
   SfuSignalMessage,
+  VideoReceiveFailure,
 } from "../../shared/protocol";
 import { SfuSubscriber } from "../sfu/subscriber";
 import type { ConnectionMetrics } from "../types";
-import type { VideoReceiveFailure } from "../webrtc/video-codec";
 import type { SfuConnectionConfig } from "../sfu/publisher";
 import {
   SfuQualityProbe,

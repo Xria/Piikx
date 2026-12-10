@@ -8,7 +8,7 @@ import { NAT_TRAVERSAL_PATHS } from "./nat-candidate.js";
 export const MAX_VIEWERS_PER_ROOM_LIMIT = 20;
 export const MAX_PARTICIPANTS_PER_ROOM_LIMIT = MAX_VIEWERS_PER_ROOM_LIMIT + 1;
 export const MAX_SIGNAL_BYTES = 64 * 1024;
-export const SIGNALING_PROTOCOL = "piik-v25";
+export const SIGNALING_PROTOCOL = "piik-v26";
 export const SIGNAL_CLOSE_CODES = {
   serviceRestart: 1012,
   sessionReplaced: 4001,
@@ -129,6 +129,9 @@ const activeMediaRouteUpstreamSchema = z.discriminatedUnion("kind", [
   sfuMediaRouteUpstreamSchema,
 ]);
 
+const videoReceiveFailureSchema = z.enum(["AV1_REJECTED", "VIDEO_REJECTED"]);
+export type VideoReceiveFailure = z.infer<typeof videoReceiveFailureSchema>;
+
 export const viewerPresenceEntrySchema = z
   .object({
     role: z.literal("viewer"),
@@ -137,8 +140,10 @@ export const viewerPresenceEntrySchema = z
     accent: participantAccentSchema.optional(),
     upstream: mediaRouteUpstreamSchema,
     mediaReady: z.literal(true).optional(),
+    receiveFailure: videoReceiveFailureSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine(entry => !entry.mediaReady || entry.receiveFailure === undefined);
 export type ViewerPresenceEntry = z.infer<typeof viewerPresenceEntrySchema>;
 
 export const participantPresenceEntrySchema = z.discriminatedUnion("role", [
@@ -1022,6 +1027,7 @@ export const clientMessageSchema = z.union([
     grants: z.array(coPlayGrantSchema).max(MAX_VIEWERS_PER_ROOM_LIMIT)
       .refine(grants => new Set(grants.map(grant => grant.endpointId)).size === grants.length) }).strict(),
   z.object({ type: z.literal("set-audio-presence"), shareGeneration: opaqueIdSchema, available: z.boolean() }).strict(),
+  z.object({ type: z.literal("viewer-receive-failure"), shareGeneration: opaqueIdSchema, failure: videoReceiveFailureSchema }).strict(),
   z.object({ type: z.literal("subscribe-remote-input"), endpointId: z.string().regex(/^[0-9a-f]{32}$/).optional(),
     secret: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict(),
   z.object({ type: z.literal("subscribe-room-interactions") }).strict(),

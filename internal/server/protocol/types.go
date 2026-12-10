@@ -938,12 +938,13 @@ func (v *RouteDiagnosticSnapshot) UnmarshalJSON(data []byte) error {
 // variant is viewerPresenceEntrySchema. Accent carries the chosen OKLCH hue;
 // nil means the rendering owner derives the automatic identity colour.
 type ParticipantPresenceEntry struct {
-	Role        Role               `json:"role"`
-	PeerID      string             `json:"peerId"`
-	DisplayName DisplayName        `json:"displayName"`
-	Accent      *Int               `json:"accent,omitempty"`
-	Upstream    MediaRouteUpstream `json:"upstream"`
-	MediaReady  bool               `json:"mediaReady,omitempty"`
+	Role           Role                `json:"role"`
+	PeerID         string              `json:"peerId"`
+	DisplayName    DisplayName         `json:"displayName"`
+	Accent         *Int                `json:"accent,omitempty"`
+	Upstream       MediaRouteUpstream  `json:"upstream"`
+	MediaReady     bool                `json:"mediaReady,omitempty"`
+	ReceiveFailure VideoReceiveFailure `json:"receiveFailure,omitempty"`
 }
 
 // HostPresenceEntry builds the host entry, whose upstream is always
@@ -987,18 +988,21 @@ func (v *ParticipantPresenceEntry) UnmarshalJSON(data []byte) error {
 	}
 	switch v.Role {
 	case RoleHost:
-		if present.has("mediaReady") {
-			return errors.New("host presence must not carry mediaReady")
+		if present.has("mediaReady") || present.has("receiveFailure") {
+			return errors.New("host presence must not carry viewer receive status")
 		}
 		if v.Upstream.Kind != "none" {
 			return errors.New("host presence upstream must be none")
 		}
 	case RoleViewer:
-		if err := present.optional("mediaReady"); err != nil {
+		if err := present.optional("mediaReady", "receiveFailure"); err != nil {
 			return err
 		}
 		if present.has("mediaReady") && !v.MediaReady {
 			return errors.New("mediaReady must be true when present")
+		}
+		if present.has("receiveFailure") && (v.MediaReady || !v.ReceiveFailure.valid()) {
+			return errors.New("invalid receiveFailure for viewer presence")
 		}
 	default:
 		return fmt.Errorf("unknown presence role %q", v.Role)

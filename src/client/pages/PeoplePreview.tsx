@@ -63,6 +63,7 @@ export function PeoplePreview() {
       : index < peerCount + 2 ? { kind: "sfu" as const }
       : { kind: "peer" as const, peerId: VIEWER_IDS[peerCount + (index % 2)]! },
     mediaReady: picture && mode !== "pending" && index % 7 !== 6 && !(mode === "mixed" && index > 2 && index >= count - 2) ? true as const : undefined,
+    receiveFailure: picture && mode === "mixed" && view === "host" && index === 6 ? "AV1_REJECTED" as const : undefined,
   })));
   const self = VIEWER_IDS[0]!;
   const viewers = sourceActive ? routedViewers : routedViewers.map(viewer => ({ ...viewer, upstream: { kind: "none" as const }, mediaReady: undefined }));

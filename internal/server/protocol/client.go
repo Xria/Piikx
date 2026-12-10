@@ -274,6 +274,8 @@ func DecodeClientMessage(data []byte) (ClientMessage, error) {
 		return decodeSetCoPlayPresence(data)
 	case "set-audio-presence":
 		return decodeSetAudioPresence(data)
+	case "viewer-receive-failure":
+		return decodeViewerReceiveFailure(data)
 	case "subscribe-debug-screenshot":
 		return decodeSubscribeDebugScreenshot(data)
 	case "request-debug-screenshot":

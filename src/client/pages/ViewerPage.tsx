@@ -20,6 +20,7 @@ import {
   type RoutePolicy,
   type ViewerRoutePreference,
   type CoPlayParticipant,
+  type VideoReceiveFailure,
 } from "../../shared/protocol";
 import {
   viewerReconnectRoute,
@@ -545,6 +546,7 @@ export function ViewerPage({
     let currentQualitySettings: QualitySettings = DEFAULT_QUALITY_SETTINGS;
     let currentRoutePolicy: RoutePolicy = DEFAULT_ROUTE_POLICY;
     let currentShareGeneration: string | null = null;
+    let reportedReceiveFailures: { generation: string; failures: Set<VideoReceiveFailure> } | null = null;
     let currentAssignment: MediaAssignment = {
       parentPeerId: null,
       childPeerIds: [],
@@ -1321,7 +1323,7 @@ export function ViewerPage({
           qualityPresentationEligible(committedTransportConnected()),
         onSfuFailure: (failure, revision) => {
           if (active && viewerSfuRoute === route) {
-            dispatchPresentation({ type: "receive-failure", revision, failure });
+            noteReceiveFailure(failure, revision);
           }
         },
         onSfuCandidateConnected: (revision) => {
@@ -1540,7 +1542,7 @@ export function ViewerPage({
             if (pendingPeer === probe) {
               if (snapshot.connectionId !== probe.candidateConnectionId) return;
               probe.snapshot = snapshot;
-              noteReceiveFailure(snapshot, probe.revision);
+              notePeerReceiveFailure(snapshot, probe.revision);
               if (probe.qualityProbe && !probe.readySent) {
                 if (
                   pageSuspended ||
@@ -1561,7 +1563,7 @@ export function ViewerPage({
               provePendingPeer();
               if (peer.isConnected()) viewerSfuRoute?.retryPeerActivation(snapshot.connectionId);
             } else if (active && peerRef.current === peer) {
-              noteReceiveFailure(snapshot, currentRouteRevision);
+              notePeerReceiveFailure(snapshot, currentRouteRevision);
               activePeerMetrics = snapshot.metrics;
               offerPeerQualityEvidence(snapshot, peer);
               setPeerSnapshot(snapshot);
@@ -1652,7 +1654,7 @@ export function ViewerPage({
           },
           onUpdate: (snapshot) => {
             if (active) {
-              noteReceiveFailure(snapshot, currentRouteRevision);
+              notePeerReceiveFailure(snapshot, currentRouteRevision);
               activePeerMetrics = snapshot.metrics;
               offerPeerQualityEvidence(snapshot, peer);
               // Host signaling presence does not retire this edge's recovery
@@ -1693,10 +1695,23 @@ export function ViewerPage({
       return peer;
     }
 
-    function noteReceiveFailure(snapshot: PeerSnapshot, revision: number): void {
+    function notePeerReceiveFailure(snapshot: PeerSnapshot, revision: number): void {
       const key = snapshot.error?.key;
-      dispatchPresentation({ type: "receive-failure", revision, failure: key === "viewer.msg.av1Rejected"
-        ? "AV1_REJECTED" : key === "viewer.msg.videoRejected" ? "VIDEO_REJECTED" : null });
+      noteReceiveFailure(key === "viewer.msg.av1Rejected"
+        ? "AV1_REJECTED" : key === "viewer.msg.videoRejected" ? "VIDEO_REJECTED" : null, revision);
+    }
+
+    function noteReceiveFailure(failure: VideoReceiveFailure | null, revision: number): void {
+      dispatchPresentation({ type: "receive-failure", revision, failure });
+      const shareGeneration = currentShareGeneration;
+      if (!shareGeneration || !failure) return;
+      if (reportedReceiveFailures?.generation !== shareGeneration) {
+        reportedReceiveFailures = { generation: shareGeneration, failures: new Set() };
+      }
+      if (!reportedReceiveFailures.failures.has(failure) &&
+          signal.send({ type: "viewer-receive-failure", shareGeneration, failure })) {
+        reportedReceiveFailures.failures.add(failure);
+      }
     }
 
     async function handleMessage(

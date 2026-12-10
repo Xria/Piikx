@@ -354,6 +354,9 @@ Edge or Firefox, or the Host can stop sharing, set the video codec to Auto or
 H264 under **Sharing settings → Picture → Fine-tune picture** and share again.
 "This browser can't decode the video" without AV1 means the device rejected
 another codec; try the same steps.
+The Host does not need to wait for the Viewer to say so: that Viewer's lamp on
+the couch turns red and reads "Can't decode AV1 video" or "Can't decode
+video", and the first AV1 rejection in a share also shows a one-time notice.
 
 <span id="playback-stalls"></span>
 

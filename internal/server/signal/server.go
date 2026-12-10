@@ -135,6 +135,7 @@ type roomShare struct {
 	// pausedGeneration is the share generation the Host paused, "" if none.
 	pausedGeneration    string
 	audioAvailable      *bool
+	receiveFailures     map[string]protocol.VideoReceiveFailure
 	coPlayGrants        []protocol.CoPlayGrant
 	agoraExhausted      bool
 	agoraQuotaSessionID string
@@ -1162,6 +1163,9 @@ func (s *Server) settleHostShare(roomID, sessionID string, request authRequest) 
 		routePolicy := s.configuredRoutePolicy(request.routePolicy)
 		share.routePolicy = &routePolicy
 	}
+	if currentGeneration != shareGeneration {
+		share.receiveFailures = nil
+	}
 	share.generation = shareGeneration
 	share.pausedGeneration = ""
 	if request.sharingPaused || sameShareWasAuthoritativelyPaused {
@@ -1495,6 +1499,8 @@ func (s *Server) handleAuthenticatedMessage(sess *session, authenticated *authen
 		}
 	case protocol.SetAudioPresenceMessage:
 		s.setAudioPresence(sess, authenticated, m)
+	case protocol.ViewerReceiveFailureMessage:
+		s.setViewerReceiveFailure(authenticated, m)
 	case protocol.SubscribeDebugScreenshotMessage:
 		if authenticated.role == protocol.RoleViewer {
 			sess.debugScreenshot = true

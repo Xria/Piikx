@@ -124,7 +124,7 @@ import {
 import { readStoredAccent, saveAccent } from "../lib/participant-accent";
 import { ParticipantAccentsProvider } from "../components/living/participant-appearance";
 import { useDocumentTitle } from "../ui/document-title";
-import { deriveHostStatus, deriveParticipantStatus, type HostPhase } from "../ui/media-status";
+import { deriveHostStatus, deriveParticipantStatus, participantReceiveFailureKey, type HostPhase } from "../ui/media-status";
 import {
   clearHostRoom,
   getStableClientId,
@@ -447,6 +447,7 @@ export function HostPage({
     useState<BrowserVideoCodecLabel | null>(null);
   const [av1Sendable] = useState(supportsAv1Send);
   const shareGenerationRef = useRef<string | null>(null);
+  const viewerAv1NoticeGenerationRef = useRef<string | null>(null);
   const [phase, setPhase] = useState<HostPhase>("idle");
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
@@ -3357,6 +3358,12 @@ export function HostPage({
           if (message.type === "viewer-presence") {
             retainViewerQualityEvidenceForPresence(message.viewers);
             setParticipantPresence(message.viewers);
+            if (localShareActive && serverShareGenerationRef.current === currentShareGeneration &&
+                viewerAv1NoticeGenerationRef.current !== currentShareGeneration &&
+                message.viewers.some(viewer => viewer.role === "viewer" && viewer.receiveFailure === "AV1_REJECTED")) {
+              viewerAv1NoticeGenerationRef.current = currentShareGeneration;
+              setNoticeKey("host.viewerAv1Rejected", "warning", "warn");
+            }
             return;
           }
           if (message.type === "error") {
@@ -4398,6 +4405,9 @@ export function HostPage({
     const hasCurrentQualityEvidence =
       hasMatchingQualityEvidence && qualityPresentation?.fresh === true;
     const hasCommittedMedia = viewer.mediaReady === true;
+    const receiveFailure: MediaFailure | null = viewer.receiveFailure
+      ? { key: participantReceiveFailureKey(viewer.receiveFailure) }
+      : null;
     const hasCurrentRouteEvidence =
       hasPeerRouteEvidence(snapshot) ||
       hasCurrentQualityEvidence ||
@@ -4416,7 +4426,7 @@ export function HostPage({
           : null,
       metrics: detailMetrics,
       direction: hasCurrentQualityEvidence ? "receive" : "send",
-      tag: hasCommittedMedia
+      tag: hasCommittedMedia || receiveFailure
         ? undefined
         : {
             icon: "loader",
@@ -4426,7 +4436,7 @@ export function HostPage({
                 : "state.peer.connecting",
             ),
           },
-      error: snapshot?.error ?? null,
+      error: receiveFailure ?? snapshot?.error ?? null,
     };
   };
   const viewerDetails = new Map(

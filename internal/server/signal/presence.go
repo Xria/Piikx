@@ -17,6 +17,21 @@ import (
 // viewerKey scopes grace timers and quality evidence to one room participant.
 func viewerKey(roomID, peerID string) string { return roomID + ":" + peerID }
 
+// The message dispatcher has already checked current room membership.
+func (s *Server) setViewerReceiveFailure(actor *authenticatedSession, message protocol.ViewerReceiveFailureMessage) {
+	share := s.shares[actor.roomID]
+	if actor.role != protocol.RoleViewer || message.ShareGeneration == "" ||
+		message.ShareGeneration != share.generation || share.receiveFailures[actor.peerID] == message.Failure {
+		return
+	}
+	if share.receiveFailures == nil {
+		share.receiveFailures = make(map[string]protocol.VideoReceiveFailure)
+		s.shares[actor.roomID] = share
+	}
+	share.receiveFailures[actor.peerID] = message.Failure
+	s.sendViewerPresence(actor.roomID)
+}
+
 // sendViewerPresence lists the host entry first
 // when it has a display name, then viewers in store order; recipients are
 // the opted-in host first, then opted-in viewers in store order, deduped by
@@ -27,6 +42,7 @@ func (s *Server) sendViewerPresence(roomID string) {
 	}
 
 	connectedViewers := s.store.GetConnectedViewers(roomID)
+	receiveFailures := s.shares[roomID].receiveFailures
 	viewers := []protocol.ParticipantPresenceEntry{}
 	host, hasHost := s.store.GetConnectedHost(roomID)
 	var hostSession *session
@@ -67,32 +83,35 @@ func (s *Server) sendViewerPresence(roomID string) {
 				mediaReady = upstream.Kind == "peer" && activeEdge.upstream.PeerID == upstream.PeerID
 			}
 		}
-		viewers = append(viewers, protocol.NewViewerPresenceEntry(
-			viewer.PeerID, protocol.DisplayName(*viewerState.displayName), upstream, mediaReady, viewerState.accent))
+		entry := protocol.NewViewerPresenceEntry(
+			viewer.PeerID, protocol.DisplayName(*viewerState.displayName), upstream, mediaReady, viewerState.accent)
+		if mediaReady {
+			delete(receiveFailures, viewer.PeerID)
+		}
+		entry.ReceiveFailure = receiveFailures[viewer.PeerID]
+		viewers = append(viewers, entry)
 	}
-	encoded, err := protocol.EncodeServerMessage(protocol.ViewerPresenceMessage{
+	message := protocol.ViewerPresenceMessage{
 		Type:    "viewer-presence",
 		Viewers: viewers,
-	})
+	}
+	seen := map[*session]struct{}{}
+	if hostSession != nil && hostState != nil && hostState.viewerPresence {
+		s.send(hostSession, message)
+		seen[hostSession] = struct{}{}
+	}
+	// The Host's copy is already encoded. Strip private evidence before encoding the Viewer copy.
+	for i := range viewers {
+		viewers[i].ReceiveFailure = ""
+	}
+	encoded, err := protocol.EncodeServerMessage(message)
 	if err != nil {
 		panic(err)
 	}
 
-	var recipients []*session
-	seen := map[*session]struct{}{}
-	add := func(sess *session) {
-		if _, duplicate := seen[sess]; duplicate {
-			return
-		}
-		seen[sess] = struct{}{}
-		recipients = append(recipients, sess)
-	}
-	if hostSession != nil && hostState != nil && hostState.viewerPresence {
-		add(hostSession)
-	}
 	for _, viewer := range connectedViewers {
 		viewerSession := s.sessionsByID[viewer.SessionID]
-		if viewerSession == nil {
+		if _, duplicate := seen[viewerSession]; viewerSession == nil || duplicate {
 			continue
 		}
 		viewerState := viewerSession.authenticated
@@ -101,11 +120,9 @@ func (s *Server) sendViewerPresence(roomID string) {
 			viewerState.roomID == roomID &&
 			viewerState.peerID == viewer.PeerID &&
 			viewerState.viewerPresence {
-			add(viewerSession)
+			s.sendEncoded(viewerSession, encoded)
+			seen[viewerSession] = struct{}{}
 		}
-	}
-	for _, sess := range recipients {
-		s.sendEncoded(sess, encoded)
 	}
 }
 
@@ -182,7 +199,7 @@ func (s *Server) handleDisconnect(sess *session) {
 				delete(voice.members, peerID)
 				s.syncRoomVoice(roomID)
 			}
-			s.clearViewerEvidence(roomID, peerID)
+			s.clearViewerState(roomID, peerID)
 			s.router.removeViewer(roomID, peerID)
 		}
 	})
@@ -326,6 +343,7 @@ func (s *Server) clearViewerGrace(roomID, peerID string) {
 func (s *Server) clearViewerState(roomID, peerID string) {
 	s.clearViewerGrace(roomID, peerID)
 	s.clearViewerEvidence(roomID, peerID)
+	delete(s.shares[roomID].receiveFailures, peerID)
 }
 
 // clearRoomGraceTimers scans by room prefix; Go maps allow deletion during range.

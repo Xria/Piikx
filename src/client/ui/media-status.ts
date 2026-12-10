@@ -3,7 +3,7 @@
 import type { ComicKind, HintKind } from "./visual-kinds";
 import type { ViewerPresentation, ViewerStage } from "../media/viewer-presentation";
 import type { SignalConnectionState } from "../types";
-import type { MediaRouteUpstream, RoomVoiceState } from "../../shared/protocol";
+import type { MediaRouteUpstream, RoomVoiceState, VideoReceiveFailure } from "../../shared/protocol";
 import { participantConnection } from "../lib/participant-connection";
 import { qualityEvidenceUpstreamMatches, type ViewerQualityEvidencePresentation } from "../media/viewer-quality-evidence";
 import type { CopyKey, TitleFrameKey } from "./copy";
@@ -30,12 +30,19 @@ export const STATUS_CATALOG = {
   stuttering: { tone: "warn", labelKey: "state.peer.stuttering", icon: "pause", comic: "warning" },
 } as const satisfies Record<string, StatusDescriptor>;
 
+export function participantReceiveFailureKey(failure: VideoReceiveFailure): CopyKey {
+  return failure === "AV1_REJECTED" ? "state.peer.av1Rejected" : "state.peer.videoRejected";
+}
+
 export function deriveParticipantStatus(
-  participant: { peerId?: string; mediaReady?: boolean; upstream: MediaRouteUpstream },
+  participant: { peerId?: string; mediaReady?: boolean; upstream: MediaRouteUpstream; receiveFailure?: VideoReceiveFailure },
   sourceActive: boolean,
   presentation?: ViewerQualityEvidencePresentation,
   voice?: RoomVoiceState | null,
 ): StatusDescriptor {
+  if (sourceActive && !participant.mediaReady && participant.receiveFailure) {
+    return { ...STAGE_VISUALS["video-rejected"], labelKey: participantReceiveFailureKey(participant.receiveFailure) };
+  }
   const connection = participantConnection(participant, sourceActive, voice);
   // Room authority owns readiness. Receive evidence can annotate it, not
   // convert a pending path into connected or a missing sample into failure.

@@ -1,6 +1,6 @@
 {
   "constants": {
-    "signalingProtocol": "piik-v25",
+    "signalingProtocol": "piik-v26",
     "maxViewersPerRoomLimit": 20,
     "maxParticipantsPerRoomLimit": 21,
     "maxSignalBytes": 65536,
@@ -257,85 +257,85 @@
     {
       "name": "authenticate-host-minimal",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"clientId\":\"client_12345678\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"clientId\":\"client_12345678\"}",
       "valid": true
     },
     {
       "name": "authenticate-host-full",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"clientId\":\"client_12345678\",\"shareGeneration\":\"share_generation_12345678\",\"sharingPaused\":false,\"qualitySettings\":{\"resolution\":{\"width\":1920,\"height\":1080},\"maxFramerate\":60,\"maxBitrate\":8000000,\"degradationPreference\":\"maintain-resolution\",\"maxAudioBitrate\":128000},\"routePolicy\":{\"peerOnly\":false,\"topologyOptimization\":true,\"natPrediction\":false},\"viewerPresence\":true,\"displayName\":\"小明\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"clientId\":\"client_12345678\",\"shareGeneration\":\"share_generation_12345678\",\"sharingPaused\":false,\"qualitySettings\":{\"resolution\":{\"width\":1920,\"height\":1080},\"maxFramerate\":60,\"maxBitrate\":8000000,\"degradationPreference\":\"maintain-resolution\",\"maxAudioBitrate\":128000},\"routePolicy\":{\"peerOnly\":false,\"topologyOptimization\":true,\"natPrediction\":false},\"viewerPresence\":true,\"displayName\":\"小明\"}",
       "valid": true
     },
     {
       "name": "authenticate-host-carries-viewer-grant",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"clientId\":\"client_12345678\",\"viewerGrant\":\"bbbbbbbbbbbbbbbbbbbbbg\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"clientId\":\"client_12345678\",\"viewerGrant\":\"bbbbbbbbbbbbbbbbbbbbbg\"}",
       "valid": false
     },
     {
       "name": "authenticate-host-carries-viewer-password",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"clientId\":\"client_12345678\",\"viewerPassword\":\"easy-password\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"clientId\":\"client_12345678\",\"viewerPassword\":\"easy-password\"}",
       "valid": false
     },
     {
       "name": "authenticate-host-short-token",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"short\",\"clientId\":\"client_12345678\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"short\",\"clientId\":\"client_12345678\"}",
       "valid": false
     },
     {
       "name": "authenticate-host-unknown-key",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"clientId\":\"client_12345678\",\"admin\":true}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"clientId\":\"client_12345678\",\"admin\":true}",
       "valid": false
     },
     {
       "name": "authenticate-viewer-minimal",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\"}",
       "valid": true
     },
     {
       "name": "authenticate-viewer-full",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"viewerGrant\":\"bbbbbbbbbbbbbbbbbbbbbg\",\"viewerPassword\":\"easy-password\",\"displayName\":\"Café 朋友\",\"viewerPresence\":true}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"viewerGrant\":\"bbbbbbbbbbbbbbbbbbbbbg\",\"viewerPassword\":\"easy-password\",\"displayName\":\"Café 朋友\",\"viewerPresence\":true}",
       "valid": true
     },
     {
       "name": "authenticate-viewer-carries-host-token",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
       "valid": false
     },
     {
       "name": "authenticate-viewer-carries-route-policy",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"routePolicy\":{\"peerOnly\":false,\"topologyOptimization\":true,\"natPrediction\":false}}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"routePolicy\":{\"peerOnly\":false,\"topologyOptimization\":true,\"natPrediction\":false}}",
       "valid": false
     },
     {
       "name": "authenticate-viewer-malformed-grant",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"viewerGrant\":\"bbbbbbbbbbbbbbbbbbbbb\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"viewerGrant\":\"bbbbbbbbbbbbbbbbbbbbb\"}",
       "valid": false
     },
     {
       "name": "authenticate-viewer-grant-bad-final-character",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"viewerGrant\":\"bbbbbbbbbbbbbbbbbbbbbb\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"viewerGrant\":\"bbbbbbbbbbbbbbbbbbbbbb\"}",
       "valid": false
     },
     {
       "name": "authenticate-viewer-unknown-capabilities",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"capabilities\":{\"peerIceTurn\":true}}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"capabilities\":{\"peerIceTurn\":true}}",
       "valid": false
     },
     {
       "name": "authenticate-viewer-wrong-protocol",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"invalid-protocol\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\"}",
       "valid": false
     },
     {
@@ -347,55 +347,55 @@
     {
       "name": "authenticate-viewer-leading-zero-room",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"0123\",\"role\":\"viewer\",\"clientId\":\"client_12345678\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"0123\",\"role\":\"viewer\",\"clientId\":\"client_12345678\"}",
       "valid": false
     },
     {
       "name": "authenticate-viewer-long-room",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"11111\",\"role\":\"viewer\",\"clientId\":\"client_12345678\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"11111\",\"role\":\"viewer\",\"clientId\":\"client_12345678\"}",
       "valid": false
     },
     {
       "name": "authenticate-viewer-noncanonical-display-name",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"displayName\":\" Café \"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"displayName\":\" Café \"}",
       "valid": false
     },
     {
       "name": "authenticate-viewer-display-name-too-long",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"displayName\":\"名名名名名名名名名名名名名名名名名名名名名名名名名\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"displayName\":\"名名名名名名名名名名名名名名名名名名名名名名名名名\"}",
       "valid": false
     },
     {
       "name": "authenticate-viewer-display-name-at-limit",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"displayName\":\"名名名名名名名名名名名名名名名名名名名名名名名名\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"displayName\":\"名名名名名名名名名名名名名名名名名名名名名名名名\"}",
       "valid": true
     },
     {
       "name": "authenticate-viewer-display-name-bidi-override",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"displayName\":\"a‮b\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"displayName\":\"a‮b\"}",
       "valid": false
     },
     {
       "name": "authenticate-viewer-display-name-newline",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"displayName\":\"a\\nb\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"displayName\":\"a\\nb\"}",
       "valid": false
     },
     {
       "name": "authenticate-viewer-null-display-name",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"displayName\":null}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"displayName\":null}",
       "valid": false
     },
     {
       "name": "authenticate-unknown-role",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"relay\",\"clientId\":\"client_12345678\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"relay\",\"clientId\":\"client_12345678\"}",
       "valid": false
     },
     {
@@ -801,6 +801,42 @@
       "valid": false
     },
     {
+      "name": "viewer-receive-failure-av1",
+      "schema": "client",
+      "json": "{\"type\":\"viewer-receive-failure\",\"shareGeneration\":\"share_generation_12345678\",\"failure\":\"AV1_REJECTED\"}",
+      "valid": true
+    },
+    {
+      "name": "viewer-receive-failure-video",
+      "schema": "client",
+      "json": "{\"type\":\"viewer-receive-failure\",\"shareGeneration\":\"share_generation_12345678\",\"failure\":\"VIDEO_REJECTED\"}",
+      "valid": true
+    },
+    {
+      "name": "viewer-receive-failure-empty-generation",
+      "schema": "client",
+      "json": "{\"type\":\"viewer-receive-failure\",\"shareGeneration\":\"\",\"failure\":\"AV1_REJECTED\"}",
+      "valid": false
+    },
+    {
+      "name": "viewer-receive-failure-missing-failure",
+      "schema": "client",
+      "json": "{\"type\":\"viewer-receive-failure\",\"shareGeneration\":\"share_generation_12345678\"}",
+      "valid": false
+    },
+    {
+      "name": "viewer-receive-failure-unknown-failure",
+      "schema": "client",
+      "json": "{\"type\":\"viewer-receive-failure\",\"shareGeneration\":\"share_generation_12345678\",\"failure\":\"DECODE_FAILED\"}",
+      "valid": false
+    },
+    {
+      "name": "viewer-receive-failure-extra-field",
+      "schema": "client",
+      "json": "{\"type\":\"viewer-receive-failure\",\"shareGeneration\":\"share_generation_12345678\",\"failure\":\"AV1_REJECTED\",\"revision\":1}",
+      "valid": false
+    },
+    {
       "name": "set-sharing-paused",
       "schema": "client",
       "json": "{\"type\":\"set-sharing-paused\",\"shareGeneration\":\"share_generation_12345678\",\"paused\":true}",
@@ -1085,25 +1121,25 @@
     {
       "name": "authenticate-host-folded-generation",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"clientId\":\"client_12345678\",\"sharegeneration\":\"bad\"}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"clientId\":\"client_12345678\",\"sharegeneration\":\"bad\"}",
       "valid": false
     },
     {
       "name": "authenticate-host-folded-default-policy",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"clientId\":\"client_12345678\",\"routepolicy\":{\"peerOnly\":false,\"topologyOptimization\":true,\"natPrediction\":false}}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"host\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"clientId\":\"client_12345678\",\"routepolicy\":{\"peerOnly\":false,\"topologyOptimization\":true,\"natPrediction\":false}}",
       "valid": false
     },
     {
       "name": "authenticate-viewer-folded-presence-false",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"viewerpresence\":false}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"viewerpresence\":false}",
       "valid": false
     },
     {
       "name": "authenticate-viewer-folded-password-null",
       "schema": "client",
-      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v25\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"viewerpassword\":null}",
+      "json": "{\"type\":\"authenticate\",\"protocol\":\"piik-v26\",\"roomId\":\"1234\",\"role\":\"viewer\",\"clientId\":\"client_12345678\",\"viewerpassword\":null}",
       "valid": false
     },
     {
@@ -1804,19 +1840,19 @@
     },
     {
       "name": "authenticated-host-minimal",
-      "json": "{\"type\":\"authenticated\",\"protocol\":\"piik-v25\",\"peerId\":\"host_12345678\",\"maxViewers\":8,\"endpointMediaCopyCapacity\":2,\"hostOnline\":true,\"connectionId\":null,\"iceConfig\":{\"iceServers\":[],\"natPredictionStunUrls\":[]},\"routePolicy\":{\"peerOnly\":false,\"topologyOptimization\":true,\"natPrediction\":false},\"codeEntryPolicy\":\"open\",\"viewerAuthorizationGeneration\":\"viewer_generation_12345678\",\"mediaMode\":\"peer-assisted\",\"shareGeneration\":\"share_generation_12345678\",\"routeRevision\":0,\"routeAssignment\":{\"upstream\":{\"kind\":\"none\"},\"childPeerIds\":[],\"sfuPublicationGeneration\":null},\"qualitySettings\":{\"resolution\":{\"width\":1920,\"height\":1080},\"maxFramerate\":60,\"maxBitrate\":8000000,\"degradationPreference\":\"maintain-resolution\",\"maxAudioBitrate\":128000},\"role\":\"host\",\"viewerPasswordEnabled\":false}"
+      "json": "{\"type\":\"authenticated\",\"protocol\":\"piik-v26\",\"peerId\":\"host_12345678\",\"maxViewers\":8,\"endpointMediaCopyCapacity\":2,\"hostOnline\":true,\"connectionId\":null,\"iceConfig\":{\"iceServers\":[],\"natPredictionStunUrls\":[]},\"routePolicy\":{\"peerOnly\":false,\"topologyOptimization\":true,\"natPrediction\":false},\"codeEntryPolicy\":\"open\",\"viewerAuthorizationGeneration\":\"viewer_generation_12345678\",\"mediaMode\":\"peer-assisted\",\"shareGeneration\":\"share_generation_12345678\",\"routeRevision\":0,\"routeAssignment\":{\"upstream\":{\"kind\":\"none\"},\"childPeerIds\":[],\"sfuPublicationGeneration\":null},\"qualitySettings\":{\"resolution\":{\"width\":1920,\"height\":1080},\"maxFramerate\":60,\"maxBitrate\":8000000,\"degradationPreference\":\"maintain-resolution\",\"maxAudioBitrate\":128000},\"role\":\"host\",\"viewerPasswordEnabled\":false}"
     },
     {
       "name": "authenticated-host-full",
-      "json": "{\"type\":\"authenticated\",\"protocol\":\"piik-v25\",\"peerId\":\"host_12345678\",\"maxViewers\":8,\"endpointMediaCopyCapacity\":2,\"hostOnline\":true,\"connectionId\":\"connection_12345678\",\"iceConfig\":{\"iceServers\":[{\"urls\":\"stun:stun.example.test:3478\"},{\"urls\":[\"stun:stun-1.example.test:3478\",\"stun:[2001:db8::1]:3478\"]}],\"natPredictionStunUrls\":[\"stun:nat.example.test:3478\"]},\"routePolicy\":{\"peerOnly\":false,\"topologyOptimization\":true,\"natPrediction\":false},\"codeEntryPolicy\":\"open\",\"viewerAuthorizationGeneration\":\"viewer_generation_12345678\",\"mediaMode\":\"peer-assisted\",\"shareGeneration\":\"share_generation_12345678\",\"routeRevision\":0,\"routeAssignment\":{\"upstream\":{\"kind\":\"sfu\"},\"childPeerIds\":[],\"sfuPublicationGeneration\":\"generation_12345678\"},\"qualitySettings\":{\"resolution\":{\"width\":1920,\"height\":1080},\"maxFramerate\":60,\"maxBitrate\":8000000,\"degradationPreference\":\"maintain-resolution\",\"maxAudioBitrate\":128000},\"role\":\"host\",\"viewerPasswordEnabled\":false}"
+      "json": "{\"type\":\"authenticated\",\"protocol\":\"piik-v26\",\"peerId\":\"host_12345678\",\"maxViewers\":8,\"endpointMediaCopyCapacity\":2,\"hostOnline\":true,\"connectionId\":\"connection_12345678\",\"iceConfig\":{\"iceServers\":[{\"urls\":\"stun:stun.example.test:3478\"},{\"urls\":[\"stun:stun-1.example.test:3478\",\"stun:[2001:db8::1]:3478\"]}],\"natPredictionStunUrls\":[\"stun:nat.example.test:3478\"]},\"routePolicy\":{\"peerOnly\":false,\"topologyOptimization\":true,\"natPrediction\":false},\"codeEntryPolicy\":\"open\",\"viewerAuthorizationGeneration\":\"viewer_generation_12345678\",\"mediaMode\":\"peer-assisted\",\"shareGeneration\":\"share_generation_12345678\",\"routeRevision\":0,\"routeAssignment\":{\"upstream\":{\"kind\":\"sfu\"},\"childPeerIds\":[],\"sfuPublicationGeneration\":\"generation_12345678\"},\"qualitySettings\":{\"resolution\":{\"width\":1920,\"height\":1080},\"maxFramerate\":60,\"maxBitrate\":8000000,\"degradationPreference\":\"maintain-resolution\",\"maxAudioBitrate\":128000},\"role\":\"host\",\"viewerPasswordEnabled\":false}"
     },
     {
       "name": "authenticated-viewer-minimal",
-      "json": "{\"type\":\"authenticated\",\"protocol\":\"piik-v25\",\"peerId\":\"viewer_12345678\",\"maxViewers\":8,\"endpointMediaCopyCapacity\":2,\"hostOnline\":true,\"hostPaused\":false,\"connectionId\":null,\"iceConfig\":{\"iceServers\":[],\"natPredictionStunUrls\":[]},\"routePolicy\":{\"peerOnly\":false,\"topologyOptimization\":true,\"natPrediction\":false},\"codeEntryPolicy\":\"open\",\"viewerAuthorizationGeneration\":\"viewer_generation_12345678\",\"mediaMode\":\"peer-assisted\",\"shareGeneration\":\"share_generation_12345678\",\"routeRevision\":0,\"routeAssignment\":{\"upstream\":{\"kind\":\"none\"},\"childPeerIds\":[],\"sfuPublicationGeneration\":null},\"qualitySettings\":{\"resolution\":{\"width\":1920,\"height\":1080},\"maxFramerate\":60,\"maxBitrate\":8000000,\"degradationPreference\":\"maintain-resolution\",\"maxAudioBitrate\":128000},\"role\":\"viewer\"}"
+      "json": "{\"type\":\"authenticated\",\"protocol\":\"piik-v26\",\"peerId\":\"viewer_12345678\",\"maxViewers\":8,\"endpointMediaCopyCapacity\":2,\"hostOnline\":true,\"hostPaused\":false,\"connectionId\":null,\"iceConfig\":{\"iceServers\":[],\"natPredictionStunUrls\":[]},\"routePolicy\":{\"peerOnly\":false,\"topologyOptimization\":true,\"natPrediction\":false},\"codeEntryPolicy\":\"open\",\"viewerAuthorizationGeneration\":\"viewer_generation_12345678\",\"mediaMode\":\"peer-assisted\",\"shareGeneration\":\"share_generation_12345678\",\"routeRevision\":0,\"routeAssignment\":{\"upstream\":{\"kind\":\"none\"},\"childPeerIds\":[],\"sfuPublicationGeneration\":null},\"qualitySettings\":{\"resolution\":{\"width\":1920,\"height\":1080},\"maxFramerate\":60,\"maxBitrate\":8000000,\"degradationPreference\":\"maintain-resolution\",\"maxAudioBitrate\":128000},\"role\":\"viewer\"}"
     },
     {
       "name": "authenticated-viewer-full",
-      "json": "{\"type\":\"authenticated\",\"protocol\":\"piik-v25\",\"peerId\":\"viewer_12345678\",\"maxViewers\":8,\"endpointMediaCopyCapacity\":2,\"hostOnline\":true,\"hostPaused\":true,\"connectionId\":\"connection_12345678\",\"iceConfig\":{\"iceServers\":[],\"natPredictionStunUrls\":[]},\"routePolicy\":{\"peerOnly\":false,\"topologyOptimization\":true,\"natPrediction\":false},\"codeEntryPolicy\":\"open\",\"viewerAuthorizationGeneration\":\"viewer_generation_12345678\",\"mediaMode\":\"peer-assisted\",\"shareGeneration\":\"share_generation_12345678\",\"routeRevision\":0,\"routeAssignment\":{\"upstream\":{\"kind\":\"peer\",\"peerId\":\"parent_12345678\"},\"childPeerIds\":[\"child_12345678\",\"child_87654321\"],\"sfuPublicationGeneration\":null},\"qualitySettings\":{\"resolution\":{\"width\":1920,\"height\":1080},\"maxFramerate\":60,\"maxBitrate\":8000000,\"degradationPreference\":\"maintain-resolution\",\"maxAudioBitrate\":128000},\"role\":\"viewer\"}"
+      "json": "{\"type\":\"authenticated\",\"protocol\":\"piik-v26\",\"peerId\":\"viewer_12345678\",\"maxViewers\":8,\"endpointMediaCopyCapacity\":2,\"hostOnline\":true,\"hostPaused\":true,\"connectionId\":\"connection_12345678\",\"iceConfig\":{\"iceServers\":[],\"natPredictionStunUrls\":[]},\"routePolicy\":{\"peerOnly\":false,\"topologyOptimization\":true,\"natPrediction\":false},\"codeEntryPolicy\":\"open\",\"viewerAuthorizationGeneration\":\"viewer_generation_12345678\",\"mediaMode\":\"peer-assisted\",\"shareGeneration\":\"share_generation_12345678\",\"routeRevision\":0,\"routeAssignment\":{\"upstream\":{\"kind\":\"peer\",\"peerId\":\"parent_12345678\"},\"childPeerIds\":[\"child_12345678\",\"child_87654321\"],\"sfuPublicationGeneration\":null},\"qualitySettings\":{\"resolution\":{\"width\":1920,\"height\":1080},\"maxFramerate\":60,\"maxBitrate\":8000000,\"degradationPreference\":\"maintain-resolution\",\"maxAudioBitrate\":128000},\"role\":\"viewer\"}"
     },
     {
       "name": "signaling-challenge-response",
@@ -1909,6 +1945,25 @@
     {
       "name": "viewer-presence",
       "json": "{\"type\":\"viewer-presence\",\"viewers\":[{\"role\":\"host\",\"peerId\":\"host_12345678\",\"displayName\":\"分享者\",\"accent\":215,\"upstream\":{\"kind\":\"none\"}},{\"role\":\"viewer\",\"peerId\":\"viewer_12345678\",\"displayName\":\"小明\",\"accent\":340,\"upstream\":{\"kind\":\"peer\",\"peerId\":\"host_12345678\"},\"mediaReady\":true},{\"role\":\"viewer\",\"peerId\":\"viewer_87654321\",\"displayName\":\"观众\",\"upstream\":{\"kind\":\"none\"}}]}"
+    },
+    {
+      "name": "viewer-presence-receive-failures",
+      "json": "{\"type\":\"viewer-presence\",\"viewers\":[{\"role\":\"viewer\",\"peerId\":\"viewer_12345678\",\"displayName\":\"小明\",\"upstream\":{\"kind\":\"sfu\"},\"receiveFailure\":\"AV1_REJECTED\"},{\"role\":\"viewer\",\"peerId\":\"viewer_87654321\",\"displayName\":\"观众\",\"upstream\":{\"kind\":\"none\"},\"receiveFailure\":\"VIDEO_REJECTED\"}]}"
+    },
+    {
+      "name": "viewer-presence-ready-with-receive-failure",
+      "json": "{\"type\":\"viewer-presence\",\"viewers\":[{\"role\":\"viewer\",\"peerId\":\"viewer_12345678\",\"displayName\":\"小明\",\"upstream\":{\"kind\":\"sfu\"},\"mediaReady\":true,\"receiveFailure\":\"AV1_REJECTED\"}]}",
+      "valid": false
+    },
+    {
+      "name": "viewer-presence-host-with-receive-failure",
+      "json": "{\"type\":\"viewer-presence\",\"viewers\":[{\"role\":\"host\",\"peerId\":\"host_12345678\",\"displayName\":\"分享者\",\"upstream\":{\"kind\":\"none\"},\"receiveFailure\":\"AV1_REJECTED\"}]}",
+      "valid": false
+    },
+    {
+      "name": "viewer-presence-null-receive-failure",
+      "json": "{\"type\":\"viewer-presence\",\"viewers\":[{\"role\":\"viewer\",\"peerId\":\"viewer_12345678\",\"displayName\":\"小明\",\"upstream\":{\"kind\":\"sfu\"},\"receiveFailure\":null}]}",
+      "valid": false
     },
     {
       "name": "viewer-grant-revoked",

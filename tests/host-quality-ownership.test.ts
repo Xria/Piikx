@@ -964,6 +964,8 @@ describe("Host room ownership", () => {
       setDisplayName: vi.fn(), setDisplayNameDraft: vi.fn(), setDisplayNameError: vi.fn(), setAccent: vi.fn(),
       setInteractionSession: vi.fn(), resetDebugScreenshot: vi.fn(), handleDebugScreenshotMessage: vi.fn(), setServerDebugScreenshot: vi.fn(), setSignalStatus: vi.fn(), forgetRoom,
       onAuthorizationRequired: vi.fn(), clearHostRoom: vi.fn(), writePreferredRoom: vi.fn(),
+      retainViewerQualityEvidenceForPresence: vi.fn(), setParticipantPresence: vi.fn(),
+      viewerAv1NoticeGenerationRef: ref<string | null>(null),
     });
     return { ...current, room, signals, forgetRoom, connect: (value = room) => current.context.connectRoomSignal(value) as Signal };
   }
@@ -977,6 +979,27 @@ describe("Host room ownership", () => {
     expect(signal.identity.shareGeneration).toBeUndefined();
     expect(current.connect()).toBe(signal);
     expect(current.signals).toHaveLength(1);
+  });
+
+  it("shows one AV1 warning per confirmed share across presence updates and viewers", () => {
+    const current = roomFixture();
+    const signal = current.connect();
+    const presence = (receiveFailure: "AV1_REJECTED" | "VIDEO_REJECTED", peerId = "viewer-one") =>
+      signal.events.onMessage({ type: "viewer-presence", viewers: [{ role: "viewer", peerId, receiveFailure }] });
+    presence("VIDEO_REJECTED");
+    expect(current.setNoticeValue).not.toHaveBeenCalled();
+    presence("AV1_REJECTED");
+    presence("AV1_REJECTED");
+    presence("AV1_REJECTED", "viewer-two");
+    expect(current.setNoticeValue).toHaveBeenCalledExactlyOnceWith({
+      kind: "key", key: "host.viewerAv1Rejected", vars: undefined, target: "operation", comic: "warning", tone: "warn",
+    });
+    current.shareGenerationRef.current = "new-share";
+    presence("AV1_REJECTED");
+    expect(current.setNoticeValue).toHaveBeenCalledTimes(1);
+    current.serverShareGenerationRef.current = "new-share";
+    presence("AV1_REJECTED");
+    expect(current.setNoticeValue).toHaveBeenCalledTimes(2);
   });
 
   it("does not mistake capture permission in progress for publication intent", () => {

@@ -305,7 +305,8 @@ encoder) when the App reports an AV1 encoder and an existing SFU advertises
 is missing. The AV1 choice's hint states this per capture path before sharing.
 Native Auto never selects AV1, and native AV1 never changes codec on failure. It
 has no compatible output: a Viewer that cannot decode AV1 sees a rejection
-message naming AV1 and asking for H264. App receivers prefer
+message naming AV1 and asking for H264, and the Host's couch marks that Viewer
+(see [media status](./media-status.md#projection-rules)). App receivers prefer
 the compatible codec of a mixed Browser offer and forward an AV1-only offer
 unchanged, without deriving lower outputs. Agora re-encodes H.264 from the Host
 page's preview, as for native VP8. H264 selects the

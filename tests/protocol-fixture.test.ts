@@ -142,6 +142,7 @@ describe("shared wire fixture", () => {
         "client:sender-quality-evidence",
         "client:set-co-play-presence",
         "client:set-accent",
+        "client:viewer-receive-failure",
         "client:set-display-name",
         "client:set-quality-settings",
         "client:set-sharing-paused",
