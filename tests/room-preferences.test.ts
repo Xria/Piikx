@@ -13,6 +13,18 @@ function storage() {
   return values;
 }
 
+it("defaults an unsaved relay to Agora economy and keeps an explicit server choice", () => {
+  const values = storage();
+  expect(readRoomPreferences().hostRelay).toBe("agora-economy");
+  saveRoomPreferences({ hostRelay: "server" });
+  expect(readRoomPreferences().hostRelay).toBe("server");
+  // Any other preference write persists the current default too.
+  values.clear();
+  saveRoomPreferences({ pictureFit: "cover" });
+  expect(JSON.parse(values.get("piik:room-preferences:v1")!).hostRelay).toBe("agora-economy");
+  expect(readRoomPreferences().hostRelay).toBe("agora-economy");
+});
+
 it("keeps independent room-tool choices across reads without storing private runtime fields", () => {
   const values = storage();
   expect(readRoomPreferences().previewAutoPause).toBe(true);

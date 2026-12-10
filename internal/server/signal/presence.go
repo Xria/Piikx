@@ -236,6 +236,10 @@ func (s *Server) stopSharing(roomID string) {
 			Paused: false,
 		})
 	}
+	// The stopped share's final metering lets the Host show what it cost.
+	if host, connected := s.store.GetConnectedHost(roomID); connected {
+		s.sendRelayUsage(s.sessionsByID[host.SessionID], roomID, true)
+	}
 }
 
 // abandonRoom leaves store-error mapping to its caller.

@@ -223,6 +223,18 @@ type RelayQuotaMessage struct {
 	Exhausted bool   `json:"exhausted"`
 }
 
+// RelayUsageMessage reports this month's Agora metering to the Host that owns
+// the share. Only Hosts receive it; Viewers never see quota numbers.
+type RelayUsageMessage struct {
+	Type          string `json:"type"`
+	Month         string `json:"month"`
+	UsedSeconds   Int    `json:"usedSeconds"`
+	BudgetSeconds Int    `json:"budgetSeconds"`
+	ShareSeconds  Int    `json:"shareSeconds"`
+	Exhausted     bool   `json:"exhausted"`
+	Unavailable   bool   `json:"unavailable,omitempty"`
+}
+
 // QualitySettingsMessage broadcasts the host's quality settings.
 type QualitySettingsMessage struct {
 	Type            string          `json:"type"`
@@ -314,6 +326,7 @@ func (RouteStatusMessage) isServerMessage()                 {}
 func (RouteDiagnosticSnapshotMessage) isServerMessage()     {}
 func (SfuConfigMessage) isServerMessage()                   {}
 func (RelayQuotaMessage) isServerMessage()                  {}
+func (RelayUsageMessage) isServerMessage()                  {}
 func (QualitySettingsMessage) isServerMessage()             {}
 func (RoutePolicyMessage) isServerMessage()                 {}
 func (PauseSharingSourceMessage) isServerMessage()          {}
@@ -422,6 +435,8 @@ func DecodeServerMessage(data []byte) (ServerMessage, error) {
 		return decodeSfuConfig(data)
 	case "relay-quota":
 		return decodeRelayQuota(data)
+	case "relay-usage":
+		return decodeRelayUsage(data)
 	case "sfu-signal":
 		return decodeSfuSignal(data)
 	case "quality-settings":
@@ -746,6 +761,34 @@ func decodeRelayQuota(data []byte) (ServerMessage, error) {
 		return nil, errUnknownVariant
 	}
 	return message, nil
+}
+
+func decodeRelayUsage(data []byte) (ServerMessage, error) {
+	var message RelayUsageMessage
+	present, err := decodeObject(data, &message)
+	if err != nil {
+		return nil, err
+	}
+	if err := present.require("type", "month", "usedSeconds", "budgetSeconds", "shareSeconds", "exhausted"); err != nil {
+		return nil, err
+	}
+	if err := present.optional("unavailable"); err != nil {
+		return nil, err
+	}
+	if message.Type != "relay-usage" || !validUsageMonth(message.Month) {
+		return nil, errUnknownVariant
+	}
+	if message.UsedSeconds < 0 || message.BudgetSeconds < 0 || message.ShareSeconds < 0 {
+		return nil, errors.New("negative Agora usage")
+	}
+	return message, nil
+}
+
+// validUsageMonth accepts the meter's "2006-01" calendar label.
+var usageMonthPattern = regexp.MustCompile(`^\d{4}-(0[1-9]|1[0-2])$`)
+
+func validUsageMonth(month string) bool {
+	return usageMonthPattern.MatchString(month)
 }
 
 func decodeQualitySettingsMessage(data []byte) (ServerMessage, error) {

@@ -98,6 +98,74 @@ func TestAgoraVideoCoefficientsAccrueAtPreviousRate(t *testing.T) {
 	}
 }
 
+func TestAgoraUsageReportsShareAndMonth(t *testing.T) {
+	relay, advance := testRelay(t, 100, nil)
+	usage := relay.Usage("")
+	if usage.Month != "2026-12" || usage.BudgetSeconds != 6000 || usage.UsedSeconds != 0 ||
+		usage.ShareSeconds != 0 || usage.Exhausted || usage.Unavailable {
+		t.Fatalf("fresh usage = %+v", usage)
+	}
+	if _, err := relay.Host(testPublication, "host", LevelEconomy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := relay.Viewer(viewerFence("a"), "video-a"); err != nil {
+		t.Fatal(err)
+	}
+	advance(30 * time.Second)
+	usage = relay.Usage(testPublication.ShareGeneration)
+	// Host at 1 plus one Full HD economy Viewer at 4.57.
+	if math.Abs(usage.ShareSeconds-30*(1+4.57)) > 1e-6 || math.Abs(usage.UsedSeconds-usage.ShareSeconds) > 1e-6 {
+		t.Fatalf("share usage = %+v", usage)
+	}
+	if other := relay.Usage("another-share"); other.ShareSeconds != 0 {
+		t.Fatalf("another share reported usage: %+v", other)
+	}
+	// A retired Viewer keeps its 60-second tail in the share total while the
+	// Host keeps billing until the publication ends.
+	relay.RetireSubscription(viewerFence("a"), "video-a")
+	advance(61 * time.Second)
+	want := 30*(1+4.57) + 60*4.57 + 61
+	usage = relay.Usage(testPublication.ShareGeneration)
+	if math.Abs(usage.ShareSeconds-want) > 1e-6 {
+		t.Fatalf("share usage after retirement = %+v, want %.2f", usage, want)
+	}
+	// Ending the publication must not erase what the share already spent.
+	relay.DetachPublication(testPublication)
+	advance(61 * time.Second)
+	want += 60
+	usage = relay.Usage(testPublication.ShareGeneration)
+	if math.Abs(usage.ShareSeconds-want) > 1e-6 {
+		t.Fatalf("share usage after detach = %+v, want %.2f", usage, want)
+	}
+	// The next Beijing month starts with no share usage.
+	advance(31 * 24 * time.Hour)
+	if usage = relay.Usage(testPublication.ShareGeneration); usage.Month == "2026-12" || usage.ShareSeconds != 0 || usage.UsedSeconds != 0 {
+		t.Fatalf("usage after the month rollover = %+v", usage)
+	}
+}
+
+func TestAgoraShareUsageSurvivesAChargeResume(t *testing.T) {
+	relay, advance := testRelay(t, 100, nil)
+	if _, err := relay.Host(testPublication, "host", LevelEconomy); err != nil {
+		t.Fatal(err)
+	}
+	// The token and its leave tail end before a renewal arrives.
+	advance(11 * time.Minute)
+	if usage := relay.Usage(testPublication.ShareGeneration); math.Abs(usage.ShareSeconds-660) > 1e-6 {
+		t.Fatalf("expired charge = %+v, want 660 seconds", usage)
+	}
+	advance(time.Minute)
+	if _, err := relay.Host(testPublication, "host", LevelEconomy); err != nil {
+		t.Fatal(err)
+	}
+	advance(time.Minute)
+	// 11 expired minutes plus the resumed minute; the earlier total must not
+	// be counted twice when the charge is added to shareSpent again.
+	if usage := relay.Usage(testPublication.ShareGeneration); math.Abs(usage.ShareSeconds-720) > 1e-6 {
+		t.Fatalf("resumed share usage = %+v, want 720 seconds", usage)
+	}
+}
+
 func TestAgoraPicturePixelCeiling(t *testing.T) {
 	inner := &relayTestMedia{}
 	var clock atomic.Int64
@@ -241,7 +309,7 @@ func TestAgoraMeterPersistenceAndBeijingMidnight(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage.json")
 	now := time.Date(2026, 12, 31, 15, 59, 0, 0, time.UTC)
 	m := newMeter(path, 1, now)
-	m.start(func(time.Time) float64 { return 2 }, now)
+	m.start("share", func(time.Time) float64 { return 2 }, now)
 	if !m.accrue(now.Add(31*time.Second)) || m.save(now) != nil || !newMeter(path, 1, now).exhausted {
 		t.Fatal("meter did not persist exhaustion across restart")
 	}

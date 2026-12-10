@@ -2,6 +2,7 @@ package signal
 
 import (
 	"encoding/json"
+	"math"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -946,4 +947,54 @@ func TestAgoraOversizedPictureRejectedImmediately(t *testing.T) {
 			}
 		})
 	})
+}
+
+func decodeRelayUsage(t *testing.T, in inbound) protocol.RelayUsageMessage {
+	t.Helper()
+	message, err := protocol.DecodeServerMessage(in.raw)
+	usage, ok := message.(protocol.RelayUsageMessage)
+	if err != nil || !ok {
+		t.Fatal("missing relay-usage message")
+	}
+	return usage
+}
+
+func TestAgoraUsageIsHostOnlyAndTracksTheShare(t *testing.T) {
+	relay, advance := signalTestAgora(t, sfutest.New(), 100, false, nil)
+	h := startHarness(t, harnessOptions{sfu: &SfuFallback{Media: relay, Agora: relay,
+		Admission: sfu.NewAdmission(sfu.AdmissionOptions{IngressCapacity: 2, EgressCapacity: 8})}})
+	host := openClient(t, h)
+	authenticate(t, host, h.room, protocol.RoleHost, "usage_host", 2, testShareGeneration, presenceOptions{})
+	initial := decodeRelayUsage(t, host.next("relay-usage"))
+	if initial.Month != "2026-12" || initial.UsedSeconds != 0 || initial.BudgetSeconds != 6000 ||
+		initial.ShareSeconds != 0 || initial.Exhausted || initial.Unavailable {
+		t.Fatalf("initial usage = %+v", initial)
+	}
+	viewer := openClient(t, h)
+	authenticate(t, viewer, h.room, protocol.RoleViewer, "usage_viewer", 0, "", presenceOptions{})
+	if _, ok := viewer.tryNext("relay-usage", 150*time.Millisecond); ok {
+		t.Fatal("a Viewer received quota usage")
+	}
+	fence := sfu.ResourceFence{RoomID: h.room.RoomID, ShareGeneration: testShareGeneration,
+		PublicationGeneration: "usage_publication_1"}
+	if _, err := relay.Host(fence, "usage_host", agora.LevelEconomy); err != nil {
+		t.Fatal(err)
+	}
+	subscription := sfu.SubscriptionFence{ResourceFence: fence, ViewerPeerID: "usage_viewer", ConnectionID: "usage_edge"}
+	if _, err := relay.Viewer(subscription, "usage_edge"); err != nil {
+		t.Fatal(err)
+	}
+	advance(30 * time.Second)
+	h.locked(func() { h.server.pushRelayUsage() })
+	usage := decodeRelayUsage(t, host.next("relay-usage"))
+	wantSeconds := protocol.Int(math.Ceil(30 * (1 + 4.57)))
+	if usage.ShareSeconds != wantSeconds || usage.UsedSeconds != wantSeconds {
+		t.Fatalf("share usage = %+v; want %d seconds", usage, wantSeconds)
+	}
+	// Stopping forces the final snapshot even when the numbers did not change.
+	h.locked(func() { h.server.stopSharing(h.room.RoomID) })
+	final := decodeRelayUsage(t, host.next("relay-usage"))
+	if final.ShareSeconds != usage.ShareSeconds || final.Month != usage.Month {
+		t.Fatalf("stop snapshot = %+v; want %+v", final, usage)
+	}
 }

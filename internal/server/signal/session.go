@@ -74,6 +74,10 @@ type session struct {
 	reportManualExpiresAtMs    int64
 	nextReportManualAtMs       int64
 	viewerReportStatus         string
+	// relayUsage remembers the latest metering sent to this Host; the
+	// heartbeat skips unchanged numbers.
+	relayUsage     protocol.RelayUsageMessage
+	relayUsageSent bool
 
 	// authStop stops the authentication deadline; authGeneration is
 	// bumped whenever the timer is cleared so a callback that lost the

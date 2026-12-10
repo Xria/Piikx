@@ -130,6 +130,19 @@ it("validates the optional Agora route policy, SFU credentials and quota notific
   const quota = { type: "relay-quota", exhausted: true };
   expect(serverMessageSchema.parse(quota)).toEqual(quota);
   expect(serverMessageSchema.safeParse({ ...quota, exhausted: "true" }).success).toBe(false);
+  const usage = { type: "relay-usage", month: "2026-12", usedSeconds: 43115, budgetSeconds: 600000,
+    shareSeconds: 720, exhausted: false };
+  expect(serverMessageSchema.parse(usage)).toEqual(usage);
+  expect(serverMessageSchema.parse({ ...usage, unavailable: true })).toEqual({ ...usage, unavailable: true });
+  for (const invalid of [
+    { ...usage, month: "2026-13" },
+    { ...usage, usedSeconds: -1 },
+    { ...usage, usedSeconds: 1.5 },
+    { ...usage, unavailable: null },
+    { ...usage, extra: true },
+  ]) {
+    expect(serverMessageSchema.safeParse(invalid).success).toBe(false);
+  }
 });
 
 it("accepts an optional SFU-only share policy and rejects conflicting policies", () => {
@@ -224,7 +237,7 @@ describe("client signaling protocol", () => {
   });
 
   it("uses the current strict signaling generation", () => {
-    expect(SIGNALING_PROTOCOL).toBe("piik-v26");
+    expect(SIGNALING_PROTOCOL).toBe("piik-v27");
   });
 
   it("keeps signaling challenges strict and sequence-only", () => {

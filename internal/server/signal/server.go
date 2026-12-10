@@ -678,6 +678,7 @@ func (s *Server) armHeartbeat() {
 			return
 		}
 		pings := s.heartbeat()
+		s.pushRelayUsage()
 		s.expireEmptyRooms()
 		s.expireDebugScreenshots()
 		s.expireViewerReportRounds()
@@ -1034,6 +1035,8 @@ func (s *Server) completeAuthentication(sess *session, request authRequest, part
 		if mediaActive {
 			s.checkAgoraQuota(sess, roomID)
 		}
+		// The Host page shows this month's quota before any share starts.
+		s.sendRelayUsage(sess, roomID, true)
 	} else {
 		hostOnline := participant.HostOnline && mediaActive
 		hostPaused := hostOnline && share.pausedGeneration == share.generation
@@ -1317,6 +1320,7 @@ func (s *Server) handleAgoraExhaustedLocked() {
 		}
 		if connected {
 			s.sendAgoraQuota(s.sessionsByID[host.SessionID], roomID)
+			s.sendRelayUsage(s.sessionsByID[host.SessionID], roomID, true)
 		}
 		if newlyExhausted {
 			s.router.applyAgoraExhaustion(roomID)
@@ -1702,6 +1706,7 @@ func (s *Server) startSharing(sess *session, authenticated *authenticatedSession
 		Paused:          share.pausedGeneration == shareGeneration,
 	})
 	s.checkAgoraQuota(sess, authenticated.roomID)
+	s.sendRelayUsage(sess, authenticated.roomID, true)
 	s.router.setVideoPublication(authenticated.roomID, shareGeneration, share.pausedGeneration == shareGeneration)
 	// Acknowledge publication authority before any media effects use it.
 	s.router.setPaused(authenticated.roomID, share.pausedGeneration == shareGeneration)

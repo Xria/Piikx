@@ -27,7 +27,9 @@ const roomPreferencesSchema = z.object({
   debugClipSeconds: debugClipSecondsSchema,
   screenBufferTargetMs: z.number().min(0).max(MAX_PLAYBACK_BUFFER_TARGET_MS).nullable().default(null),
   routePreference: viewerRoutePreferenceSchema.default("auto"),
-  hostRelay: routeRelaySchema.default("server"),
+  // Server relay is the last choice: an SFU edge prefers Agora's free minutes
+  // unless the Host explicitly saved another relay.
+  hostRelay: routeRelaySchema.default("agora-economy"),
   hostMaxTotalUploadBitrate: z.number().int().min(MIN_VIDEO_BITRATE).max(VIDEO_CAPTURE_LIMITS.maxVideoBitrate)
     .nullable().catch(null).default(null),
   overlayEnabled: z.boolean().default(false),

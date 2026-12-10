@@ -133,6 +133,22 @@ func TestAgoraRelayWireContract(t *testing.T) {
 			t.Error("accepted malformed relay quota message")
 		}
 	}
+	for _, unavailable := range []bool{true, false} {
+		checkRoundTrip(RelayUsageMessage{Type: "relay-usage", Month: "2026-12", UsedSeconds: 43115,
+			BudgetSeconds: 600000, ShareSeconds: 720, Exhausted: false, Unavailable: unavailable})
+	}
+	for _, invalid := range []string{
+		`{"type":"relay-usage","month":"2026-12","usedSeconds":1,"budgetSeconds":600000,"shareSeconds":0}`,
+		`{"type":"relay-usage","month":"2026-13","usedSeconds":1,"budgetSeconds":600000,"shareSeconds":0,"exhausted":false}`,
+		`{"type":"relay-usage","month":"2026-12","usedSeconds":-1,"budgetSeconds":600000,"shareSeconds":0,"exhausted":false}`,
+		`{"type":"relay-usage","month":"2026-12","usedSeconds":1.5,"budgetSeconds":600000,"shareSeconds":0,"exhausted":false}`,
+		`{"type":"relay-usage","month":"2026-12","usedSeconds":1,"budgetSeconds":600000,"shareSeconds":0,"exhausted":false,"unavailable":null}`,
+		`{"type":"relay-usage","month":"2026-12","usedSeconds":1,"budgetSeconds":600000,"shareSeconds":0,"exhausted":false,"extra":true}`,
+	} {
+		if _, err := DecodeServerMessage([]byte(invalid)); err == nil {
+			t.Error("accepted malformed relay usage message")
+		}
+	}
 }
 
 func TestRoutePolicySfuOnlyWireContract(t *testing.T) {
@@ -291,7 +307,7 @@ const (
 func authenticatedHost() []member {
 	return []member{
 		{"type", `"authenticated"`},
-		{"protocol", `"piik-v26"`},
+		{"protocol", `"piik-v27"`},
 		{"peerId", `"host_12345678"`},
 		{"maxViewers", `8`},
 		{"endpointMediaCopyCapacity", `2`},
@@ -904,7 +920,7 @@ func TestViewerReceiveFailureMessageContract(t *testing.T) {
 // A host authenticate without routePolicy takes DEFAULT_ROUTE_POLICY.
 func TestAuthenticateAppliesTheRoutePolicyDefault(t *testing.T) {
 	message, err := DecodeClientMessage([]byte(
-		`{"type":"authenticate","protocol":"piik-v26","roomId":"1234","role":"host",` +
+		`{"type":"authenticate","protocol":"piik-v27","roomId":"1234","role":"host",` +
 			`"token":"` + repeat("a", 43) + `","clientId":"client_12345678"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -920,7 +936,7 @@ func TestAuthenticateAppliesTheRoutePolicyDefault(t *testing.T) {
 
 func TestAuthenticateAcceptsPersistentRoomSessionOptIn(t *testing.T) {
 	message, err := DecodeClientMessage([]byte(
-		`{"type":"authenticate","protocol":"piik-v26","roomId":"1234","role":"host",` +
+		`{"type":"authenticate","protocol":"piik-v27","roomId":"1234","role":"host",` +
 			`"token":"` + repeat("a", 43) + `","clientId":"client_12345678","roomSession":true,"roomOnly":true}`))
 	if err != nil {
 		t.Fatal(err)
@@ -930,7 +946,7 @@ func TestAuthenticateAcceptsPersistentRoomSessionOptIn(t *testing.T) {
 		t.Fatalf("decoded %#v, want room-session opt-in and room-only state", message)
 	}
 	if _, err := DecodeClientMessage([]byte(
-		`{"type":"authenticate","protocol":"piik-v26","roomId":"1234","role":"host",` +
+		`{"type":"authenticate","protocol":"piik-v27","roomId":"1234","role":"host",` +
 			`"token":"` + repeat("a", 43) + `","clientId":"client_12345678","roomOnly":true}`)); err == nil {
 		t.Fatal("accepted roomOnly without roomSession opt-in")
 	}

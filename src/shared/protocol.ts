@@ -8,7 +8,7 @@ import { NAT_TRAVERSAL_PATHS } from "./nat-candidate.js";
 export const MAX_VIEWERS_PER_ROOM_LIMIT = 20;
 export const MAX_PARTICIPANTS_PER_ROOM_LIMIT = MAX_VIEWERS_PER_ROOM_LIMIT + 1;
 export const MAX_SIGNAL_BYTES = 64 * 1024;
-export const SIGNALING_PROTOCOL = "piik-v26";
+export const SIGNALING_PROTOCOL = "piik-v27";
 export const SIGNAL_CLOSE_CODES = {
   serviceRestart: 1012,
   sessionReplaced: 4001,
@@ -1468,6 +1468,17 @@ export const serverMessageSchema = z.union([
     })
     .strict(),
   z.object({ type: z.literal("relay-quota"), exhausted: z.boolean() }).strict(),
+  z
+    .object({
+      type: z.literal("relay-usage"),
+      month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+      usedSeconds: z.number().int().nonnegative(),
+      budgetSeconds: z.number().int().nonnegative(),
+      shareSeconds: z.number().int().nonnegative(),
+      exhausted: z.boolean(),
+      unavailable: z.boolean().optional(),
+    })
+    .strict(),
   sfuSignalMessageSchema,
   z
     .object({

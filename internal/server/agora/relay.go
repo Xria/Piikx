@@ -208,6 +208,15 @@ func (r *Relay) Exhausted() bool {
 	return r.meter.exhausted
 }
 
+// Usage reports this month's metered state and what one share generation spent.
+func (r *Relay) Usage(shareGeneration string) Snapshot {
+	r.mu.Lock()
+	spent := r.accrueLocked(r.options.Now())
+	usage := r.meter.snapshotLocked(shareGeneration)
+	r.finishAccrual(spent)
+	return usage
+}
+
 // Host returns the Host's join description for a picture facet, carrying the
 // facet on Agora from its first call. Later calls renew the token.
 func (r *Relay) Host(fence sfu.ResourceFence, connectionID string, level Level) (*protocol.AgoraConfig, error) {
@@ -226,7 +235,7 @@ func (r *Relay) Host(fence sfu.ResourceFence, connectionID string, level Level) 
 		if err != nil {
 			return nil, err
 		}
-		facet.charge = r.meter.start(func(time.Time) float64 { return 1 }, now)
+		facet.charge = r.meter.start(facet.key.fence.ShareGeneration, func(time.Time) float64 { return 1 }, now)
 		r.facets[key] = facet
 		r.current[fence] = facet
 		return config, nil
@@ -260,7 +269,8 @@ func (r *Relay) Viewer(fence sfu.SubscriptionFence, connectionID string) (*proto
 		}
 		entry = &subscription{publication: facet, viewerPeerID: fence.ViewerPeerID,
 			logicalConnectionID: fence.ConnectionID, connectionID: connectionID, uid: uid}
-		entry.charge = r.meter.start(func(from time.Time) float64 { return r.viewerRateLocked(facet, from) }, now)
+		entry.charge = r.meter.start(facet.key.fence.ShareGeneration,
+			func(from time.Time) float64 { return r.viewerRateLocked(facet, from) }, now)
 		r.subscriptions[entry] = struct{}{}
 		return config, nil
 	}

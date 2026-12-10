@@ -65,14 +65,18 @@ type usageFile struct {
 
 // charge accrues one participant until it leaves, plus leaveTail. Agora
 // removes a participant whose token expires, so a charge also ends leaveTail
-// after its latest token expires, even if Piik misses the departure.
+// after its latest token expires, even if Piik misses the departure. share
+// names the share generation that issued the credentials, so the Host can see
+// what one broadcast cost.
 type charge struct {
 	// rate prices an interval from the state at its start. A rate that drops
 	// later in the interval is still charged at the higher start rate.
 	rate      func(time.Time) float64
+	share     string
 	accrued   time.Time
 	expires   time.Time // latest issued token's expiry
 	leftUntil time.Time // zero while the participant is active
+	spent     float64   // standard seconds charged so far
 }
 
 // end is when the charge stops accruing.
@@ -94,11 +98,23 @@ type meter struct {
 	exhausted  bool
 	persisted  time.Time
 	charges    map[*charge]struct{}
+	shareSpent map[string]float64 // completed shares this month
 	loadFailed error
 }
 
+// Snapshot is the metered state one Host may display.
+type Snapshot struct {
+	Month         string
+	UsedSeconds   float64
+	BudgetSeconds float64
+	ShareSeconds  float64
+	Exhausted     bool
+	Unavailable   bool
+}
+
 func newMeter(path string, minutes int, now time.Time) *meter {
-	m := &meter{path: path, budget: float64(minutes) * 60, month: monthOf(now), charges: map[*charge]struct{}{}, persisted: now}
+	m := &meter{path: path, budget: float64(minutes) * 60, month: monthOf(now),
+		charges: map[*charge]struct{}{}, shareSpent: map[string]float64{}, persisted: now}
 	data, err := os.ReadFile(path)
 	var stored struct {
 		Month           string   `json:"month"`
@@ -130,8 +146,8 @@ func validMonth(month string) bool {
 	return err == nil
 }
 
-func (m *meter) start(rate func(time.Time) float64, now time.Time) *charge {
-	entry := &charge{rate: rate, accrued: now, expires: now.Add(tokenLifetime)}
+func (m *meter) start(share string, rate func(time.Time) float64, now time.Time) *charge {
+	entry := &charge{rate: rate, share: share, accrued: now, expires: now.Add(tokenLifetime)}
 	m.charges[entry] = struct{}{}
 	return entry
 }
@@ -144,6 +160,9 @@ func (m *meter) renew(entry *charge, now time.Time) {
 	}
 	if _, live := m.charges[entry]; !live {
 		entry.accrued = now
+		// accrue already moved this charge's spent seconds into shareSpent;
+		// the resumed charge starts a fresh share contribution.
+		entry.spent = 0
 		m.charges[entry] = struct{}{}
 	}
 	entry.expires = now.Add(tokenLifetime)
@@ -159,6 +178,7 @@ func (m *meter) stop(entry *charge, now time.Time) {
 func (m *meter) accrue(now time.Time) bool {
 	if month := monthOf(now); month != m.month {
 		m.month, m.used, m.loadFailed = month, 0, nil
+		m.shareSpent = map[string]float64{}
 		m.exhausted = m.used >= m.budget
 		local := now.In(beijing)
 		start := time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, beijing)
@@ -175,10 +195,15 @@ func (m *meter) accrue(now time.Time) bool {
 			until = end
 		}
 		if until.After(entry.accrued) {
-			m.used += until.Sub(entry.accrued).Seconds() * entry.rate(entry.accrued)
+			delta := until.Sub(entry.accrued).Seconds() * entry.rate(entry.accrued)
+			m.used += delta
+			entry.spent += delta
 			entry.accrued = until
 		}
 		if !entry.accrued.Before(end) {
+			if entry.share != "" {
+				m.shareSpent[entry.share] += entry.spent
+			}
 			delete(m.charges, entry)
 		}
 	}
@@ -187,6 +212,34 @@ func (m *meter) accrue(now time.Time) bool {
 	}
 	m.exhausted = true
 	return true
+}
+
+// shareUsageLocked reports the standard seconds a share generation spent.
+// Charges that already ended are kept in shareSpent so a Viewer leaving early
+// does not lower the Host's total.
+func (m *meter) shareUsageLocked(share string) float64 {
+	if share == "" {
+		return 0
+	}
+	total := m.shareSpent[share]
+	for entry := range m.charges {
+		if entry.share == share {
+			total += entry.spent
+		}
+	}
+	return total
+}
+
+// snapshotLocked reports the month and one share's usage. Callers accrue first.
+func (m *meter) snapshotLocked(share string) Snapshot {
+	return Snapshot{
+		Month:         m.month,
+		UsedSeconds:   m.used,
+		BudgetSeconds: m.budget,
+		ShareSeconds:  m.shareUsageLocked(share),
+		Exhausted:     m.exhausted,
+		Unavailable:   m.loadFailed != nil,
+	}
 }
 
 // save writes the month atomically. A failed write leaves the previous record.

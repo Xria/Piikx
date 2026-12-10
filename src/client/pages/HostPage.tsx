@@ -40,6 +40,16 @@ import { useHostPreviewPlayback } from "../components/living/use-host-preview-pl
 import { useHostDebugScreenshot } from "../media/use-host-debug-screenshot";
 import { useHostViewerReports } from "../lib/use-host-viewer-reports";
 import { readRoomPreferences, saveRoomPreferences } from "../lib/room-preferences";
+import {
+  budgetStandardMinutes,
+  formatMinutes,
+  formatUsageMonth,
+  formatUsageReset,
+  remainingStandardMinutes,
+  shareStandardMinutes,
+  usedStandardMinutes,
+} from "../lib/agora-usage";
+import { locales } from "../locales";
 import type { VideoFit } from "../media/video-geometry";
 import type { RoomInteractionSession } from "../lib/room-interactions";
 import type { RoomVoiceSession } from "../room-voice/session";
@@ -436,6 +446,14 @@ export function HostPage({
   const hostRelayRef = useRef(hostRelay);
   const [agoraQuotaExhausted, setAgoraQuotaExhausted] = useState(false);
   const agoraQuotaExhaustedRef = useRef(false);
+  const [agoraUsage, setAgoraUsage] = useState<Extract<ServerMessage, { type: "relay-usage" }> | null>(null);
+  const agoraUsageRef = useRef<Extract<ServerMessage, { type: "relay-usage" }> | null>(null);
+  // The one-time stop summary needs the final snapshot, which arrives after
+  // disposeResources has already torn the share down.
+  const agoraSummaryWantedRef = useRef(false);
+  const agoraSummaryGenerationRef = useRef<string | null>(null);
+  const agoraSummaryShownRef = useRef<string | null>(null);
+  const [agoraSummary, setAgoraSummary] = useState<{ minutes: number; remaining: number } | null>(null);
   const [routePolicyPending, setRoutePolicyPending] = useState(false);
   const directRelayHintTrackerRef = useRef(new DirectRelayHintTracker());
   const [directRelayHint, setDirectRelayHint] = useState(false);
@@ -1256,6 +1274,12 @@ export function HostPage({
     }
     activeGenerationRef.current = null;
     generationRef.current += 1;
+    const relay = routePolicyRef.current.relay;
+    if (relay === "agora-economy" || relay === "agora-realtime" ||
+        (agoraUsageRef.current?.shareSeconds ?? 0) > 0) {
+      agoraSummaryWantedRef.current = true;
+      agoraSummaryGenerationRef.current = shareGenerationRef.current;
+    }
     const currentRoom = roomRef.current;
     if (notifyServer && currentRoom) {
       writePreferredRoom(currentRoom.roomId);
@@ -3122,6 +3146,23 @@ export function HostPage({
       acceptViewerQualityEvidence(message);
       return;
     }
+    if (message.type === "relay-usage") {
+      agoraUsageRef.current = message;
+      setAgoraUsage(message);
+      setAgoraQuotaExhausted(message.exhausted);
+      if (agoraSummaryWantedRef.current && message.shareSeconds > 0) {
+        const generation = agoraSummaryGenerationRef.current;
+        agoraSummaryWantedRef.current = false;
+        if (generation && agoraSummaryShownRef.current !== generation) {
+          agoraSummaryShownRef.current = generation;
+          setAgoraSummary({
+            minutes: shareStandardMinutes(message.shareSeconds),
+            remaining: remainingStandardMinutes(message.usedSeconds, message.budgetSeconds),
+          });
+        }
+      }
+      return;
+    }
     if (message.type === "relay-quota" && message.exhausted) {
       void hostSfuRouteRef.current?.retireAgoraPublication();
       setHostSfuQualityWarning(null);
@@ -3472,6 +3513,9 @@ export function HostPage({
     setNoticeValue(null);
     setCopiedRoomLink(null);
     setAgoraQuotaExhausted(false);
+    setAgoraSummary(null);
+    agoraSummaryWantedRef.current = false;
+    agoraSummaryGenerationRef.current = null;
     setRoutePolicyPending(false);
     directRelayHintTrackerRef.current.reset();
     setDirectRelayHint(false);
@@ -4451,6 +4495,17 @@ export function HostPage({
   // Every SFU picture of an Agora share rides Agora until its quota runs out.
   const agoraPictureRelay = phase === "live" && !agoraQuotaExhausted &&
     (routePolicy.relay === "agora-economy" || routePolicy.relay === "agora-realtime");
+  const agoraTag = locales[copy.lang].tag;
+  const agoraQuota = agoraRelayAvailable ? agoraUsage : null;
+  const agoraQuotaBlocked = agoraQuota !== null && (agoraQuota.exhausted || agoraQuota.unavailable === true);
+  const agoraQuotaBudget = agoraQuota ? budgetStandardMinutes(agoraQuota.budgetSeconds) : 0;
+  const agoraQuotaUsed = agoraQuota ? usedStandardMinutes(agoraQuota.usedSeconds) : 0;
+  const agoraQuotaRemaining = agoraQuota
+    ? remainingStandardMinutes(agoraQuota.usedSeconds, agoraQuota.budgetSeconds) : 0;
+  const agoraQuotaMonth = agoraQuota ? formatUsageMonth(agoraQuota.month, agoraTag) : "";
+  const agoraQuotaRecovery = agoraQuota
+    ? formatUsageReset(agoraQuota.month, agoraTag) : "";
+  const agoraShareMinutes = agoraQuota ? shareStandardMinutes(agoraQuota.shareSeconds) : 0;
   const viewerOverviewEntries: ViewerOverviewEntry[] = couchEntries.map(
     (entry) => {
       const detail = viewerDetails.get(entry.key);
@@ -4805,8 +4860,18 @@ export function HostPage({
             ) : null}
           />
           <div className="lr-stage-notices" role="status" aria-live="polite">
-            {agoraQuotaExhausted && <Pill icon="alert" tone="warn" comic="warning"
-              label={t("host.relay.quotaExhausted")} onDismiss={() => setAgoraQuotaExhausted(false)} />}
+            {agoraSummary && <Pill icon="check" tone="off" comic="share-ended"
+              label={t("host.relay.quota.summary", { minutes: formatMinutes(agoraSummary.minutes) })}
+              detail={t("host.relay.quota.summaryDetail", { remaining: formatMinutes(agoraSummary.remaining) })}
+              onDismiss={() => setAgoraSummary(null)} />}
+            {agoraQuotaExhausted && phase === "live" && <Pill icon="alert" tone="warn" comic="warning"
+              label={agoraQuota
+                ? t("host.relay.quota.exhausted", { budget: formatMinutes(agoraQuotaBudget) })
+                : t("host.relay.quotaExhausted")}
+              detail={agoraQuota
+                ? t("host.relay.quota.exhaustedDetail", { recovery: agoraQuotaRecovery })
+                : undefined}
+              onDismiss={() => setAgoraQuotaExhausted(false)} />}
             {directRelayHint && canSwitchRelayLive && !routePolicy.sfuOnly ? (
               <Pill
                 icon="alert"
@@ -4985,16 +5050,48 @@ export function HostPage({
                 <span className="lr-door-glyph"><Glyph name="server" size={19} /><Cap k="host.relay" /></span>
                 <div className="lr-row-group" role="group" aria-label={t("host.relay")} aria-describedby="host-relay-note">
                   {([
-                    ["server", "server"],
                     ["agora-economy", "clock"],
                     ["agora-realtime", "signal"],
+                    ["server", "server"],
                   ] as const).map(([relay, icon]) => <Chip key={relay} name="hostRelay" value={relay}
                     selected={(phase === "live" ? routePolicy.relay ?? "server" : hostRelay) === relay}
-                    disabled={phase === "starting" || phase === "live"}
-                    title={t(`host.relay.${relay}`)} onClick={() => changeHostRelay(relay)}>
+                    disabled={phase === "starting" || phase === "live" || (relay !== "server" && agoraQuotaBlocked)}
+                    title={relay !== "server" && agoraQuotaBlocked
+                      ? `${t(`host.relay.${relay}`)}\n${t(agoraQuota?.unavailable
+                          ? "host.relay.quota.unavailable"
+                          : "host.relay.quota.exhausted", { budget: formatMinutes(agoraQuotaBudget) })}`
+                      : t(`host.relay.${relay}`)} onClick={() => changeHostRelay(relay)}>
                     <Glyph name={icon} size={18} /><Cap k={`host.relay.${relay}`} />
                   </Chip>)}
                 </div>
+                {agoraQuota && <div className={`lr-agora-quota${agoraQuotaBlocked ? " is-warn" : ""}`}>
+                  <small>{agoraQuota.unavailable
+                    ? t("host.relay.quota.unavailable")
+                    : agoraQuota.exhausted
+                      ? t("host.relay.quota.exhausted", { budget: formatMinutes(agoraQuotaBudget) })
+                      : t("host.relay.quota.line", {
+                          used: formatMinutes(agoraQuotaUsed),
+                          budget: formatMinutes(agoraQuotaBudget),
+                          remaining: formatMinutes(agoraQuotaRemaining),
+                        })}</small>
+                  <Tooltip kind="hint-help" toggleOnClick place="below" align="start"
+                    text={t("host.relay.quota.help", {
+                      month: agoraQuotaMonth,
+                      recovery: agoraQuotaRecovery,
+                      economy: "4.57",
+                      realtime: "9",
+                    })}>
+                    <button type="button" className="lr-btn is-dense is-quiet"
+                      aria-label={t("host.relay.quota.helpLabel")}>
+                      <Glyph name="help" size={15} />
+                    </button>
+                  </Tooltip>
+                </div>}
+                {agoraPictureRelay && agoraQuota && <small className="lr-agora-quota-session">
+                  {agoraShareMinutes > 0
+                    ? t("host.relay.quota.session", { minutes: formatMinutes(agoraShareMinutes) })
+                    : t("host.relay.quota.sessionEmpty")}
+                </small>}
                 <small id="host-relay-note" className="muted">{t("host.relay.hint")}</small>
               </div>}
             </>}
