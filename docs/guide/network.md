@@ -23,14 +23,16 @@ Web pages and chat use a separate connection from picture and sound:
 
 For regular use, choose an option that fits your group:
 
-- **You have a Piik site:** ask its operator to confirm that picture and sound forwarding is enabled. The Host turns off **Privacy mode** on that site, starts sharing, and sends the new room invitation. Piik can try forwarding through the site if a direct connection fails. [Site setup](../operations/self-hosting.md#optional-media-fallback) · [Use the App with an existing site](./getting-started.md#use-app-with-an-existing-site)
+- **You have a Piik site:** ask its operator to confirm that picture and sound forwarding is enabled or Agora relay is configured. The Host turns off **Privacy mode** on that site, starts sharing, and sends the new room invitation. Piik relays through the site or Agora if a direct connection fails. [Relay and privacy mode](./sharing.md#relay-and-privacy-mode) · [Site setup](../operations/self-hosting.md#optional-media-fallback) · [Use the App with an existing site](./getting-started.md#use-app-with-an-existing-site)
 - **No usable forwarding site, and direct media still will not connect:** a [virtual LAN](#optional-a-virtual-lan) offers another path. Everyone joins the same virtual network, then uses the App's **Local room**.
 
 <details>
 <summary>For site administrators · Media forwarding</summary>
 
-**Media requires UDP.** `demo.piik.tv` and App **Public invite** use P2P-only media.
-SFU forwarding requires a site with that feature enabled and a reachable UDP endpoint.
+**Media requires UDP.** The upstream online site `demo.piik.tv` and App **Public invite** use P2P-only media.
+SFU forwarding requires a site with that feature enabled and a reachable UDP endpoint. Agora relay
+also needs the Agora App ID and certificate in the deployment environment, with the SFU enabled.
+[Agora picture relay](../standards/configuration.md#agora-picture-relay)
 
 </details>
 
@@ -76,10 +78,11 @@ Only change the parts you manage.
 <details>
 <summary>STUN discovery and settings</summary>
 
-STUN discovers the addresses devices can use to connect. App Public invite tries
-several services; if discovery fails, replace the built-in addresses with
+STUN discovers the addresses devices can use to connect. App Public invite uses
+STUN services from Cloudflare, Xiaomi and Bilibili by default; if discovery fails, set
 [`PIIK_STUN_URLS`](../standards/configuration.md#piik-app-configuration) before
-starting Public invite. Site operators should check that `STUN_URLS` points to
+starting App to replace the whole list (up to six `stun:` URLs). An approved site supplies
+its own STUN configuration. Site operators should check that `STUN_URLS` points to
 reachable UDP services; an HTTP reverse proxy does not forward STUN.
 
 Choose trusted services: they receive participants' public IP addresses. The

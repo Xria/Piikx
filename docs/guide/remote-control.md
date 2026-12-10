@@ -19,6 +19,8 @@ Use an up-to-date App and room site, and refresh the viewing page after updating
 Viewers need HTTPS or a localhost page for the encrypted input connection.
 Ordinary LAN HTTP can play video but cannot offer remote control. Browser and
 camera capture cannot receive remote input.
+Viewers watching through Agora relay cannot use remote control; the Host can switch
+to the server relay or let that Viewer connect directly. [Relay and privacy mode](./sharing.md#relay-and-privacy-mode)
 
 ## Play together
 

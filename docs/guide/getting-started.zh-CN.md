@@ -25,7 +25,8 @@
 
 ## 用浏览器分享屏幕
 
-1. 用浏览器打开 [demo.piik.tv](https://demo.piik.tv)。无需注册或下载就能分享。
+1. 用浏览器打开你们使用的 Piik 站点。没有站点时，可以打开上游项目的在线版 [demo.piik.tv](https://demo.piik.tv)，
+   无需注册或下载就能分享；它运行的是上游 Piik，没有 Piikx 新增的功能。
 2. 点击 **开始分享**。选择 **浏览器** 可以分享屏幕、窗口或标签页，选择 **摄像头** 可以分享镜头画面。选好要分享的画面，如果选择器提供音频选项，可按需开启。
 3. 预览出现画面后，在 **准入方式** 里点 **复制**，把邀请链接发给朋友。朋友在旁边时，可以点链接旁的 **二维码** 让对方扫码。
 4. 朋友观看时，保持分享标签页打开。结束时点击 **停止分享**。
@@ -40,12 +41,11 @@
 
 ## 用 Piik App 分享
 
-使用 iPhone 或 iPad 时，请在 [Safari 中使用在线版](#用浏览器分享屏幕)。
+使用 iPhone 或 iPad 时，请[在 Safari 中用浏览器分享](#用浏览器分享屏幕)。
 
-1. 从 [GitHub Releases](https://github.com/TNTcraftHIM/Piik/releases) 或
-   [AtomGit 镜像](https://atomgit.com/TNTcraftHIM/Piik/releases)下载以 **`piik-app`** 开头、
-   对应平台的程序包。安卓手机或平板直接安装 APK。
-   桌面端完整解压并保留目录结构。
+1. 从 [Piikx Releases](https://github.com/Xria/Piikx/releases) 下载 Windows x64 的 `piik-app-windows-amd64.zip`，
+   完整解压并保留目录结构。其他平台请从[上游 Piik 的 Releases](https://github.com/TNTcraftHIM/Piik/releases)
+   下载以 **`piik-app`** 开头、对应平台的程序包，安卓手机或平板直接安装 APK；这些程序包不含 Piikx 新增的功能。
 2. Windows 打开 `piik-app.exe`，macOS 打开 `Piik App.app`，Linux 运行 `./piik-app`。
    安卓手机或平板安装后打开 Piik。启动页会在系统浏览器里打开。
 3. 邀请不在同一局域网的朋友时，选择 **公网邀请**，再点击 **进入 Piik**。
@@ -61,6 +61,8 @@ macOS 首次打开被拦截时，按 [Mac 打开说明](./troubleshooting.zh-CN.
 
 <details>
 <summary>该下载哪个程序包？</summary>
+
+Piikx 只发布 Windows x64 的 `piik-app-windows-amd64.zip`。其他平台使用上游 Piik 的程序包：
 
 | 文件名包含 | 适用平台 |
 | --- | --- |
@@ -100,7 +102,7 @@ App 终端也保留 **App 启动页** 地址。更换本地房间／公网邀请
 ### 通过已有站点使用 App
 
 1. 保持 Piik App 运行，在浏览器打开 Piik 站点。如果站点要求口令，先输入口令；
-   项目提供的[在线版](https://demo.piik.tv)无需站点口令。App 启动页无需选择房间模式。
+   上游的[在线版](https://demo.piik.tv)无需站点口令。App 启动页无需选择房间模式。
 2. 点击站点顶部的 **App**。浏览器询问本地网络权限时，请允许访问。
    找到 App 后，点击 **打开 App 页面**。
 3. 在本机确认页核对站点网址，点击 **允许使用**。
@@ -118,6 +120,10 @@ App 终端也保留 **App 启动页** 地址。更换本地房间／公网邀请
 App 与站点需要使用同一大版本，**2.x 与 1.x 不能混用**。
 替换 App 或更新已有站点时，按[升级步骤](../../cmd/piik-app/README.zh-CN.md#升级)操作。
 
+网页帮助菜单、App 页面和网页顶栏的 **App** 弹层都会显示版本号和提交号，例如 `v2.9.0.161 (0bf6305)`，第四段数字越大越新。
+站点更新后，已打开的网页会在顶栏提示 **有新版本**，点 **刷新页面** 即可载入；页面不会自己刷新，正在分享时可以等结束后再刷新。
+Piik App 和站点不检查上游版本，也不访问上游官网。
+
 ## 使用已有站点分享
 
 使用朋友或管理员提供的 HTTPS Piik 站点。自行搭建时，按[自部署指南](../operations/self-hosting.zh-CN.md)操作。
@@ -134,7 +140,8 @@ App 与站点需要使用同一大版本，**2.x 与 1.x 不能混用**。
 
 想在同一站点使用 App 采集，可按[通过已有站点使用 App](#通过已有站点使用-app)的步骤操作。
 站点负责房间与邀请，App 提供原生采集。
-如果站点能为无法直连的观众转发画面，房主可在开始分享前关闭 **隐私模式** 来允许转发。
+如果站点能为无法直连的观众转发画面（服务器转发或声网转发），房主可在开始分享前关闭 **隐私模式** 来允许转发。
+[转发与隐私模式](./sharing.zh-CN.md#转发与隐私模式)
 
 ## 接下来可以做什么
 

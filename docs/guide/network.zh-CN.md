@@ -22,14 +22,15 @@
 
 需要长期使用时，可以选择以下方案：
 
-- **有可用的 Piik 站点：** 请管理员确认站点已开启画面和声音转发。房主在该站点关闭 **隐私模式** 后开始分享，再把新房间的邀请发给观众。直连失败时，Piik 会尝试通过站点转发。[管理员设置](../operations/self-hosting.zh-CN.md#可选启用媒体兜底) · [用 App 在已有站点分享](./getting-started.zh-CN.md#通过已有站点使用-app)
+- **有可用的 Piik 站点：** 请管理员确认站点已开启画面和声音转发，或已配置声网转发。房主在该站点关闭 **隐私模式** 后开始分享，再把新房间的邀请发给观众。直连失败时，Piik 会改走站点转发或声网。[转发与隐私模式](./sharing.zh-CN.md#转发与隐私模式) · [管理员设置](../operations/self-hosting.zh-CN.md#可选启用媒体兜底) · [用 App 在已有站点分享](./getting-started.zh-CN.md#通过已有站点使用-app)
 - **没有可用的转发站点，直连仍然失败：** 可尝试[虚拟局域网](#可选虚拟局域网)。朋友们加入同一个虚拟网络，再通过 App 的 **本地房间** 分享。
 
 <details>
 <summary>站点管理员可选读 · 转发画面和声音</summary>
 
-**媒体需要 UDP。** `demo.piik.tv` 和 App 的 **公网邀请** 使用纯 P2P。
-服务器转发需要站点启用 SFU，并且 UDP 端点可达。
+**媒体需要 UDP。** 上游在线版 `demo.piik.tv` 和 App 的 **公网邀请** 使用纯 P2P。
+服务器转发需要站点启用 SFU，并且 UDP 端点可达。声网转发还需要在部署环境中配置声网的 App ID 和证书，
+并同时启用 SFU。[声网转发配置](../standards/configuration.md#agora-picture-relay)
 
 </details>
 
@@ -72,8 +73,9 @@ Vivaldi 在 **设置 → 隐私和安全 → WebRTC IP 处理** 中提供 **广�
 <details>
 <summary>STUN：地址发现与服务配置</summary>
 
-STUN 用于发现设备可连接的地址。App 公网邀请会尝试多个服务；地址发现失败时，
-在启动公网邀请前设置 [`PIIK_STUN_URLS`](../standards/configuration.md#piik-app-configuration)，替换内置地址。
+STUN 用于发现设备可连接的地址。App 公网邀请默认使用 Cloudflare、小米和哔哩哔哩的 STUN 服务；地址发现失败时，
+在启动 App 前设置 [`PIIK_STUN_URLS`](../standards/configuration.md#piik-app-configuration)，替换整组地址（最多 6 个 `stun:` 地址）。
+连接已授权站点时，使用站点自己的 STUN 配置。
 自部署管理员应检查 `STUN_URLS` 是否指向可达的 UDP 服务；HTTP 反向代理不能转发 STUN。
 
 STUN 服务会接收到参与者的公网 IP，请选择信任的服务。

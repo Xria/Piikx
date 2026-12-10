@@ -10,6 +10,10 @@ with the language, page/control, current text, proposed text and reason. Include
 a screenshot or steps to reach it; remove private invitations, passwords and
 personal content. You can send a suggestion without setting up development tools.
 
+Piikx uses upstream Piik's interface text, so send translation suggestions to the upstream
+project. Raise wording for Piikx-only features, such as Agora relay or the total upload limit,
+in [Piikx issues](https://github.com/Xria/Piikx/issues).
+
 The 2.x interface includes English, Simplified Chinese and a visual-only mode. Traditional Chinese, Japanese and Korean have partial translations. Missing translations appear in English.
 
 ## Make your first correction

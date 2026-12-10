@@ -18,6 +18,10 @@ To let a friend control your computer, share a window or screen from the desktop
 
 Your own reactions appear above you; reactions sent to a friend fly towards them.
 
+Select the dot beside your nickname to pick one of ten **Character color** options for your figure
+on the sofa. The sofa, chat, voice list and on-screen chat all use it, and this browser remembers
+the choice for the site.
+
 <details>
 <summary>Keep chat above a game</summary>
 

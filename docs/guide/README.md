@@ -28,9 +28,9 @@ Try searching for “can’t join”, “no sound”, or “remote control”.
 - [Join a friend's room](./getting-started.md#join-a-friends-room)<br>
   Use an invitation link or a four-digit room code.
 - [Share your screen in a browser](./getting-started.md#share-your-screen-in-a-browser)<br>
-  Open the online site and send friends an invitation link.
+  Open a Piik site and send friends an invitation link.
 - [Share with Piik App](./getting-started.md#share-with-piik-app)<br>
-  Install Piik App and choose a local or public invitation.
+  Download Piik App for Windows and choose a local or public invitation.
 
 </section>
 
@@ -47,6 +47,7 @@ Try searching for “can’t join”, “no sound”, or “remote control”.
 - [No picture after joining a room](./no-media-route.md)
 - [I can’t join my friend’s room](./troubleshooting.md#i-cant-join-my-friends-room)
 - [The picture is blurry or keeps freezing](./troubleshooting.md#the-picture-is-blurry-or-keeps-freezing)
+- [Agora relay shows no picture or the quota is used up](./troubleshooting.md#agora-relay-shows-no-picture-or-the-quota-is-used-up)
 - [I can see the picture but cannot hear the game](./sound-help.md#i-can-see-the-picture-but-cannot-hear-the-game)
 - [My friends cannot hear me](./sound-help.md#my-friends-cannot-hear-me)
 
@@ -60,6 +61,8 @@ If the problem persists, [report it](./troubleshooting.md#reporting-a-problem).
 ## In the room
 
 - [Sharing and playback](./sharing.md)
+- [Relay and privacy mode](./sharing.md#relay-and-privacy-mode)
+- [One-to-one quality](./sharing.md#one-to-one-quality) · [Total upload limit](./sharing.md#total-upload-limit) · [AV1](./sharing.md#av1)
 - [iPhone and iPad screen sharing](./sharing.md#iphone-and-ipad-screen-sharing)
 - [Room voice](./room-tools.md#room-voice)
 - [Play together](./remote-control.md#play-together)

@@ -25,7 +25,9 @@ If you received only a four-digit room code, ask your friend for their Piik site
 
 ## Share your screen in a browser
 
-1. Open [demo.piik.tv](https://demo.piik.tv) in your browser. You can share without an account or download.
+1. Open the Piik site your group uses. Without one, open the upstream project's online site,
+   [demo.piik.tv](https://demo.piik.tv), to share without an account or download; it runs
+   upstream Piik, without the Piikx additions.
 2. Select **Start sharing**. Choose **Browser** to share a screen, window, or tab, or **Camera** to share your camera. Pick what you want viewers to see and enable audio if the picker offers it.
 3. When your picture appears, select **Copy** under **Admission** and send the invitation to your friends. If a friend is nearby, open the **QR code** beside the link for them to scan.
 4. Keep the sharing tab open while friends watch. Select **Stop sharing** when you’re done.
@@ -42,11 +44,11 @@ For iPhone or iPad, see [screen sharing in Safari](./sharing.md#iphone-and-ipad-
 
 On iPhone or iPad, [use Piik in Safari](#share-your-screen-in-a-browser).
 
-1. Download **Piik App** for your platform from
-   [GitHub Releases](https://github.com/TNTcraftHIM/Piik/releases) or the
-   [AtomGit mirror](https://atomgit.com/TNTcraftHIM/Piik/releases). On Android phones and tablets,
-   install the APK directly. On a computer,
-   extract the whole archive and keep its directory structure intact.
+1. Download the Windows x64 `piik-app-windows-amd64.zip` from
+   [Piikx Releases](https://github.com/Xria/Piikx/releases), then extract the whole archive and
+   keep its directory structure intact. For other platforms, download the **Piik App** package
+   for your platform from [upstream Piik releases](https://github.com/TNTcraftHIM/Piik/releases)
+   and install the APK directly on Android; those packages do not include the Piikx additions.
 2. Open `piik-app.exe` on Windows, `Piik App.app` on macOS, or `./piik-app` on Linux.
    On Android phones and tablets, open Piik after installation. The launcher opens in your system browser.
 3. Choose **Public invite** for friends outside your local network, then select
@@ -62,6 +64,9 @@ If macOS blocks the first launch, follow the [Mac opening steps](./troubleshooti
 
 <details>
 <summary>Which download should I choose?</summary>
+
+Piikx publishes only the Windows x64 `piik-app-windows-amd64.zip`. Other platforms use the
+upstream Piik packages:
 
 | Filename contains | Platform |
 | --- | --- |
@@ -106,7 +111,7 @@ and generates a new public-invitation address.
 ### Use App with an existing site
 
 1. Keep Piik App running and open the Piik site in your browser. Enter its site
-   passphrase if asked; [Piik online](https://demo.piik.tv) needs no site passphrase.
+   passphrase if asked; the upstream [online site](https://demo.piik.tv) needs no site passphrase.
    No room mode needs to be selected in the App launcher.
 2. Click **App** at the top. Allow local-network access if the browser asks.
    When App is found, choose **Open App page**.
@@ -127,6 +132,12 @@ in the App launcher. If video cannot connect, use the [network guide](./network.
 App and site must use the same major version; **2.x and 1.x cannot be used together**.
 To replace App or update a group's site, follow the [upgrade steps](../../cmd/piik-app/README.md#upgrading).
 
+The web Help menu, the App pages and the header's **App** panel show the version and commit,
+for example `v2.9.0.161 (0bf6305)`; a larger fourth number is newer. After the site updates,
+open pages show **New version** in the header; select **Refresh page** to load it. Pages never
+refresh on their own, so you can finish a share first. Piik App and the site do not check
+upstream releases or contact the upstream website.
+
 ## Share from an existing site
 
 Use an HTTPS Piik site provided by your group or administrator.
@@ -146,8 +157,9 @@ Invitation links grant access to that room; share them with the people you want 
 
 To use App capture on that same site, follow [Use App with an existing site](#use-app-with-an-existing-site).
 The site manages rooms and invitations; the App supplies native capture.
-If the site can relay video for viewers who cannot connect directly, turn off **Privacy mode** before
-sharing to allow that option.
+If the site can relay video for viewers who cannot connect directly (server relay or Agora relay),
+turn off **Privacy mode** before sharing to allow that option.
+[Relay and privacy mode](./sharing.md#relay-and-privacy-mode)
 
 ## Next steps
 

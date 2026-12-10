@@ -18,6 +18,7 @@ Share a game, a window, or your whole screen with friends. You can choose whethe
 
 3. If you chose **Browser**, enable audio if offered and confirm in the browser chooser. For an App window or screen, set **Application sound** or **System sound** if available, then select **Start sharing** at the bottom of Piik's picker.
    When sharing a window or screen with the Windows App, turn off **Show mouse pointer** in the picker if you want to hide it from viewers.
+   Before you start, the picker can also set **Picture output** and **Encoder preference**; see [one-to-one quality](#one-to-one-quality) and [encoder and adaptation preferences](#encoder-and-adaptation-preferences).
 4. Check your preview and keep the room page open while you share. If you want friends to hear you too, see [how to include your microphone](#include-your-microphone).
 
 For a missing chooser or a share that will not start, see [starting a share](./troubleshooting.md#starting-a-share). If friends see the picture but hear no game sound, see [picture but no source sound](./troubleshooting.md#picture-but-no-source-sound).
@@ -87,11 +88,46 @@ In P2P-only rooms with a limit of **1**, keep the first Viewer's relay limit
 above zero so others can connect through them. If that Viewer disables relaying,
 raise the room limit or their personal limit to make another path available.
 
+## Relay and privacy mode
+
+When the site can relay media, the Host decides under **Sharing settings → Connection settings**
+whether the picture may pass through a relay:
+
+- **Privacy mode:** sends the picture over direct device-to-device (P2P) connections only;
+  Viewers who cannot connect directly cannot watch. Turn it off before sharing to allow a relay.
+  P2P-only sites, and the App's local rooms and public invitations, always keep it on.
+- **Force Relay:** Viewers skip P2P and watch through the selected relay. It is off each time
+  the page opens and cannot be combined with privacy mode.
+- **Relay method:** shown when the site has Agora enabled, with **Agora economy**,
+  **Agora low latency** and **Server relay**. Without a saved choice it starts at
+  **Agora economy**; after that your choice is kept. It cannot change once sharing starts.
+
+| Relay method | What to expect |
+| --- | --- |
+| Agora economy | Relays through Agora with higher latency and lower quota use. |
+| Agora low latency | Relays through Agora with lower latency and higher quota use. |
+| Server relay | The site's server relays the picture and uses its bandwidth. |
+
+Below the relay method, the Host sees this month's Agora minutes used, the budget and what
+is left; the help icon explains how usage is counted. While sharing through Agora, the
+current broadcast's usage is shown too, with one summary after sharing stops. The site
+estimates usage for reference; the Agora console is authoritative.
+When the monthly quota runs out, both Agora options are disabled and a share using Agora
+switches to P2P. If the site cannot read its usage record, Agora relay is disabled for the
+month as well.
+
+Viewers watching through Agora cannot use remote control. For remote control, use the
+server relay or let that Viewer connect directly.
+
+When a one-to-one direct connection stays below the quality cap, the Host sees
+**Direct bandwidth is limited**; select **Switch to relay** to move to the selected relay
+without stopping the share.
+
 ## Picture and sound settings
 
 1. Below the picture, open **Sharing settings → Picture**.
 2. Choose a preset. Use **Fine-tune picture** only when you need a specific
-   resolution, frame rate, bitrate, picture preference or codec.
+   resolution, frame rate, bitrate, total upload limit, adaptation preference or codec.
 3. Open **Sound** to choose the source audio and its output quality.
 
 ![The Picture tab shows the Light, HD and High FPS presets, with HD selected.](../assets/guide/sharing-settings.en.png#gh-light-mode-only)
@@ -100,6 +136,7 @@ raise the room limit or their personal limit to make another path available.
 | Setting | What to expect |
 | --- | --- |
 | Resolution | A ceiling. Portrait and ultrawide sources keep their proportions. |
+| Bitrate | The cap is 12 Mbps for 1080p30 and 20 Mbps for 1080p60; custom values range from 2 to 50 Mbps. |
 | Slider or custom value | Sliders cover common values. Type within the field's allowed range for other values; **Use common range** returns to a nearby slider value. |
 | Picture and sound quality | Both still adapt to the source, device and available bandwidth. |
 
@@ -109,6 +146,67 @@ See [picture troubleshooting](./troubleshooting.md#the-picture-is-blurry-or-keep
 
 Applied settings are remembered for the current site. Opening Piik through an
 updated App also keeps sharing-quality settings when a public-invite address changes.
+
+### Total upload limit
+
+With several viewers, every outgoing picture uses part of the Host's upload. Under
+**Fine-tune picture → Total upload limit**, select **Set limit** and enter 0.1–240 Mbps,
+ideally 15–20% below your measured upload speed. It defaults to **Unlimited**, can change
+before or during sharing, and is remembered for the current site.
+
+Piik first reserves bandwidth for shared sound and room voice, then splits the rest evenly
+across the current outgoing pictures; the line below the setting shows how many there are and
+each one's cap. P2P, the server relay, Agora and App native capture all follow the limit; the
+local preview does not count. Your per-picture bitrate setting stays the same, so each picture
+recovers when fewer people watch or you select **Remove limit**. If the App is too old for
+the limit, a note below the setting asks you to update it.
+
+### One-to-one quality
+
+Use this with a single viewer, or when viewers should always get the original size.
+
+1. Share with the Windows App's **Apps / Windows** or **Screens**. Before you start, change
+   **Picture output** in the picker from **Layered** to **One-to-one quality**.
+2. Start sharing. The App encodes only the original size and lowers the bitrate, rather than
+   switching to a half-size picture, when bandwidth is short.
+
+A slower viewer gets a second original-size encode that follows their own connection, for at
+most two encodes in total. The choice stays for the whole share, including source and preset
+changes.
+
+### Encoder and adaptation preferences
+
+- **Adaptation preference** (in **Fine-tune picture**): what to keep when bandwidth or
+  performance runs short. **Clarity** keeps resolution, **Fluency** keeps frame rate and
+  **Balanced** weighs both.
+- **Encoder preference** (in the Windows App picker, before you start): **Prefer speed** uses
+  the ordinary encoder settings; **Prefer quality** asks the GPU encoder for higher-quality
+  settings, which uses more GPU, and some drivers ignore the request. The choice stays for the
+  whole share.
+
+The Windows App's native H264 uses the High profile and falls back to Constrained Baseline
+when the encoder does not accept it; Browser senders also prefer High.
+
+### AV1
+
+Choose **AV1** under **Fine-tune picture → Video codec**. It behaves differently for browser
+and App capture; hover over **AV1** before sharing to see which applies.
+
+- **Browser capture:** direct viewers whose browsers decode AV1 receive AV1; other viewers, App
+  viewers, viewer relays and the server relay keep H264 or VP8. **Auto** enables AV1 only after
+  the Host's hardware AV1 encoder proves it can sustain the target frame rate. Chrome on Windows
+  turns off hardware AV1 encoding by default, so choosing AV1 there uses software encoding and
+  noticeably more CPU.
+- **App capture:** with a GPU AV1 encoder (NVIDIA RTX 40 series or newer, or the system encoder on
+  Intel and AMD) and a site relay that supports AV1, the App sends only AV1, with no compatibility
+  picture. Without either, it uses **Auto** and tells you which one is missing when sharing starts.
+  **Auto** never chooses AV1.
+
+A viewer who cannot decode AV1 sees "This browser can't decode AV1 video", their status light on
+the Host's sofa turns red, and the Host gets one notice the first time it happens during a share.
+To let them watch, stop sharing, set the codec to **Auto** or H264 and share again.
+Agora relay does not carry AV1: viewers watching through Agora receive H264 re-encoded by the
+Host's page.
 
 ### Include your microphone
 

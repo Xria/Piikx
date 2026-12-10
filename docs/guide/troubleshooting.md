@@ -12,6 +12,7 @@ English · [简体中文](./troubleshooting.zh-CN.md) · [Documentation](./READM
 - [I joined the room but see “No media route available”](./no-media-route.md)
 - [I see the picture but cannot hear the game or my friend](./sound-help.md)
 - [The picture is blurry or keeps freezing](#the-picture-is-blurry-or-keeps-freezing)
+- [No picture through Agora relay, or the Agora quota is used up](#agora-relay-shows-no-picture-or-the-quota-is-used-up)
 - [I selected a source but sharing didn’t start](#sharing-does-not-start-after-source-selection)
 
 
@@ -60,7 +61,8 @@ If macOS reports malware, says the App will damage your computer, or moves it
 to Trash automatically, [report the exact alert and download link](#reporting-a-problem).
 Do not use the quarantine command below for those alerts.
 
-1. Download the matching Mac ZIP from the project's Releases and compare its
+1. Download the matching Mac ZIP from [upstream Piik releases](https://github.com/TNTcraftHIM/Piik/releases)
+   (Piikx does not publish a Mac build) and compare its
    SHA-256 with the checksum published for that release. In Terminal, run
    `shasum -a256 ~/Downloads/piik-app-darwin-arm64.zip` (use `darwin-amd64` on Intel).
    If it differs, download again rather than bypassing the warning.
@@ -103,11 +105,11 @@ for the requirements. You do not need to open an inbound port on your router.
 
 </details>
 
-**To continue without a public invite:** keep App running, open
-[Piik online](https://demo.piik.tv) or another reachable site, and
+**To continue without a public invite:** keep App running, open your group's
+Piik site or the upstream [online site](https://demo.piik.tv), and
 [authorize App capture](./getting-started.md#use-app-with-an-existing-site).
-Send the new site's room invitation. Piik online needs no site passphrase and
-uses P2P media; for server media forwarding, choose an SFU-enabled site.
+Send the new site's room invitation. The upstream online site needs no site passphrase and
+uses P2P media; for a relay, choose a site with server relay or Agora relay enabled.
 If the page opens but video does not connect, follow
 [media connection troubleshooting](#when-video-will-not-connect).
 If the unavailable address is a self-hosted site rather than the App's
@@ -334,7 +336,7 @@ with the codec comparison. If both codecs fail, also check
 
 ## Picture and playback
 
-[No connection](#when-video-will-not-connect) · [Blur / stutter](#the-picture-is-blurry-or-keeps-freezing) ·
+[No connection](#when-video-will-not-connect) · [Blur / stutter](#the-picture-is-blurry-or-keeps-freezing) · [Agora relay](#agora-relay-shows-no-picture-or-the-quota-is-used-up) ·
 [Black game capture](#game-capture-is-black-or-sharing-stops) · [Washed-out HDR](#hdr-picture-looks-too-bright-or-washed-out) ·
 [Capture border](#yellow-capture-border-on-windows) · [Fullscreen / sleep](#fullscreen-or-playback-after-sleep)
 
@@ -367,6 +369,12 @@ video", and the first AV1 rejection in a share also shows a one-time notice.
 1. When playback stalls, watch the Host preview at the same time. If it freezes too, check that the source is updating and whether the game is saturating the CPU or GPU. Try lowering resolution or frame rate in **Sharing settings → Picture**, one at a time.
 2. If the preview stays smooth, ask another Viewer whether they see the pauses. If only your picture stalls periodically, try **Increase playback buffering** where available. Compare the same movement. Restore the previous setting if stalls persist or the extra delay affects controls, then compare another browser or hotspot.
 3. If everyone sees the pauses, ask the Host to share an ordinary window. If that window plays smoothly, use the Windows encoding checks below when returning to the game.
+4. If the picture softens only as more people watch, check whether the Host set a **Total upload limit**:
+   it is split across the outgoing pictures, so each gets less as viewers join. Check the per-picture cap under
+   **Sharing settings → Picture → Fine-tune picture**, then raise it or select **Remove limit**. [Total upload limit](./sharing.md#total-upload-limit)
+5. With a single viewer, if the Host sees **Direct bandwidth is limited**, select **Switch to relay**.
+   **Agora economy** adds latency; for lower latency, the Host can choose **Agora low latency** before the next
+   share. [Relay and privacy mode](./sharing.md#relay-and-privacy-mode)
 
 <details>
 <summary>Windows Hosts · Check which video codec is in use</summary>
@@ -376,6 +384,23 @@ If all Viewers are affected, check **Connection details → Video codec** on the
 </details>
 
 If sharing ended, read the reason below the TV. [Export reports before refreshing](#reporting-a-problem) from the Host, affected Viewer and any App handling capture.
+
+### Agora relay shows no picture or the quota is used up
+
+- **A Viewer keeps showing "Connecting to Agora relay".** Wait a moment, then refresh if no picture
+  appears. The Host can switch to **Server relay** or turn off **Force Relay** and try again. If
+  Windows App native capture through Agora leaves Viewers without a picture, compare Browser capture.
+- **"This month's Agora quota is used up".** Both Agora options are disabled and a share using Agora has
+  switched to P2P. Viewers who cannot connect directly can use the server relay; the quota is counted
+  again next month.
+- **"The usage record is unreadable, so Agora relay is off this month".** The site cannot read its Agora
+  usage record. Ask the site administrator to check the file and volume behind `AGORA_USAGE_PATH`.
+  [Agora picture relay](../standards/configuration.md#agora-picture-relay)
+- **Remote control is unavailable through Agora.** Use the server relay or a direct connection when a
+  Viewer needs remote control.
+
+If there is still no picture, [collect Host, Viewer and App reports from the same attempt](#reporting-a-problem)
+and note the relay method.
 
 ### Game capture is black or sharing stops
 
@@ -518,28 +543,34 @@ Viewers only need their browser. Driver checks and installation belong on the Ho
 
 ## Reporting a problem
 
-To [report a problem on GitHub](https://github.com/TNTcraftHIM/Piik/issues), include your device, what you clicked and what appeared. Logs are optional. If sharing failed, the Host can click the error icon below the TV to copy its message.
+To [report a Piikx problem on GitHub](https://github.com/Xria/Piikx/issues), include your device, what you clicked and what appeared. Logs are optional. If sharing failed, the Host can click the error icon below the TV to copy its message.
 
 <details>
 <summary>When a report is needed · Collect diagnostics</summary>
 
-Include the Piik version, OS/browser, time, expected result and reproduction steps.
-For capture problems, add the source type, codec, GPU/driver and whether another
-source or VP8 works. For network problems, add the network type.
+Include the Piik version (shown in the **Help** menu), OS/browser, time, expected result and
+reproduction steps. For capture problems, add the source type, codec, GPU/driver and whether
+another source or VP8 works. For network problems, add the network type and relay method.
 
-Enable diagnostics before reproducing once, then export before refreshing:
+Enable diagnostics before reproducing once, then export or upload before refreshing:
 
 - **Web:** select **Help → Debug**, confirm the reload and reproduce the problem. Then select **Help → Web report** to download it. A sharing failure's error icon below
   the TV also provides a copyable summary; it contains the Web version, message
   and code, without invitation links or source names.
+- **Upload to the site:** where the site supports it, the header shows **Upload diagnostics**,
+  which sends this session's browser record to the site even without Debug and shows the saved
+  file name. With Debug on, sharing and viewing pages also send new logs every five minutes, and
+  the Host can select **Collect Viewer reports** so every online Viewer uploads one.
+- **Picture comparison:** with Debug on, the Host can use **Capture debug screenshots** in the
+  playback bar to grab the sent original, the local preview and each Viewer's picture together,
+  or **Record clip** to record a few seconds of Viewers' pictures for color, sharpness and
+  stutter comparisons.
 - **Desktop App capture or remote control:** also enable **Debug launch** on the Host App's mode selection page,
   then press `D` in the terminal to export its report.
 - **Connection failure:** collect the affected Viewer and Host reports for the
   same attempt. For self-hosted SFU, include the Server report too.
 
-On a Hosted Site, a Viewer in Browser Debug mode sends reports to the Site every
-five minutes. For a short reproduction, download a report with **Help → Web
-report**. Review private information before sharing exported files. See
+Review private information before sharing downloaded files. Reports uploaded to the site follow
 [diagnostics and report retention](../standards/configuration.md#diagnostics).
 If you cannot collect logs, send the full error text and reproduction steps.
 

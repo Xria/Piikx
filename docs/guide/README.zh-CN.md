@@ -28,9 +28,9 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 - [加入朋友的房间](./getting-started.zh-CN.md#加入朋友的房间)<br>
   用邀请链接或四位房间号加入。
 - [用浏览器分享屏幕](./getting-started.zh-CN.md#用浏览器分享屏幕)<br>
-  打开在线版，把邀请链接发给朋友。
+  打开 Piik 站点，把邀请链接发给朋友。
 - [用 Piik App 分享](./getting-started.zh-CN.md#用-piik-app-分享)<br>
-  安装 App，选择本地房间或公网邀请。
+  下载 Windows 版 App，选择本地房间或公网邀请。
 
 </section>
 
@@ -47,6 +47,7 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 - [进房后没画面](./no-media-route.zh-CN.md)
 - [进不去朋友的房间](./troubleshooting.zh-CN.md#进不去朋友的房间)
 - [画面模糊、卡顿或中断](./troubleshooting.zh-CN.md#画面模糊卡顿或中断)
+- [声网转发没画面或额度用完](./troubleshooting.zh-CN.md#声网转发没画面或额度用完)
 - [有画面但听不到游戏声音](./sound-help.zh-CN.md#有画面但听不到游戏声音)
 - [朋友听不到我说话](./sound-help.zh-CN.md#朋友听不到我说话)
 
@@ -60,6 +61,8 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 ## 房间里可以做什么
 
 - [分享与播放](./sharing.zh-CN.md)
+- [转发与隐私模式](./sharing.zh-CN.md#转发与隐私模式)
+- [一对一画质](./sharing.zh-CN.md#一对一画质) · [总上行上限](./sharing.zh-CN.md#总上行上限) · [AV1](./sharing.zh-CN.md#av1)
 - [iPhone 与 iPad 屏幕分享](./sharing.zh-CN.md#iphone-与-ipad-屏幕分享)
 - [房间语音](./room-tools.zh-CN.md#房间语音)
 - [多人同乐](./remote-control.zh-CN.md#多人同乐)
