@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piik 分享端 WebRTC IPv6 候选检测</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f5f6f8; --card:#fff; --text:#1c1f24; --muted:#5b6470; --line:#dfe3e8; --ok:#137a3d; --warn:#9a6200; --bad:#b3261e; --accent:#1f6feb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171b; --card:#1d2127; --text:#e8eaed; --muted:#9aa4b2; --line:#2c323a; --ok:#5ddb92; --warn:#f0b84c; --bad:#ff8a80; --accent:#6ea8ff; } }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:20px; background:var(--bg); color:var(--text); font:14px/1.55 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
+  main { max-width: 980px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .sub { color: var(--muted); margin: 0 0 18px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button { font: inherit; padding: 9px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  textarea { width: 100%; min-height: 64px; font: 12px/1.5 ui-monospace,Consolas,monospace; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--text); }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; word-break: break-all; }
+  th { color: var(--muted); font-weight: 600; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); margin-right: 6px; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .verdict { font-weight: 600; line-height: 1.7; }
+  .hint { color: var(--muted); font-size: 12.5px; }
+  .mono { font-family: ui-monospace,Consolas,monospace; }
+  #progress { min-height: 22px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Piik 分享端 WebRTC IPv6 候选检测</h1>
+  <p class="sub">这个页面只在本机浏览器里收集 ICE 候选并显示，不上传任何内容。等待约 10 秒即可。分享端能发出 IPv6 srflx 只是第一步，路由器是否允许观众入站才是 NAT66 的关键。</p>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:10px">
+      <button class="primary" id="run">重新检测</button>
+      <span id="progress">准备中…</span>
+    </div>
+    <p class="hint" style="margin:0 0 6px">STUN 服务器（每行一条，默认已填好 Piik 站点与 Cloudflare）：</p>
+    <textarea id="urls" spellcheck="false">stun:[2001:db8::10]:3478
+stun:198.51.100.42:3478
+stun:stun.cloudflare.com:3478</textarea>
+  </div>
+
+  <div class="card">
+    <div id="verdict" class="verdict">等待检测…</div>
+    <div id="badges" style="margin-top:10px"></div>
+  </div>
+
+  <div class="card">
+    <h2 style="font-size:15px;margin:0 0 8px">候选（candidate）</h2>
+    <table id="candidates"><thead><tr><th>类型</th><th>地址族</th><th>地址</th><th>端口</th><th>协议</th><th>相关地址</th><th>原始候选</th></tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2 style="font-size:15px;margin:0 0 8px">候选错误（icecandidateerror）</h2>
+    <table id="errors"><thead><tr><th>STUN URL</th><th>错误码</th><th>说明</th><th>地址</th></tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:8px">
+      <button id="copy">复制结果</button>
+      <button id="download">下载 JSON</button>
+    </div>
+    <textarea id="json" spellcheck="false" readonly style="min-height:180px"></textarea>
+    <p class="hint">如果没有 IPv6 候选，请连同 <b>nat6-report.txt</b> 一起把本页截图或 JSON 发给对方。</p>
+  </div>
+</main>
+<script>
+(function () {
+  var candidates = [];
+  var errors = [];
+  var startedAt = null;
+  var finished = false;
+  var pc = null;
+  var timer = null;
+
+  function $(id) { return document.getElementById(id); }
+  function familyOf(address) {
+    if (!address) return 'unknown';
+    if (address.indexOf(':') >= 0) return 'v6';
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) return 'v4';
+    if (/\.local$/i.test(address)) return 'mdns';
+    return 'unknown';
+  }
+  function parseCandidate(line) {
+    var fields = String(line || '').trim().split(/\s+/);
+    var typeIndex = -1;
+    for (var i = 0; i < fields.length; i++) { if (fields[i].toLowerCase() === 'typ') { typeIndex = i; break; } }
+    var related = function (name) {
+      for (var i = 0; i < fields.length; i++) { if (fields[i].toLowerCase() === name) return fields[i + 1] || ''; }
+      return '';
+    };
+    return {
+      foundation: fields[0] || '',
+      address: fields[4] || '',
+      port: fields[5] || '',
+      type: typeIndex >= 0 ? (fields[typeIndex + 1] || '') : '',
+      protocol: fields[2] || '',
+      family: familyOf(fields[4] || ''),
+      raddr: related('raddr'),
+      rport: related('rport'),
+      raw: String(line || '')
+    };
+  }
+  function render() {
+    var tbody = $('candidates').querySelector('tbody');
+    tbody.innerHTML = '';
+    candidates.forEach(function (c) {
+      var tr = document.createElement('tr');
+      [c.type, c.family, c.address || '(隐藏)', c.port, c.protocol, c.raddr ? (c.raddr + ':' + c.rport) : '', c.raw].forEach(function (value) {
+        var td = document.createElement('td');
+        td.textContent = value;
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    var ebody = $('errors').querySelector('tbody');
+    ebody.innerHTML = '';
+    errors.forEach(function (e) {
+      var tr = document.createElement('tr');
+      [e.url || '', e.code || '', e.text || '', e.address || ''].forEach(function (value) {
+        var td = document.createElement('td');
+        td.textContent = value;
+        tr.appendChild(td);
+      });
+      ebody.appendChild(tr);
+    });
+  }
+  function summarize() {
+    var v6 = candidates.filter(function (c) { return c.family === 'v6'; });
+    var v4 = candidates.filter(function (c) { return c.family === 'v4'; });
+    var mdns = candidates.filter(function (c) { return c.family === 'mdns'; });
+    var v6srflx = v6.filter(function (c) { return c.type === 'srflx'; });
+    var v4srflx = v4.filter(function (c) { return c.type === 'srflx'; });
+    var badges = [];
+    badges.push('<span class="badge ' + (v6srflx.length ? 'ok' : 'bad') + '">IPv6 srflx：' + v6srflx.length + '</span>');
+    badges.push('<span class="badge ' + (v6.length ? 'ok' : 'warn') + '">IPv6 候选：' + v6.length + '</span>');
+    badges.push('<span class="badge ' + (mdns.length ? 'warn' : '') + '">mDNS host：' + mdns.length + '</span>');
+    badges.push('<span class="badge ' + (v4srflx.length ? 'ok' : '') + '">IPv4 srflx：' + v4srflx.length + '</span>');
+    badges.push('<span class="badge ' + (errors.length ? 'bad' : 'ok') + '">错误：' + errors.length + '</span>');
+    $('badges').innerHTML = badges.join('');
+    var verdict;
+    if (v6srflx.length > 0) {
+      verdict = '<span class="ok">✅ 分享端浏览器拿到了 IPv6 srflx（公网 IPv6 映射），具备发出 IPv6 候选的条件。</span><br><span class="hint">还需要路由器允许观众从 IPv6 入站；若观众仍连不上，优先检查 NAT66 入站过滤（风险 4）。</span>';
+    } else if (v6.length > 0) {
+      verdict = '<span class="warn">⚠️ 只有 IPv6 host 候选，没有 IPv6 srflx：STUN 可能没回包/被拦截，或代理工具改写了网络。</span><br><span class="hint">请检查是否开着 Clash/Quantumult X 等代理；关闭后重测。</span>';
+    } else {
+      verdict = '<span class="bad">❌ 没有 IPv6 候选：分享端浏览器看不到可用的 IPv6 网络，无法发出 IPv6 候选。</span><br><span class="hint">请确认电脑有公网/ULA IPv6、没有开启会隐藏 IPv6 的 VPN/代理；必要时看报告里的地址与路由。</span>';
+    }
+    var errorUrls = {};
+    errors.forEach(function (e) { if (e.url) { errorUrls[e.url] = (errorUrls[e.url] || 0) + 1; } });
+    var errorText = Object.keys(errorUrls).map(function (url) { return url + ' ×' + errorUrls[url]; }).join('；');
+    if (errorText) { verdict += '<br><span class="hint">错误来源：' + errorText + '</span>'; }
+    $('verdict').innerHTML = verdict;
+    var result = {
+      generatedAt: new Date().toISOString(),
+      startedAt: startedAt,
+      userAgent: navigator.userAgent,
+      stunUrls: $('urls').value.split(/\s+/).filter(Boolean),
+      candidates: candidates,
+      errors: errors
+    };
+    $('json').value = JSON.stringify(result, null, 2);
+    return result;
+  }
+  function stopGathering() {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (pc) {
+      try { pc.close(); } catch (e) { }
+      pc = null;
+    }
+  }
+  function run() {
+    stopGathering();
+    candidates = [];
+    errors = [];
+    startedAt = new Date().toISOString();
+    render();
+    $('verdict').textContent = '正在收集候选，请等待约 10 秒…';
+    $('badges').innerHTML = '';
+    $('json').value = '';
+    $('run').disabled = true;
+    var urls = $('urls').value.split(/\s+/).filter(Boolean);
+    var config = { iceServers: [{ urls: urls }] };
+    try {
+      pc = new RTCPeerConnection(config);
+    } catch (e) {
+      $('verdict').innerHTML = '<span class="bad">无法创建 RTCPeerConnection：' + String(e) + '</span>';
+      $('run').disabled = false;
+      return;
+    }
+    pc.onicecandidate = function (event) {
+      if (!event.candidate) return;
+      var c = parseCandidate(event.candidate.candidate);
+      c.sdpMid = event.candidate.sdpMid;
+      candidates.push(c);
+      render();
+      $('progress').textContent = '已收集 ' + candidates.length + ' 个候选…';
+    };
+    pc.onicecandidateerror = function (event) {
+      errors.push({
+        url: event.url || '', code: event.errorCode, text: event.errorText || '',
+        address: event.address || '', port: event.port
+      });
+      render();
+    };
+    pc.onicegatheringstatechange = function () {
+      if (pc && pc.iceGatheringState === 'complete') { finish(); }
+    };
+    pc.createDataChannel('nat6-probe');
+    pc.createOffer().then(function (offer) {
+      return pc.setLocalDescription(offer);
+    }).catch(function (e) {
+      $('verdict').innerHTML = '<span class="bad">创建 offer 失败：' + String(e) + '</span>';
+    });
+    timer = setTimeout(finish, 12000);
+    $('progress').textContent = '正在收集候选…';
+  }
+  function finish() {
+    if (finished) return;
+    finished = true;
+    stopGathering();
+    summarize();
+    $('run').disabled = false;
+    $('progress').textContent = '检测完成（' + new Date().toLocaleTimeString() + '）';
+  }
+  $('run').addEventListener('click', function () { finished = false; run(); });
+  $('copy').addEventListener('click', function () {
+    var text = $('json').value;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { $('progress').textContent = '已复制到剪贴板'; }).catch(function () { fallbackCopy(); });
+    } else { fallbackCopy(); }
+    function fallbackCopy() {
+      $('json').select();
+      try { document.execCommand('copy'); $('progress').textContent = '已复制到剪贴板'; } catch (e) { $('progress').textContent = '复制失败，请手动全选复制'; }
+    }
+  });
+  $('download').addEventListener('click', function () {
+    var blob = new Blob([$('json').value], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'piik-ice-report.json';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  });
+  window.addEventListener('load', function () { setTimeout(function () { run(); }, 400); });
+})();
+</script>
+</body>
+</html>
