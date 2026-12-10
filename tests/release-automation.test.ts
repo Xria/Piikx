@@ -185,7 +185,7 @@ describe("release automation", () => {
       expect(plan()).toMatchObject({ version: "development", publish: false });
       // Untagged builds name their newest stable tag and the commits after it.
       git("tag", "v1.1.0-rc.1");
-      expect(build()).toBe("v1.0.0+1");
+      expect(build()).toBe("v1.0.0.1");
       git("tag", "-d", "v1.1.0-rc.1");
       for (const path of ["site/film/art.js", "site/docs/package.json", "site/docs/package-lock.json",
         "site/docs/.vitepress/config.mjs", "docs/guide/troubleshooting.md", "docs/deployment.md", "README.zh-CN.md",

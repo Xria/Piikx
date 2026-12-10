@@ -131,7 +131,7 @@ describe("App launcher state recovery", () => {
   it.each([
     ["v2.4.1", "v2.4.1"],
     ["development", "development (aaaaaaa)"],
-    ["v2.9.0+146", "v2.9.0+146 (aaaaaaa)"],
+    ["v2.9.0.146", "v2.9.0.146 (aaaaaaa)"],
   ])("shows the App build identity for %s", async (version, label) => {
     const revision = "a".repeat(40);
     const page = mount(vi.fn(async () => response({ ...saved, version, revision })));

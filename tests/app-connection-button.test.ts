@@ -130,10 +130,10 @@ describe("App connection approval", () => {
     await settle();
     expect(page.setVersion).toHaveBeenLastCalledWith(build.version);
     expect(page.setVersion.mock.calls.flat()).not.toContainEqual(expect.objectContaining({ token: expect.anything() }));
-    page.native.discoverNativeHealth.mockResolvedValue({ ...build, version: "v2.9.0+146", token: "local-secret" });
+    page.native.discoverNativeHealth.mockResolvedValue({ ...build, version: "v2.9.0.146", token: "local-secret" });
     page.window.dispatchEvent(new Event("focus"));
     await settle();
-    expect(page.setVersion).toHaveBeenLastCalledWith("v2.9.0+146 (aaaaaaa)");
+    expect(page.setVersion).toHaveBeenLastCalledWith("v2.9.0.146 (aaaaaaa)");
     page.cleanup();
   });
   it("uses fresh authorized health instead of offering approval again", async () => {

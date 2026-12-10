@@ -21,16 +21,17 @@ func PackageTarget() string {
 }
 
 // Version is a stable release, or an untagged private build named after its
-// newest stable tag and the commits after it, such as v2.9.0+146.
+// newest stable tag with the commits after it as a fourth number, such as v2.9.0.146.
 func Version() string {
 	version := strings.TrimSpace(Release)
-	build := semver.Build(version)
-	release := strings.TrimSuffix(version, build)
-	if release != "" && semver.Canonical(release) == release && semver.Prerelease(release) == "" &&
-		(build == "" || privateBuild.MatchString(build)) {
+	release := version
+	if match := privateBuild.FindStringSubmatch(version); match != nil {
+		release = match[1]
+	}
+	if release != "" && semver.Canonical(release) == release && semver.Prerelease(release) == "" {
 		return version
 	}
 	return "development"
 }
 
-var privateBuild = regexp.MustCompile(`^\+[1-9][0-9]*$`)
+var privateBuild = regexp.MustCompile(`^(v[0-9]+\.[0-9]+\.[0-9]+)\.[1-9][0-9]*$`)

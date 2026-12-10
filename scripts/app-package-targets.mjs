@@ -11,8 +11,8 @@ export const ANDROID_APP_PACKAGE_TARGET = {
 export function androidVersionCode(version) {
   if (version === "development") return 1;
   // A private build shares its base release's code; its name keeps the build number.
-  const parts = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[1-9]\d*)?$/.exec(version);
-  if (!parts) throw new Error("Android version must be vMAJOR.MINOR.PATCH, vMAJOR.MINOR.PATCH+BUILD or development");
+  const parts = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.[1-9]\d*)?$/.exec(version);
+  if (!parts) throw new Error("Android version must be vMAJOR.MINOR.PATCH, vMAJOR.MINOR.PATCH.BUILD or development");
   const [major, minor, patch] = parts.slice(1).map(Number);
   const code = major * 1_000_000 + minor * 1_000 + patch;
   if (minor > 999 || patch > 999 || !Number.isSafeInteger(code) || code < 1 || code > 2_100_000_000) {

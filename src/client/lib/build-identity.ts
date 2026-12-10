@@ -23,7 +23,7 @@ export function formatBuildVersion(version: string, revision = ""): string {
 
 // The Vite build writes the same identity to piik-build.json beside index.html.
 const siteBuildSchema = z.object({
-  version: z.string().regex(/^(?:development|v\d+\.\d+\.\d+(?:\+[1-9]\d*)?)$/),
+  version: z.string().regex(/^(?:development|v\d+\.\d+\.\d+(?:\.[1-9]\d*)?)$/),
   revision: z.string().regex(revisionPattern),
 });
 export type SiteBuild = z.infer<typeof siteBuildSchema>;

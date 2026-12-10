@@ -114,8 +114,8 @@ function writeLinuxAssets(packageRoot, entries) {
 }
 
 function writeMacAssets(packageRoot, version, revision, entries) {
-  // Bundle versions are numeric, so a private build drops its +BUILD suffix here.
-  const bundleVersion = version === "development" ? "0.0.0" : version.slice(1).replace(/\+.*$/, "");
+  // Bundle versions have at most three numbers, so a private build drops its fourth.
+  const bundleVersion = version === "development" ? "0.0.0" : version.slice(1).split(".").slice(0, 3).join(".");
   const bundleRoot = join(packageRoot, "Piik App.app");
   const contents = join(bundleRoot, "Contents");
   const macos = join(contents, "MacOS");

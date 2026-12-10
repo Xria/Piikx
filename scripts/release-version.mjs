@@ -6,9 +6,10 @@ import semver from "semver";
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 export const isReleaseVersion = (value) => typeof value === "string" &&
   /^v\d+\.\d+\.\d+$/.test(value) && semver.valid(value) !== null;
-// An untagged private build: its newest stable tag plus the commits after it.
+// An untagged private build: its newest stable tag, then the commits after it
+// as a fourth number. It is not a semver release and never names a tag.
 export const isPrivateBuildVersion = (value) => typeof value === "string" &&
-  /^v\d+\.\d+\.\d+\+[1-9]\d*$/.test(value) && semver.valid(value) !== null;
+  /^v\d+\.\d+\.\d+\.[1-9]\d*$/.test(value) && isReleaseVersion(value.replace(/\.\d+$/, ""));
 export const isBuildVersion = (value) =>
   value === "development" || isReleaseVersion(value) || isPrivateBuildVersion(value);
 
@@ -68,7 +69,7 @@ function privateBuildVersion(root, revision) {
     return "development"; // No reachable tag, for example in a shallow clone.
   }
   const [, base, distance] = /^(v\d+\.\d+\.\d+)-(\d+)-g[0-9a-f]+$/.exec(described) ?? [];
-  const version = `${base}+${distance}`;
+  const version = `${base}.${distance}`;
   return isReleaseVersion(base) && isPrivateBuildVersion(version) ? version : "development";
 }
 
@@ -77,7 +78,7 @@ function privateBuildVersion(root, revision) {
 export function buildVersion(root, revision, requested = process.env.PIIK_BUILD_VERSION) {
   const version = requested || stableTags(root, "--points-at", revision)[0] || privateBuildVersion(root, revision);
   if (version === "development" || isPrivateBuildVersion(version)) return version;
-  if (!isReleaseVersion(version)) throw new Error("Build version must be vMAJOR.MINOR.PATCH, vMAJOR.MINOR.PATCH+BUILD or development");
+  if (!isReleaseVersion(version)) throw new Error("Build version must be vMAJOR.MINOR.PATCH, vMAJOR.MINOR.PATCH.BUILD or development");
   if (git(root, "tag", "--list", version) &&
       git(root, "rev-parse", `${version}^{commit}`) !== revision) {
     throw new Error("A release version cannot identify two source revisions");

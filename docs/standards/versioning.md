@@ -142,11 +142,11 @@ SHA-256 listing generated from the verified packages. GitHub's automatic source
 archives are separate from Piik's uploaded packages. Retain original build
 metadata with operator deployment records as described in [deployment](../deployment.md).
 
-This private branch names an untagged build after its newest stable tag and the
-commits after it, such as `v2.9.0+146`; the `+N` build metadata marks a later
-private build without claiming the tag. Open pages compare their bundled Web
-build with the Site's `piik-build.json` and offer a refresh when they differ;
-nothing checks upstream releases. The release and source procedures in this file
+This private branch names an untagged build after its newest stable tag, with
+the commits after it as a fourth number, such as `v2.9.0.146`. That label is not
+a release and never claims the tag. Open pages compare their bundled Web build
+with the Site's `piik-build.json` and offer a refresh when they differ; nothing
+checks upstream releases. The release and source procedures in this file
 are upstream reference material.
 [Configuration](./configuration.md#piik-app-configuration) owns the resulting
 network behavior and [private packaging](../private/README.md#打包与更新) the
