@@ -7,7 +7,8 @@ const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: 
 export const isReleaseVersion = (value) => typeof value === "string" &&
   /^v\d+\.\d+\.\d+$/.test(value) && semver.valid(value) !== null;
 // An untagged private build: its newest stable tag, then the commits after it
-// as a fourth number. It is not a semver release and never names a tag.
+// as a fourth number. It is not a semver release. A private release tag may
+// carry this name, but builds never count from one.
 export const isPrivateBuildVersion = (value) => typeof value === "string" &&
   /^v\d+\.\d+\.\d+\.[1-9]\d*$/.test(value) && isReleaseVersion(value.replace(/\.\d+$/, ""));
 export const isBuildVersion = (value) =>
@@ -64,7 +65,8 @@ function privateBuildVersion(root, revision) {
   let described;
   try {
     described = execFileSync("git", ["describe", "--tags", "--match", "v[0-9]*", "--exclude", "*-*",
-      "--long", "--abbrev=40", revision], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      "--exclude", "v*.*.*.*", "--long", "--abbrev=40", revision],
+      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
     return "development"; // No reachable tag, for example in a shallow clone.
   }

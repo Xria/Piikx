@@ -187,6 +187,10 @@ describe("release automation", () => {
       git("tag", "v1.1.0-rc.1");
       expect(build()).toBe("v1.0.0.1");
       git("tag", "-d", "v1.1.0-rc.1");
+      // A private release tag carries that name but is never a base.
+      git("tag", "v1.0.0.1");
+      expect(build()).toBe("v1.0.0.1");
+      git("tag", "-d", "v1.0.0.1");
       for (const path of ["site/film/art.js", "site/docs/package.json", "site/docs/package-lock.json",
         "site/docs/.vitepress/config.mjs", "docs/guide/troubleshooting.md", "docs/deployment.md", "README.zh-CN.md",
         "scripts/build-website.mjs", "scripts/check-docs.mjs", "scripts/check-container.mjs", "scripts/markdown-slug.mjs", "scripts/release-notes.mjs",
