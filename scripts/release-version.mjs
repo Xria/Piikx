@@ -6,6 +6,11 @@ import semver from "semver";
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 export const isReleaseVersion = (value) => typeof value === "string" &&
   /^v\d+\.\d+\.\d+$/.test(value) && semver.valid(value) !== null;
+// An untagged private build: its newest stable tag plus the commits after it.
+export const isPrivateBuildVersion = (value) => typeof value === "string" &&
+  /^v\d+\.\d+\.\d+\+[1-9]\d*$/.test(value) && semver.valid(value) !== null;
+export const isBuildVersion = (value) =>
+  value === "development" || isReleaseVersion(value) || isPrivateBuildVersion(value);
 
 export function stableTags(root, ...filter) {
   return git(root, "tag", ...filter).split("\n").filter(isReleaseVersion).sort(semver.rcompare);
@@ -54,11 +59,25 @@ export function releaseCommits(root, revision, previous) {
   return commits;
 }
 
-// One input for packagers: a planned CI version, an exact public tag, or a dev build.
+function privateBuildVersion(root, revision) {
+  let described;
+  try {
+    described = execFileSync("git", ["describe", "--tags", "--match", "v[0-9]*", "--exclude", "*-*",
+      "--long", "--abbrev=40", revision], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "development"; // No reachable tag, for example in a shallow clone.
+  }
+  const [, base, distance] = /^(v\d+\.\d+\.\d+)-(\d+)-g[0-9a-f]+$/.exec(described) ?? [];
+  const version = `${base}+${distance}`;
+  return isReleaseVersion(base) && isPrivateBuildVersion(version) ? version : "development";
+}
+
+// One input for packagers: a planned CI version, an exact public tag, or an
+// untagged build named after its newest stable tag and distance from it.
 export function buildVersion(root, revision, requested = process.env.PIIK_BUILD_VERSION) {
-  const version = requested || stableTags(root, "--points-at", revision)[0] || "development";
-  if (version === "development") return version;
-  if (!isReleaseVersion(version)) throw new Error("Build version must be vMAJOR.MINOR.PATCH or development");
+  const version = requested || stableTags(root, "--points-at", revision)[0] || privateBuildVersion(root, revision);
+  if (version === "development" || isPrivateBuildVersion(version)) return version;
+  if (!isReleaseVersion(version)) throw new Error("Build version must be vMAJOR.MINOR.PATCH, vMAJOR.MINOR.PATCH+BUILD or development");
   if (git(root, "tag", "--list", version) &&
       git(root, "rev-parse", `${version}^{commit}`) !== revision) {
     throw new Error("A release version cannot identify two source revisions");

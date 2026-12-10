@@ -303,6 +303,8 @@ export const en: Record<CopyKey, string> = {
   "common.edit": "Edit",
   "common.close": "Close",
   "notice.dismiss": "Dismiss notice",
+  "update.available": "New version {version}",
+  "update.detail": "The server now runs {version}. Refresh the page to use it.",
   "common.enable": "Enable {name}",
   "common.disable": "Disable {name}",
   "common.increase": "Increase {name}",

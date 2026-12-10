@@ -303,6 +303,8 @@ export const zh = {
   "common.edit": "编辑",
   "common.close": "收起",
   "notice.dismiss": "关闭提示",
+  "update.available": "有新版本 {version}",
+  "update.detail": "服务器已更新到 {version}，刷新页面即可使用新版本。",
   "common.enable": "开启{name}",
   "common.disable": "关闭{name}",
   "common.increase": "增大{name}",

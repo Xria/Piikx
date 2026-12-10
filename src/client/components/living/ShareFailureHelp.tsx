@@ -8,6 +8,7 @@ import { HintComic, isHintKind } from "./hints";
 import { BrowserDiagnosticsButton } from "./Header";
 import { StatusIndicator } from "./StatusIndicator";
 import "./share-failure-help.css";
+import { formatBuildVersion, webBuild } from "../../lib/build-identity";
 
 const CHECK_SECTIONS: Partial<Record<CopyKey, GuideAnchors>> = {
   "shareHelp.appConnection": { en: "app-windows-or-screens-are-missing", zh: "app-找不到窗口或屏幕" },
@@ -84,7 +85,7 @@ export function ShareFailureHelp({ status, label, code, checks }: {
           <BrowserDiagnosticsButton />
           <button type="button" className="lr-btn" aria-label={t(copied === "done" ? "shareHelp.copied" : "shareHelp.copy")} onClick={async () => {
             // Deliberately excludes URLs, invitation credentials and raw exceptions.
-            const version = import.meta.env.VITE_PIIK_VERSION ?? "development";
+            const version = formatBuildVersion(webBuild.version, webBuild.revision);
             const request = copyRequest.current = {};
             try {
               await navigator.clipboard.writeText(`Piik Web ${version}\n${label}\n${code}`);

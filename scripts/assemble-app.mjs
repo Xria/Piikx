@@ -26,7 +26,7 @@ import { writeAppPlatformAssets } from "./app-icons.mjs";
 import { writeAppLicenseNotices } from "./package-licenses.mjs";
 import { tarExecutable } from "./archive-tool.mjs";
 import { assertCleanRevision, resetBuildWorkspace } from "./build-workspace.mjs";
-import { isReleaseVersion } from "./release-version.mjs";
+import { isBuildVersion } from "./release-version.mjs";
 
 function fail(message) {
   throw new Error(message);
@@ -118,7 +118,7 @@ function readDescriptor(path) {
   }
   if (
     value?.schema !== 2 ||
-    (value.version !== "development" && !isReleaseVersion(value.version)) ||
+    !isBuildVersion(value.version) ||
     typeof value.revision !== "string" ||
     !/^[0-9a-f]{40}$/.test(value.revision) ||
     typeof value.artifactSha256 !== "string" ||

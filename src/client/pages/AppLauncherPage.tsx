@@ -14,6 +14,7 @@ import { currentThemePreference, subscribeTheme } from "../ui/theme";
 import { clientLaunchURL, type ClientLaunchPresentation } from "../lib/session";
 import { siteIdentityFrom } from "../lib/site-path";
 import { guideLink } from "../lib/guide-link";
+import { formatBuildVersion } from "../lib/build-identity";
 
 const launcherStateSchema = z.object({
   sites: z.array(z.string()),
@@ -117,8 +118,7 @@ export function AppLauncherPage() {
           if (state.startupMode && state.modes.includes(state.startupMode)) setMode(state.startupMode);
           restoredSettings = true;
         }
-        setVersion(state.version === "development" && /^[a-f0-9]{40}$/i.test(state.revision)
-          ? `${state.version} (${state.revision.slice(0, 7)})` : state.version);
+        setVersion(formatBuildVersion(state.version, state.revision));
         setControlPort(state.controlPort);
         setTarget(state.target);
         pollingStartup = state.starting === true;

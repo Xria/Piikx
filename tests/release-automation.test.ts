@@ -154,6 +154,9 @@ describe("release automation", () => {
     const root = mkdtempSync(join(tmpdir(), "piik-release-plan-"));
     const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
     const plan = () => JSON.parse(execFileSync(process.execPath, [planner, "plan"], { cwd: root, encoding: "utf8" }));
+    const build = () => JSON.parse(execFileSync(process.execPath, [planner, "build"], {
+      cwd: root, encoding: "utf8", env: { ...process.env, PIIK_BUILD_VERSION: "" },
+    })).version;
     const commit = (message: string, path = "index.html") => {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), message);
@@ -167,6 +170,7 @@ describe("release automation", () => {
       git("config", "commit.gpgSign", "false");
       commit("chore: initial");
       expect(plan().version).toBe("v1.0.0");
+      expect(build()).toBe("development");
       const candidate = JSON.parse(execFileSync(process.execPath, [planner, "build"], {
         cwd: root, encoding: "utf8", env: { ...process.env, PIIK_BUILD_VERSION: "v1.0.0" },
       }));
@@ -175,9 +179,14 @@ describe("release automation", () => {
       git("tag", "v1.0.0");
       // The tag might belong to an unfinished draft: publication can resume.
       expect(plan()).toMatchObject({ version: "v1.0.0", publish: true });
+      expect(build()).toBe("v1.0.0");
       const goTest = "internal/media/inputroute/relay_test.go";
       commit("test: cover input replies", goTest);
       expect(plan()).toMatchObject({ version: "development", publish: false });
+      // Untagged builds name their newest stable tag and the commits after it.
+      git("tag", "v1.1.0-rc.1");
+      expect(build()).toBe("v1.0.0+1");
+      git("tag", "-d", "v1.1.0-rc.1");
       for (const path of ["site/film/art.js", "site/docs/package.json", "site/docs/package-lock.json",
         "site/docs/.vitepress/config.mjs", "docs/guide/troubleshooting.md", "docs/deployment.md", "README.zh-CN.md",
         "scripts/build-website.mjs", "scripts/check-docs.mjs", "scripts/check-container.mjs", "scripts/markdown-slug.mjs", "scripts/release-notes.mjs",

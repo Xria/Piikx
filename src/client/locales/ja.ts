@@ -252,6 +252,8 @@ export const ja: Partial<Record<CopyKey, string>> = {
   "common.edit": "編集",
   "common.close": "閉じる",
   "notice.dismiss": "通知を閉じる",
+  "update.available": "新しいバージョン {version}",
+  "update.detail": "サーバーが {version} に更新されました。ページを再読み込みすると使えます。",
   "common.enable": "{name}を有効にする",
   "common.disable": "{name}を無効にする",
   "common.increase": "{name}を増やす",

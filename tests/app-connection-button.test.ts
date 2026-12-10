@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppConnectionButton } from "../src/client/components/living/AppConnectionButton";
 import { CaptureSourcePicker } from "../src/client/components/living/CaptureSourcePicker";
+import { formatBuildVersion } from "../src/client/lib/build-identity";
 
 describe("shared App connection entry", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -84,6 +85,7 @@ function mount(activated = false, state: "idle" | "ready" = "idle", android = fa
   const onConnected = vi.fn();
   const operation = runInNewContext(executable, {
     automatic, automaticSuppressed: { current: false }, window, document, pending, healthCheck, help, showHelp, setState, setAutomaticHint: vi.fn(), setVersion, activateClient, onConnected, AbortController, URL,
+    formatBuildVersion,
     wakeURL: android ? "intent://app#Intent;scheme=piik;package=tv.piik.android;end" : null,
     state, isClientActivated: () => activated, siteIdentity: () => site,
     watchClientActivation: (changed: () => void) => {
@@ -128,6 +130,10 @@ describe("App connection approval", () => {
     await settle();
     expect(page.setVersion).toHaveBeenLastCalledWith(build.version);
     expect(page.setVersion.mock.calls.flat()).not.toContainEqual(expect.objectContaining({ token: expect.anything() }));
+    page.native.discoverNativeHealth.mockResolvedValue({ ...build, version: "v2.9.0+146", token: "local-secret" });
+    page.window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(page.setVersion).toHaveBeenLastCalledWith("v2.9.0+146 (aaaaaaa)");
     page.cleanup();
   });
   it("uses fresh authorized health instead of offering approval again", async () => {

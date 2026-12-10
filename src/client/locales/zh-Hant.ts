@@ -252,6 +252,8 @@ export const zhHant: Partial<Record<CopyKey, string>> = {
   "common.edit": "編輯",
   "common.close": "收起",
   "notice.dismiss": "關閉提示",
+  "update.available": "有新版本 {version}",
+  "update.detail": "伺服器已更新至 {version}，重新整理頁面即可使用新版本。",
   "common.enable": "開啟{name}",
   "common.disable": "關閉{name}",
   "common.increase": "增大{name}",

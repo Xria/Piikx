@@ -8,6 +8,7 @@ import { z } from "zod";
 import { LauncherForm } from "../src/client/components/living/LauncherForm";
 import { siteIdentityFrom } from "../src/client/lib/site-path";
 import { clientLaunchURL } from "../src/client/lib/session";
+import { formatBuildVersion } from "../src/client/lib/build-identity";
 
 // Run the page's actual state-read effect, including cleanup, without a DOM.
 const source = ts.createSourceFile("AppLauncherPage.tsx", readFileSync(
@@ -54,7 +55,7 @@ function mount(fetch: ReturnType<typeof vi.fn>, manualSite = false, { startup = 
   const timers = new Map<number, { callback: () => void; delay: number }>();
   let nextTimer = 0;
   const actions = runInNewContext(executable, {
-    ...setters, z, fetch, window, URLSearchParams,
+    ...setters, z, fetch, window, URLSearchParams, formatBuildVersion,
     stateRead: { current: null }, pendingStateChanges: { current: 0 },
     siteBusy: false, peerNetworkBusy: false, debugBusy: false, starting: false, sites: saved.sites, manualSite, openOnApproval: false,
     mode: "link", lang: "en", vis: false, debug: false, appDebug: false, localAccessPassword: "",
@@ -130,6 +131,7 @@ describe("App launcher state recovery", () => {
   it.each([
     ["v2.4.1", "v2.4.1"],
     ["development", "development (aaaaaaa)"],
+    ["v2.9.0+146", "v2.9.0+146 (aaaaaaa)"],
   ])("shows the App build identity for %s", async (version, label) => {
     const revision = "a".repeat(40);
     const page = mount(vi.fn(async () => response({ ...saved, version, revision })));

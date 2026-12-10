@@ -26,7 +26,7 @@ authorization counters for visual consistency can invalidate data or stale-work
 fences. A room number is a user-facing address, not a software version.
 The private tooling-only npm package carries no independent product version.
 The shared App launcher displays its installed version from the existing launcher
-state; development builds also show their short source revision.
+state; builds other than an exact release also show their short source revision.
 The Web help menu displays its bundled build version without a network lookup.
 Server startup logs retain the running version and revision. The website may
 display GitHub's latest stable tag and `published_at` as optional metadata, never
@@ -142,9 +142,12 @@ SHA-256 listing generated from the verified packages. GitHub's automatic source
 archives are separate from Piik's uploaded packages. Retain original build
 metadata with operator deployment records as described in [deployment](../deployment.md).
 
-This private branch retains compiled version/revision identity for diagnostics
-and package matching but has no runtime release-metadata consumers; the release
-and source procedures in this file are upstream reference material.
+This private branch names an untagged build after its newest stable tag and the
+commits after it, such as `v2.9.0+146`; the `+N` build metadata marks a later
+private build without claiming the tag. Open pages compare their bundled Web
+build with the Site's `piik-build.json` and offer a refresh when they differ;
+nothing checks upstream releases. The release and source procedures in this file
+are upstream reference material.
 [Configuration](./configuration.md#piik-app-configuration) owns the resulting
 network behavior and [private packaging](../private/README.md#打包与更新) the
 local packaging workflow.

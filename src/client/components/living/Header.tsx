@@ -13,7 +13,8 @@ import { Glyph } from "../../ui/icons";
 import { AppConnectionButton } from "./AppConnectionButton";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { guideLink } from "../../lib/guide-link";
-import { Btn } from "./primitives";
+import { Btn, Pill } from "./primitives";
+import { formatBuildVersion, isReleaseVersion, useSiteBuildUpdate, webBuild } from "../../lib/build-identity";
 
 export type LedState = "live" | "busy" | "warn" | "bad" | "off";
 
@@ -82,9 +83,9 @@ export function BrowserDiagnosticsButton({ quiet, size }: Pick<ComponentProps<ty
     text={vis ? undefined : debugTitle} place="below" align="end">{debugButton}</Tooltip>;
 }
 
-const webVersion = import.meta.env.VITE_PIIK_VERSION ?? "development";
-const webRelease = /^v\d+\.\d+\.\d+$/.test(webVersion)
-  ? `https://github.com/TNTcraftHIM/Piik/releases/tag/${webVersion}` : null;
+const webVersion = formatBuildVersion(webBuild.version, webBuild.revision);
+const webRelease = isReleaseVersion(webBuild.version)
+  ? `https://github.com/TNTcraftHIM/Piik/releases/tag/${webBuild.version}` : null;
 
 function BrowserHelpContent({ active, diagnosticControl, diagnosticPanel }: {
   active: boolean;
@@ -218,6 +219,21 @@ export function HeaderControls({ diagnosticControl, diagnosticPanel, appControl 
   );
 }
 
+// The Site now serves another Web build; only the user's refresh replaces this page.
+function SiteUpdateNotice() {
+  const { t } = useCopy();
+  const update = useSiteBuildUpdate();
+  const [dismissed, setDismissed] = useState<string>();
+  if (!update || update.revision === dismissed) return null;
+  const version = formatBuildVersion(update.version, update.revision);
+  return <div className="lr-site-update">
+    <Pill icon="arrowUp" tone="off" comic="update-available"
+      label={t("update.available", { version })} detail={t("update.detail", { version })}
+      action={{ label: "common.refresh", icon: "refresh", hint: "page-refresh", onClick: () => window.location.reload() }}
+      onDismiss={() => setDismissed(update.revision)} />
+  </div>;
+}
+
 export function AppHeader({
   led,
   homeHref = sitePath("/"),
@@ -250,6 +266,7 @@ export function AppHeader({
         <HeaderControls diagnosticControl={diagnosticControl} diagnosticPanel={diagnosticPanel}
           appControl={homeHref !== "/client" ? <AppConnectionButton onConnected={onAppConnected} /> : undefined} />
       </div>
+      <SiteUpdateNotice />
     </header>
   );
 }

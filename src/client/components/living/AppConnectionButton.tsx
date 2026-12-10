@@ -10,6 +10,7 @@ import { LoadingStatus } from "./WaitingStatus";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { androidAppIntent } from "../../native/activation";
 import type { NativeHealth } from "../../native/wire";
+import { formatBuildVersion } from "../../lib/build-identity";
 
 interface AppConnectionProps {
   onConnected?: () => void;
@@ -39,7 +40,7 @@ export function AppConnectionButton({ onConnected }: AppConnectionProps) {
   const [automaticHint, setAutomaticHint] = useState(false);
   const [version, setVersion] = useState<string>();
   function rememberBuild(health: Partial<NativeHealth> | null) {
-    setVersion(health?.version);
+    setVersion(health?.version && formatBuildVersion(health.version, health.revision));
   }
   useEffect(() => {
     void connect(false, true);

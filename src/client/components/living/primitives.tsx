@@ -276,7 +276,7 @@ export function Pill({
   action?: {
     label: CopyKey;
     icon: GlyphName;
-    hint?: HintKind;
+    hint?: ComicKind | HintKind;
     disabled?: boolean;
     onClick: () => void;
   };

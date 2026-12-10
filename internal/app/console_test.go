@@ -385,6 +385,9 @@ func TestConsoleBuildVersionAndRevision(t *testing.T) {
 		{"v1.2", "development"},
 		{"v1.2.3-preview.1", "development"},
 		{"v1.2.3+build", "development"},
+		{"v1.2.3+146", "v1.2.3+146"},
+		{"v1.2.3+0", "development"},
+		{"v1.2.3-preview.1+146", "development"},
 	} {
 		buildinfo.Release = test.version
 		content := (consoleModel{width: 80, language: "en", view: consoleView{state: "ready"}}).content(false)

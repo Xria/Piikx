@@ -252,6 +252,8 @@ export const ko: Partial<Record<CopyKey, string>> = {
   "common.edit": "편집",
   "common.close": "닫기",
   "notice.dismiss": "알림 닫기",
+  "update.available": "새 버전 {version}",
+  "update.detail": "서버가 {version}(으)로 업데이트되었습니다. 페이지를 새로고침하면 사용할 수 있습니다.",
   "common.enable": "{name} 켜기",
   "common.disable": "{name} 끄기",
   "common.increase": "{name} 늘리기",
