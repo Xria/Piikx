@@ -7,18 +7,28 @@ Piik 分享端 NAT6 一键检测（Windows PowerShell 5.1，无需 Python）
 - 检查映射是否等于本机地址、端口是否保持、同一 socket 多目的地映射是否一致
 - 打开浏览器 WebRTC 候选测试页，确认分享端浏览器能否发出 IPv6 候选
 用法：run-check.bat 双击，或 powershell -NoProfile -ExecutionPolicy Bypass -File check.ps1
+站点地址写在同目录的 site.local（SiteIPv6=... 与 SiteIPv4=... 两行，不进 Git），或用 -SiteIPv6/-SiteIPv4 传入
 #>
 [CmdletBinding()]
 param(
     [switch]$NoBrowser,
-    [string]$OutputDir
+    [string]$OutputDir,
+    [string]$SiteIPv6,
+    [string]$SiteIPv4
 )
 
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
-$SiteIPv6 = '2001:db8::10'
-$SiteIPv4 = '198.51.100.42'
+$siteFile = Join-Path $PSScriptRoot 'site.local'
+if ((-not $SiteIPv6 -or -not $SiteIPv4) -and (Test-Path -LiteralPath $siteFile)) {
+    $site = ConvertFrom-StringData ([IO.File]::ReadAllText($siteFile))
+    if (-not $SiteIPv6) { $SiteIPv6 = $site.SiteIPv6 }
+    if (-not $SiteIPv4) { $SiteIPv4 = $site.SiteIPv4 }
+}
+if (-not $SiteIPv6 -or -not $SiteIPv4) {
+    throw '缺少站点地址：在本目录的 site.local 里写 SiteIPv6=<地址> 和 SiteIPv4=<地址> 两行，或用 -SiteIPv6/-SiteIPv4 传入。'
+}
 $SitePort = 3478
 $StunTimeoutMs = 2000
 $CloudflareHost = 'stun.cloudflare.com'
@@ -517,7 +527,11 @@ $script:Lines | Out-File -FilePath $reportPath -Encoding UTF8
 $htmlSource = Join-Path $PSScriptRoot 'ice-test.html'
 $htmlTarget = Join-Path $OutputDir 'ice-test.html'
 if (Test-Path $htmlSource) {
-    Copy-Item -Path $htmlSource -Destination $htmlTarget -Force
+    # The page ships with Cloudflare only; its copy also gets this Site's STUN.
+    $textarea = '<textarea id="urls" spellcheck="false">'
+    $siteUrls = 'stun:[' + $SiteIPv6 + ']:' + $SitePort + "`n" + 'stun:' + $SiteIPv4 + ':' + $SitePort + "`n"
+    $html = [IO.File]::ReadAllText($htmlSource).Replace($textarea, $textarea + $siteUrls)
+    [IO.File]::WriteAllText($htmlTarget, $html)
 } else {
     Add-Line '警告：找不到 ice-test.html，浏览器测试跳过。'
 }

@@ -4,11 +4,16 @@ param(
     [string]$Repository = (Split-Path -Parent $PSScriptRoot),
     [string]$OutputRoot = (Join-Path $PSScriptRoot '..\..\PIIK-project\releases'),
     # Approved in a new App configuration, so friends can use the private Site at once.
-    [string]$AppDefaultSite = 'https://198.51.100.42/piik/'
+    # Set PIIK_PRIVATE_SITE once per machine; the address stays out of Git.
+    [string]$AppDefaultSite = $env:PIIK_PRIVATE_SITE
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+
+if (-not $AppDefaultSite) {
+    throw 'Set PIIK_PRIVATE_SITE to the private Site URL, or pass -AppDefaultSite.'
+}
 
 $Repository = (Resolve-Path -LiteralPath $Repository).Path
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
