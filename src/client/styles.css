@@ -1160,7 +1160,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-agora-quota { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; }
 .lr-agora-quota small, .lr-agora-quota-session { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .lr-agora-quota.is-warn small { color: var(--warn); }
-.lr-agora-quota .lr-btn { --button-size: 22px; --button-icon-size: 15px; }
+.lr-agora-quota .lr-btn { --button-size: 22px; --button-icon-size: 15px; --button-padding: 2px; }
 .lr-agora-quota-session { display: block; }
 .lr-input.lr-video-size { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; gap: 5px; width: 176px; }
 .lr-resolution-controls { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
