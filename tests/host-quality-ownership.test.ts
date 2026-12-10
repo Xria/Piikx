@@ -34,7 +34,7 @@ const source = ts.createSourceFile("HostPage.tsx", readFileSync(
 ), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const owners = new Set(["changeQuality", "commitQuality", "rememberQuality", "loadAppQualityPreference", "handleSignalMessage",
   "switchSource", "watchCaptureEnd", "switchNativeSource", "switchToNativeSource", "startBrowserAudio", "createBrowserAudio", "changeCommentary", "retireNativeSenderPeers", "finishSourceSwitch", "replaceBrowserStream", "recoverBrowserFanout", "disposeNativeShare",
-  "acquireNativeClient", "requestSharing", "nativeAv1Available", "nativeCaptureCodec", "startNativeShare", "startBrowserNativeIngress",
+  "acquireNativeClient", "requestSharing", "nativeAv1Blocker", "nativeAv1Available", "nativeCaptureCodec", "startNativeShare", "startBrowserNativeIngress",
   "createNativePreview", "failNativePreview", "reconnectNativePreview", "reportHostChildFailure", "hostChildIsAssigned", "prepareHostChild",
   "connectNativeClient", "handleNativeClientClosed", "releaseUnusedNativeClient", "closeCaptureSourcePicker",
   "openCaptureSourcePicker", "startBrowserShareFromPicker", "startNativeShareFromPicker",
@@ -1988,12 +1988,12 @@ describe("Host quality ownership", () => {
   });
 
   it.each([
-    [true, true, true, "av1"],
-    [true, false, false, "av1"],
-    [true, true, false, "auto"],
-    [false, true, true, "auto"],
+    [true, true, true, "av1", null],
+    [true, false, false, "av1", null],
+    [true, true, false, "auto", "host.av1Fallback.sfu"],
+    [false, true, true, "auto", "host.av1Fallback.encoder"],
   ] as const)("requests Native AV1 only with an AV1 encoder and an AV1-capable SFU: encoder=%s, sfu=%s, sfuAv1=%s",
-    async (encoder, sfu, sfuAv1, expected) => {
+    async (encoder, sfu, sfuAv1, expected, notice) => {
       const current = fixture();
       current.videoCodecModeRef.current = "av1";
       Object.assign(current.client.health.nativeMedia, { hardwareAV1: encoder });
@@ -2005,6 +2005,10 @@ describe("Host quality ownership", () => {
       expect(path).toHaveBeenCalledWith([], expected, true);
       await current.startNative();
       expect(current.client.startShare).toHaveBeenCalledWith(expect.objectContaining({ codec: expected }), undefined);
+      const fallbackNotices = current.setNoticeValue.mock.calls
+        .map(([value]) => (value as { key?: string } | null)?.key)
+        .filter(key => key?.startsWith("host.av1Fallback."));
+      expect(fallbackNotices).toEqual(notice ? [notice] : []);
     });
 
   it("starts an H264-only Native source and room without a Browser preview, and keeps source controls and termination", async () => {

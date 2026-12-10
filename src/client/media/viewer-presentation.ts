@@ -1,6 +1,7 @@
 import type { ServerMessage } from "../../shared/protocol";
 import type { CopyKey } from "../ui/copy";
 import type { SignalConnectionState } from "../types";
+import type { VideoReceiveFailure } from "../webrtc/video-codec";
 
 export type ViewerHostState =
   | "unknown"
@@ -29,7 +30,7 @@ export type ViewerFailureCode =
   | "HOST_OFFLINE"
   | "ROUTE_EXHAUSTED"
   | "AUTOPLAY_BLOCKED"
-  | "VIDEO_REJECTED"
+  | VideoReceiveFailure
   | "PLAYBACK_FAILED";
 
 export type ViewerMessageKey = Extract<CopyKey, `viewer.msg.${string}`>;
@@ -110,7 +111,7 @@ export interface ViewerPresentationState {
   autoplayBlockedGeneration: number | null;
   playbackFailedGeneration: number | null;
   runtimeFailure: "SERVER_ERROR" | null;
-  receiveFailure: "VIDEO_REJECTED" | null;
+  receiveFailure: VideoReceiveFailure | null;
 }
 
 export type ViewerPresentationAction =
@@ -120,7 +121,7 @@ export type ViewerPresentationAction =
       failure?: ViewerFailureCode | null;
     }
   | { type: "signal"; signal: SignalConnectionState }
-  | { type: "receive-failure"; revision: number; failure: "VIDEO_REJECTED" | null }
+  | { type: "receive-failure"; revision: number; failure: VideoReceiveFailure | null }
   | { type: "host"; host: ViewerHostState }
   | {
       type: "route";
@@ -564,8 +565,9 @@ export function deriveViewerPresentation(
   // A failed route explains missing media only while the Host can publish.
   // Keep the fact: Host reconnection alone does not repair that route.
   if (state.host === "online" && state.routeStatus?.state === "failed") {
-    if (state.receiveFailure === "VIDEO_REJECTED") {
-      return presentation("video-rejected", "viewer.msg.videoRejected", frameOverlay, state, "VIDEO_REJECTED");
+    if (state.receiveFailure) {
+      return presentation("video-rejected", state.receiveFailure === "AV1_REJECTED"
+        ? "viewer.msg.av1Rejected" : "viewer.msg.videoRejected", frameOverlay, state, state.receiveFailure);
     }
     return presentation(
       "route-failed",

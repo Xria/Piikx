@@ -73,6 +73,18 @@ describe("Viewer presentation reducer", () => {
       .receiveFailure).toBeNull();
   });
 
+  it("names AV1 when the rejected offer carried only AV1", () => {
+    const failed = apply(
+      { type: "access", access: "ready" }, { type: "host", host: "online" },
+      { type: "route", revision: 2, phase: "prepare", kind: "sfu" },
+      { type: "receive-failure", revision: 2, failure: "AV1_REJECTED" },
+      { type: "route-status", revision: 2, state: "failed" },
+    );
+    expect(deriveViewerPresentation(failed)).toMatchObject({
+      stage: "video-rejected", messageKey: "viewer.msg.av1Rejected", failureCode: "AV1_REJECTED",
+    });
+  });
+
   it("does not replace a healthy picture with a rejected preparation", () => {
     const state = apply(
       { type: "access", access: "ready" }, { type: "host", host: "online" },

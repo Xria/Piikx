@@ -9,6 +9,7 @@ import type {
 } from "../../shared/protocol";
 import { SfuSubscriber } from "../sfu/subscriber";
 import type { ConnectionMetrics } from "../types";
+import type { VideoReceiveFailure } from "../webrtc/video-codec";
 import type { SfuConnectionConfig } from "../sfu/publisher";
 import {
   SfuQualityProbe,
@@ -96,7 +97,7 @@ interface ViewerSfuRouteEvents {
   ) => void;
   /** A prepared relay subscription connected; its first frame is still unproved. */
   onSfuCandidateConnected?: (revision: number) => void;
-  onSfuFailure?: (failure: "VIDEO_REJECTED" | null, revision: number) => void;
+  onSfuFailure?: (failure: VideoReceiveFailure | null, revision: number) => void;
   send: (message: ClientMessage) => boolean;
   createSubscriber?: (
     events: {
@@ -108,7 +109,7 @@ interface ViewerSfuRouteEvents {
       onStats: (metrics: ConnectionMetrics) => void;
       onFirstDecodedFrame: () => boolean;
       onState: (state: "connected" | "reconnecting") => void;
-      onDisconnected: (failure?: "VIDEO_REJECTED") => void;
+      onDisconnected: (failure?: VideoReceiveFailure) => void;
     },
     config: SfuConnectionConfig,
   ) => ViewerSubscriberTransport;
@@ -520,7 +521,7 @@ export class ViewerSfuRoute {
           void this.queueTransition(() => this.promotePendingSfu(slot));
         }
       },
-      onDisconnected: (failure?: "VIDEO_REJECTED") => this.failSubscriberSlot(slot, failure),
+      onDisconnected: (failure?: VideoReceiveFailure) => this.failSubscriberSlot(slot, failure),
     };
     const subscriber =
       this.events.createSubscriber?.(subscriberEvents, message) ??
@@ -979,7 +980,7 @@ export class ViewerSfuRoute {
     await disconnectSubscriber(active.subscriber);
   }
 
-  private handleFailure(slot: ViewerSubscriberSlot, failure?: "VIDEO_REJECTED"): void {
+  private handleFailure(slot: ViewerSubscriberSlot, failure?: VideoReceiveFailure): void {
     if (this.closed || slot.failed) {
       return;
     }
@@ -1024,7 +1025,7 @@ export class ViewerSfuRoute {
     }
   }
 
-  private failSubscriberSlot(slot: ViewerSubscriberSlot, failure?: "VIDEO_REJECTED"): void {
+  private failSubscriberSlot(slot: ViewerSubscriberSlot, failure?: VideoReceiveFailure): void {
     if (this.pending !== slot && this.active !== slot) {
       slot.failed = true;
       return;

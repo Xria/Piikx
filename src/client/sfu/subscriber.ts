@@ -9,7 +9,7 @@ import {
   decodedVideoFrameSamples,
 } from "../webrtc/stats";
 import { preferScreenAudioStereo } from "../webrtc/opus-receive-sdp";
-import { requireReceivingVideo, VideoReceiveRejectedError } from "../webrtc/video-codec";
+import { requireReceivingVideo, VideoReceiveRejectedError, type VideoReceiveFailure } from "../webrtc/video-codec";
 import { observeDecodedFrameProof } from "../media/decoded-frame-proof";
 import { SfuPeer, type SfuConnectionConfig } from "./peer";
 
@@ -22,7 +22,7 @@ interface SubscriberEvents {
   onStats?: (metrics: ConnectionMetrics) => void;
   onFirstDecodedFrame?: () => boolean;
   onState?: (state: "connected" | "reconnecting") => void;
-  onDisconnected?: (failure?: "VIDEO_REJECTED") => void;
+  onDisconnected?: (failure?: VideoReceiveFailure) => void;
 }
 
 interface SubscribedTrack {
@@ -110,7 +110,7 @@ export class SfuSubscriber {
         if (peer.pc.connectionState === "connected") this.restartPending = false;
       });
     } catch (error) {
-      if (this.peer === peer) this.fail(error instanceof VideoReceiveRejectedError ? "VIDEO_REJECTED" : undefined);
+      if (this.peer === peer) this.fail(error instanceof VideoReceiveRejectedError ? error.failure : undefined);
     }
   }
 
@@ -179,7 +179,7 @@ export class SfuSubscriber {
     this.streamEmitted = false;
   }
 
-  private fail(failure?: "VIDEO_REJECTED"): void {
+  private fail(failure?: VideoReceiveFailure): void {
     if (this.closed) return;
     void this.disconnect();
     this.events.onDisconnected?.(failure);

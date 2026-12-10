@@ -460,8 +460,8 @@ export class ViewerPeer implements ViewerMediaPeer {
   }
 
   private failOffer(error: unknown, parentPeerId: string, connectionId: string): void {
-    this.setError(error, error instanceof VideoReceiveRejectedError
-      ? "viewer.msg.videoRejected" : "host.fail.connection");
+    this.setError(error, !(error instanceof VideoReceiveRejectedError) ? "host.fail.connection"
+      : error.failure === "AV1_REJECTED" ? "viewer.msg.av1Rejected" : "viewer.msg.videoRejected");
     if (
       this.recoveryOwner === "viewer" &&
       !this.recoveryBudget.exhaustedReported &&

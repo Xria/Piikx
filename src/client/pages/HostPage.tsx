@@ -1471,10 +1471,15 @@ export function HostPage({
     );
   }
 
-  // Native AV1 sends AV1 only; an SFU must be able to forward it. Without a
-  // hardware AV1 encoder the AV1 mode keeps native capture's Auto rule.
+  // Native AV1 sends AV1 only; an SFU must be able to forward it. When either
+  // is missing the AV1 mode keeps native capture's Auto rule and names why.
+  function nativeAv1Blocker(client: NativeClient | null | undefined): "encoder" | "sfu" | null {
+    if (client?.health.nativeMedia.hardwareAV1 !== true) return "encoder";
+    return sfuAvailable && !sfuAv1Available ? "sfu" : null;
+  }
+
   function nativeAv1Available(client: NativeClient | null | undefined): boolean {
-    return client?.health.nativeMedia.hardwareAV1 === true && (!sfuAvailable || sfuAv1Available);
+    return nativeAv1Blocker(client) === null;
   }
 
   function nativeCaptureCodec(client: NativeClient): NativeVideoCodec | "auto" {
@@ -1598,6 +1603,8 @@ export function HostPage({
         }
       });
       nativeEventCleanupRef.current = nativeEventCleanup;
+      // A new App capture under the AV1 choice says why it kept native Auto.
+      const av1Blocker = !nativeModeRef.current && videoCodecModeRef.current === "av1" ? nativeAv1Blocker(client) : null;
       const started = await client.startShare({
         shareId: nativeShareId,
         source: target,
@@ -1620,6 +1627,7 @@ export function HostPage({
         return null;
       }
       if (nativeConnection.current !== client || nativeSourceSelectionRef.current !== selection) throw new NativeRequestError("unavailable", "start-share");
+      if (av1Blocker) setNoticeKey(av1Blocker === "encoder" ? "host.av1Fallback.encoder" : "host.av1Fallback.sfu", "warning", "warn");
       nativeSourceAudioRef.current ??= started.sourceAudio ?? started.audio;
       if (!replacement) audioAvailableRef.current = nativeSourceAudioRef.current || audioAvailableRef.current;
       if (!replacement) videoCodecRef.current = nativeVideoCodecPreference(started.codec);
@@ -4407,7 +4415,14 @@ export function HostPage({
     : MAX_AUDIO_SEND_BITRATE);
   const videoLimits = videoCaptureLimits(nativeActive ? nativeConnection.current?.health.nativeMedia : undefined);
   // AV1 is available through this Browser's sender or the App's hardware encoder.
-  const av1Available = av1Sendable || nativeAv1Available(nativeConnection.current);
+  // Its hint states what each capture path will actually send.
+  const nativeAv1 = nativeConnection.current ? nativeAv1Blocker(nativeConnection.current) ?? "ready" : null;
+  const av1Available = av1Sendable || nativeAv1 === "ready";
+  const av1Hint = av1Available ? [
+    t(av1Sendable ? "host.advanced.codec.av1Browser" : "host.advanced.codec.av1BrowserUnavailable"),
+    ...(nativeAv1 ? [t(nativeAv1 === "ready" ? "host.advanced.codec.av1Native"
+      : nativeAv1 === "encoder" ? "host.advanced.codec.av1NativeNoEncoder" : "host.advanced.codec.av1NativeNoSfu")] : []),
+  ].join("\n") : t("host.advanced.codec.av1Unavailable");
   const nativePermissionIntent = androidAppIntent(nativeConnection.current?.health.activationURL);
   const confirmNativeCapture = Boolean(nativePermissionIntent && (
     (phase === "starting" && !nativeActive && nativeSourceSelectionRef.current) ||
@@ -4787,9 +4802,8 @@ export function HostPage({
                         ? resolvedVideoCodec
                           ? `${t("host.advanced.codec.auto")} (${resolvedVideoCodec.toUpperCase()})`
                           : `${t("host.advanced.codec.auto")}\n${t("host.advanced.codec.autoHint")}`
-                        : `${mode.toUpperCase()}\n${t(mode === "vp8" ? "host.advanced.codec.vp8Hint"
-                          : mode === "h264" ? "host.advanced.codec.h264Hint"
-                            : av1Available ? "host.advanced.codec.av1Hint" : "host.advanced.codec.av1Unavailable")}`}
+                        : `${mode.toUpperCase()}\n${mode === "vp8" ? t("host.advanced.codec.vp8Hint")
+                          : mode === "h264" ? t("host.advanced.codec.h264Hint") : av1Hint}`}
                       hint="hint-codec" onClick={() => changeVideoCodecMode(mode)}>
                       {mode === "auto" && !vis ? t("host.advanced.codec.auto") : mode.toUpperCase()}
                     </Chip>

@@ -1661,8 +1661,9 @@ export function ViewerPage({
     }
 
     function noteReceiveFailure(snapshot: PeerSnapshot, revision: number): void {
-      dispatchPresentation({ type: "receive-failure", revision,
-        failure: snapshot.error?.key === "viewer.msg.videoRejected" ? "VIDEO_REJECTED" : null });
+      const key = snapshot.error?.key;
+      dispatchPresentation({ type: "receive-failure", revision, failure: key === "viewer.msg.av1Rejected"
+        ? "AV1_REJECTED" : key === "viewer.msg.videoRejected" ? "VIDEO_REJECTED" : null });
     }
 
     async function handleMessage(

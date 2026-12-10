@@ -198,8 +198,11 @@ export function normalizeVideoOfferSdp(sdp: string): string {
   return changed ? lines.join(sdp.includes("\r\n") ? "\r\n" : "\n") : sdp;
 }
 
+/** AV1_REJECTED names an AV1-only offer, which the Host can replace with H264. */
+export type VideoReceiveFailure = "VIDEO_REJECTED" | "AV1_REJECTED";
+
 export class VideoReceiveRejectedError extends Error {
-  constructor() { super("Browser rejected the offered video"); }
+  constructor(readonly failure: VideoReceiveFailure) { super("Browser rejected the offered video"); }
 }
 
 // JSEP rejects a media section with port zero. Let the Browser negotiate codecs;
@@ -215,7 +218,12 @@ export function requireReceivingVideo(
     return media.type === "video" && (media.port !== 0 || media.bundleOnly !== undefined) &&
       direction !== "inactive" && direction !== "recvonly" ? [index] : [];
   });
-  if (sendingVideo.length > 0 && sendingVideo.every(index =>
+  if (sendingVideo.length === 0 || !sendingVideo.every(index =>
     local.media[index]?.type === "video" && local.media[index]?.port === 0,
-  )) throw new VideoReceiveRejectedError();
+  )) return;
+  const offered = sendingVideo.flatMap(index => (remote.media[index]?.rtp ?? [])
+    .map(({ codec }) => `video/${codec.toLowerCase()}`)
+    .filter(mimeType => !REPAIR_CODEC_MIME_TYPES.has(mimeType)));
+  throw new VideoReceiveRejectedError(offered.length > 0 && offered.every(mimeType => mimeType === "video/av1")
+    ? "AV1_REJECTED" : "VIDEO_REJECTED");
 }

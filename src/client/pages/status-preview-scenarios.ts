@@ -149,6 +149,12 @@ export const STATUS_SCENARIOS: readonly StatusScenario[] = [
     { type: "receive-failure", revision: 1, failure: "VIDEO_REJECTED" },
     { type: "route-status", revision: 1, state: "failed" },
   ]),
+  scenario("av1-rejected", "浏览器不能解码 AV1", "分享方只发 AV1，这台浏览器解不了；点明 AV1，让观众换浏览器或请分享方改用 H264。", [
+    ...ready,
+    { type: "route", revision: 1, phase: "prepare", kind: "p2p" },
+    { type: "receive-failure", revision: 1, failure: "AV1_REJECTED" },
+    { type: "route-status", revision: 1, state: "failed" },
+  ]),
   scenario("waiting-host", "等待房主开始分享", "房间存在，当前没有共享源。", [{ type: "access", access: "ready" }]),
   scenario("host-absence-snapshot", "重连后只确认房主不在线", "快照没有说明房主为何不在线；用中性等待，不推断主动停播或连接中断。", [
     ...ready, { type: "host", host: "unknown" },

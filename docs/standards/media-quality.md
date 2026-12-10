@@ -301,9 +301,11 @@ Windows native capture uses the same controls. Its AV1 choice, under
 [private ADR-P0004](../private/adr/p0004-native-av1-full-chain.zh-CN.md), sends
 hardware AV1 Main only (direct NVENC on NVIDIA, otherwise a Media Foundation
 encoder) when the App reports an AV1 encoder and an existing SFU advertises
-`sfuAv1`; otherwise it keeps native Auto. Native Auto never selects AV1, and
-native AV1 never changes codec on failure. It has no compatible output: a Viewer
-that cannot decode AV1 sees the codec rejection message. App receivers prefer
+`sfuAv1`; otherwise it keeps native Auto and the Host is told which of the two
+is missing. The AV1 choice's hint states this per capture path before sharing.
+Native Auto never selects AV1, and native AV1 never changes codec on failure. It
+has no compatible output: a Viewer that cannot decode AV1 sees a rejection
+message naming AV1 and asking for H264. App receivers prefer
 the compatible codec of a mixed Browser offer and forward an AV1-only offer
 unchanged, without deriving lower outputs. Agora re-encodes H.264 from the Host
 page's preview, as for native VP8. H264 selects the

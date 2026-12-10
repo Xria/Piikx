@@ -43,6 +43,25 @@ it("recognizes a Browser-rejected video answer without inferring codec support",
     answer(rejected))).toThrow(VideoReceiveRejectedError);
 });
 
+it("names an AV1-only offer that the Browser rejected", () => {
+  const offer = (sdp: string): RTCSessionDescriptionInit => ({ type: "offer", sdp });
+  const rejected: RTCSessionDescriptionInit = { type: "answer", sdp: "m=video 0 UDP/TLS/RTP/SAVPF 120\r\n" };
+  const failure = (sdp: string) => {
+    try {
+      requireReceivingVideo(offer(sdp), rejected);
+    } catch (error) {
+      return error instanceof VideoReceiveRejectedError ? error.failure : error;
+    }
+    return null;
+  };
+  const section = (codecs: string[]) => `m=video 9 UDP/TLS/RTP/SAVPF ${codecs.map((_, index) => 96 + index).join(" ")}\r\n` +
+    "a=sendonly\r\n" + codecs.map((codec, index) => `a=rtpmap:${96 + index} ${codec}/90000\r\n`).join("");
+  expect(failure(section(["AV1", "rtx"]))).toBe("AV1_REJECTED");
+  expect(failure(section(["AV1", "H264", "rtx"]))).toBe("VIDEO_REJECTED");
+  expect(failure(section(["H264"]))).toBe("VIDEO_REJECTED");
+  expect(failure(section(["rtx"]))).toBe("VIDEO_REJECTED");
+});
+
 it.each(["\r\n", "\n"])("removes orphan codec attributes within each offered video section (%j)", newline => {
   const lines = [
     "v=0", "a=x-session:keep",
