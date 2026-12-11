@@ -73,6 +73,9 @@ type session struct {
 	reportManualNonce          string
 	reportManualExpiresAtMs    int64
 	nextReportManualAtMs       int64
+	reportFailureNonce         string
+	reportFailureExpiresAtMs   int64
+	nextReportFailureAtMs      int64
 	viewerReportStatus         string
 	// relayUsage remembers the latest metering sent to this Host; the
 	// heartbeat skips unchanged numbers.

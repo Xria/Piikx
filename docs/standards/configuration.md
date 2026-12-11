@@ -302,6 +302,13 @@ self-initiated. Manual and automatic uploads share an incremental cursor and the
 same archive and retention limits, while the five-minute automatic timer runs
 independently.
 
+When site monitoring records a Viewer's failed first viewing or an interruption
+that does not recover, the Server immediately asks that Viewer for one report,
+at most once per 60 seconds per connection and not while a Host collection is
+pending for it. Only Viewers in Browser Debug mode answer. The report continues
+the automatic incremental cursor, is archived under `viewer/auto`, and does not
+change the automatic timer or either manual cooldown.
+
 Server Debug is controlled by its startup environment or CLI. Browser `?debug=1`
 enables full Browser collection and, for supported Hosted Viewers, the automatic
 uploads above. The resident support history exists without that flag; only its

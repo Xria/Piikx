@@ -111,6 +111,7 @@ func (s *Server) monitorRouteFailure(roomID, peerID, reason string) {
 			s.recordWatch(roomID, watch, monitor.ViewerWatchLost, s.now(), "", reason)
 			watch.state = watchLost
 			watch.attempts = nil
+			s.collectFailedViewerReport(roomID, peerID)
 			return
 		}
 	}
@@ -122,6 +123,7 @@ func (s *Server) monitorFirstWatchFailure(roomID, peerID, reason string) {
 		if watch := observation.viewers[peerID]; watch != nil && watch.state == watchWaiting {
 			s.recordWatch(roomID, watch, monitor.ViewerWatchFailed, s.now(), "", reason)
 			watch.state = watchFailed
+			s.collectFailedViewerReport(roomID, peerID)
 		}
 	}
 }

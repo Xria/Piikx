@@ -7,10 +7,11 @@ import (
 )
 
 const (
-	viewerReportCooldownMs = 30_000
-	reportTokenTTLMs       = 60_000
-	reportAutoIntervalMs   = 4 * 60_000
-	reportManualCooldownMs = 60_000
+	viewerReportCooldownMs  = 30_000
+	reportTokenTTLMs        = 60_000
+	reportAutoIntervalMs    = 4 * 60_000
+	reportManualCooldownMs  = 60_000
+	reportFailureCooldownMs = 60_000
 )
 
 type viewerReportRound struct {
@@ -165,6 +166,36 @@ func (s *Server) requestViewerReports(sess *session, actor *authenticatedSession
 	}
 }
 
+// collectFailedViewerReport requests a diagnostic for a monitored watch failure.
+// The caller holds the signaling lock.
+func (s *Server) collectFailedViewerReport(roomID, peerID string) {
+	now := s.now()
+	if !s.reportUpload || now < 0 {
+		return
+	}
+	viewer, ok := s.store.GetConnectedViewer(roomID, peerID)
+	if !ok {
+		return
+	}
+	sess := s.sessionsByID[viewer.SessionID]
+	if sess == nil || !sess.open() || sess.authenticated == nil ||
+		sess.authenticated.role != protocol.RoleViewer || sess.authenticated.roomID != roomID ||
+		!s.isCurrentSession(sess) || sess.viewerReportStatus != "ready" || now < sess.nextReportFailureAtMs {
+		return
+	}
+	// The Viewer only keeps one pending legacy upload. Preserve the Host's request.
+	if round := s.viewerReportRounds[roomID]; round != nil && round.pending[sess.sessionID] != nil {
+		return
+	}
+	sess.reportFailureNonce = opaqueID()
+	sess.reportFailureExpiresAtMs = now + reportTokenTTLMs
+	sess.nextReportFailureAtMs = now + reportFailureCooldownMs
+	s.send(sess, protocol.ViewerReportRequestMessage{
+		Type: "viewer-report-request", RequestID: opaqueID(),
+		UploadToken: sess.sessionID + "." + sess.reportFailureNonce,
+	})
+}
+
 func (s *Server) failViewerReport(roomID, viewerSessionID, requestID, reason string) {
 	round := s.viewerReportRounds[roomID]
 	if round == nil || (requestID != "" && round.requestID != requestID) {
@@ -259,11 +290,18 @@ func (s *Server) debugReportGrant(token string, consume bool) (DebugReportGrant,
 		}
 		return DebugReportGrant{RoomID: roomID, Role: string(role), Manual: true, Receipt: true}, true
 	}
-	// Legacy host-requested Viewer upload: the round owns the token and the
-	// host receives the saved/failed message after the write.
 	if role != protocol.RoleViewer {
 		return DebugReportGrant{}, false
 	}
+	if now < sess.reportFailureExpiresAtMs &&
+		subtle.ConstantTimeCompare([]byte(nonce), []byte(sess.reportFailureNonce)) == 1 {
+		if consume {
+			sess.reportFailureNonce = ""
+		}
+		return DebugReportGrant{RoomID: roomID, Role: string(role)}, true
+	}
+	// Legacy host-requested Viewer upload: the round owns the token and the
+	// host receives the saved/failed message after the write.
 	round := s.viewerReportRounds[roomID]
 	if round == nil || s.viewerReportHost(round) == nil {
 		return DebugReportGrant{}, false

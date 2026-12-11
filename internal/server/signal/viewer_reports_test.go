@@ -6,7 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TNTcraftHIM/Piik/internal/server/monitor"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
+	"github.com/TNTcraftHIM/Piik/internal/server/sfu"
+	"github.com/TNTcraftHIM/Piik/internal/server/sfu/sfutest"
 )
 
 func nextReportEvent[T protocol.ServerMessage](client *testClient, kind string) T {
@@ -35,6 +38,172 @@ func reportSignalBarrier(client *testClient) {
 func subscribeViewerReport(client *testClient, status string) {
 	client.sendJSON(map[string]any{"type": "subscribe-viewer-report", "status": status})
 	reportSignalBarrier(client)
+}
+
+func exhaustViewerReportTestRoute(t *testing.T, viewer *testClient, prepared routeUpdate) {
+	t.Helper()
+	failMonitorRoute(viewer, "prepare", prepared.Revision, prepared.Candidate.ConnectionID)
+	expectMatch(t, viewer.next("route-status").raw, `{"state":"failed","reason":"route-exhausted"}`)
+}
+
+func TestFirstWatchFailureRequestsViewerReport(t *testing.T) {
+	h, clock, events := monitorHarness(t, harnessOptions{reportUpload: true})
+	host := openClient(t, h)
+	authenticate(t, host, h.room, protocol.RoleHost, "report-host", 1, testShareGeneration, presenceOptions{roomSession: true})
+	viewer := openClient(t, h)
+	authenticate(t, viewer, h.room, protocol.RoleViewer, "report-viewer", 0, "", presenceOptions{})
+	subscribeViewerReport(viewer, "ready")
+
+	issuedAt := clock.now()
+	viewer.sendText(`{"type":"request-viewer-report-upload"}`)
+	auto := nextReportEvent[protocol.ViewerReportUploadMessage](viewer, "viewer-report-upload").UploadToken
+	viewer.sendText(`{"type":"request-debug-report-upload","manual":true}`)
+	manual := nextReportEvent[protocol.DebugReportUploadMessage](viewer, "debug-report-upload").UploadToken
+	exhaustViewerReportTestRoute(t, viewer, nextPreparedRoute(t, viewer))
+	if last := events(); last[len(last)-1].Type != monitor.ViewerWatchFailed {
+		t.Fatalf("route exhaustion did not record a first-watch failure: %+v", last)
+	}
+	first := nextReportEvent[protocol.ViewerReportRequestMessage](viewer, "viewer-report-request")
+	if _, ok := viewer.tryNext("viewer-report-request", 0); ok {
+		t.Fatal("one watch failure sent multiple report requests")
+	}
+	if role, ok := h.server.AuthorizeDebugReportUpload(first.UploadToken); !ok || role != "viewer" {
+		t.Fatalf("failure token authorization = %q, %v", role, ok)
+	}
+	wantAuto := DebugReportGrant{RoomID: h.room.RoomID, Role: "viewer"}
+	if grant, ok := h.server.ConsumeDebugReportToken(first.UploadToken); !ok || grant != wantAuto {
+		t.Fatalf("failure token grant = %+v, %v, want %+v", grant, ok, wantAuto)
+	}
+	if _, ok := h.server.ConsumeDebugReportToken(first.UploadToken); ok || authorizeReportUpload(h.server, first.UploadToken) {
+		t.Fatal("failure token was reusable")
+	}
+	if grant, ok := h.server.ConsumeDebugReportToken(auto); !ok || grant != wantAuto {
+		t.Fatalf("periodic token grant after watch failure = %+v, %v", grant, ok)
+	}
+	wantManual := DebugReportGrant{RoomID: h.room.RoomID, Role: "viewer", Manual: true, Receipt: true}
+	if grant, ok := h.server.ConsumeDebugReportToken(manual); !ok || grant != wantManual {
+		t.Fatalf("self-manual token grant after watch failure = %+v, %v", grant, ok)
+	}
+	sessionID, _, _ := protocol.SessionTokenParts(first.UploadToken)
+	h.locked(func() {
+		sess := h.server.sessionsByID[sessionID]
+		if sess.nextReportAutoAtMs != issuedAt+reportAutoIntervalMs || sess.nextReportManualAtMs != issuedAt+reportManualCooldownMs {
+			t.Fatalf("failure request changed upload schedules: auto at %d, self-manual at %d",
+				sess.nextReportAutoAtMs, sess.nextReportManualAtMs)
+		}
+	})
+
+	// New shares can fail again on the same Viewer connection.
+	failNextShare := func(previous, next string) {
+		host.sendJSON(map[string]any{"type": "stop-sharing", "shareGeneration": previous})
+		viewer.next("sharing-stopped")
+		host.sendJSON(map[string]any{"type": "start-sharing", "shareGeneration": next,
+			"routePolicy": protocol.RoutePolicy{PeerOnly: true}})
+		host.next("sharing-started")
+		exhaustViewerReportTestRoute(t, viewer, nextPreparedRoute(t, viewer))
+	}
+	clock.advance(59_999)
+	failNextShare(testShareGeneration, "report-cooldown-share")
+	if _, ok := viewer.tryNext("viewer-report-request", 0); ok {
+		t.Fatal("another watch failure requested a report within 60 seconds")
+	}
+	clock.advance(1)
+	failNextShare("report-cooldown-share", "report-after-cooldown-share")
+	later := nextReportEvent[protocol.ViewerReportRequestMessage](viewer, "viewer-report-request")
+	if later.RequestID == first.RequestID || later.UploadToken == first.UploadToken {
+		t.Fatal("later watch failure reused the request ID or token")
+	}
+	clock.advance(reportTokenTTLMs - 1)
+	if !authorizeReportUpload(h.server, later.UploadToken) {
+		t.Fatal("failure token expired before its TTL")
+	}
+	clock.advance(1)
+	if _, ok := h.server.ConsumeDebugReportToken(later.UploadToken); ok || authorizeReportUpload(h.server, later.UploadToken) {
+		t.Fatal("failure token was still valid at its expiry")
+	}
+}
+
+func TestLostWatchRequestsViewerReport(t *testing.T) {
+	fallback := &SfuFallback{Media: sfutest.New(),
+		Admission: sfu.NewAdmission(sfu.AdmissionOptions{IngressCapacity: 1, EgressCapacity: 2})}
+	h, _, events := monitorHarness(t, harnessOptions{reportUpload: true, sfu: fallback})
+	host := openClient(t, h)
+	authenticate(t, host, h.room, protocol.RoleHost, "report-host", 1, testShareGeneration, presenceOptions{})
+	viewer := openClient(t, h)
+	auth := authenticate(t, viewer, h.room, protocol.RoleViewer, "report-viewer", 0, "", presenceOptions{})
+	subscribeViewerReport(viewer, "ready")
+	readyMonitorRoute(t, viewer, nextPreparedRoute(t, viewer))
+	var active activeViewerMediaEdge
+	h.locked(func() { active, _ = h.server.router.resolveActiveViewerMediaEdge(h.room.RoomID, auth.PeerID) })
+	failMonitorRoute(viewer, "active", active.revision, active.connectionID)
+	recovery := nextPreparedRoute(t, viewer)
+	if _, ok := viewer.tryNext("viewer-report-request", 0); ok {
+		t.Fatal("interruption requested a report while recovery was still pending")
+	}
+	exhaustViewerReportTestRoute(t, viewer, recovery)
+	recorded := events()
+	if len(recorded) < 2 || recorded[len(recorded)-2].Type != monitor.ViewerWatchInterrupted ||
+		recorded[len(recorded)-1].Type != monitor.ViewerWatchLost {
+		t.Fatalf("route exhaustion did not record an interruption followed by a lost watch: %+v", recorded)
+	}
+	request := nextReportEvent[protocol.ViewerReportRequestMessage](viewer, "viewer-report-request")
+	if !authorizeReportUpload(h.server, request.UploadToken) {
+		t.Fatal("lost watch request carried an invalid report token")
+	}
+}
+
+func TestWatchFailureSkipsIneligibleViewerReport(t *testing.T) {
+	for _, test := range []struct {
+		name, status          string
+		reportUpload, monitor bool
+	}{
+		{"debug disabled", "debug-disabled", true, true},
+		{"unsupported", "unsupported", true, true},
+		{"upload unavailable", "ready", false, true},
+		{"monitoring off", "ready", true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			options := harnessOptions{reportUpload: test.reportUpload}
+			var h *harness
+			if test.monitor {
+				h, _, _ = monitorHarness(t, options)
+			} else {
+				h = startHarness(t, options)
+			}
+			host := openClient(t, h)
+			authenticate(t, host, h.room, protocol.RoleHost, "report-host", 1, testShareGeneration, presenceOptions{})
+			viewer := openClient(t, h)
+			authenticate(t, viewer, h.room, protocol.RoleViewer, "report-viewer", 0, "", presenceOptions{})
+			subscribeViewerReport(viewer, test.status)
+			exhaustViewerReportTestRoute(t, viewer, nextPreparedRoute(t, viewer))
+			if _, ok := viewer.tryNext("viewer-report-request", 0); ok {
+				t.Fatal("watch failure sent an ineligible Viewer a report request")
+			}
+		})
+	}
+}
+
+func TestWatchFailurePreservesPendingHostReport(t *testing.T) {
+	h, clock, _ := monitorHarness(t, harnessOptions{reportUpload: true})
+	host, viewer, peerID, request := startPendingViewerReport(h, true)
+	// A delayed failure notice for an unrelated request must leave this round pending.
+	clock.advance(minSignalingChallengeIntervalMs)
+	viewer.sendText(`{"type":"viewer-report-failed","requestId":"unknown-request","reason":"upload-failed"}`)
+	reportSignalBarrier(viewer)
+	exhaustViewerReportTestRoute(t, viewer, nextPreparedRoute(t, viewer))
+	if _, ok := viewer.tryNext("viewer-report-request", 0); ok {
+		t.Fatal("watch failure sent a report request while the Host's request was pending")
+	}
+	grant, ok := h.server.ConsumeDebugReportToken(request.UploadToken)
+	if !ok || !grant.Manual || grant.RequestID != request.RequestID || grant.PeerID != peerID {
+		t.Fatalf("Host round grant after watch failure = %+v, %v", grant, ok)
+	}
+	filename := fmt.Sprintf("viewer-manual-20261212T000000.000000000Z-r%s-1.json.gz", h.room.RoomID)
+	h.server.CompleteManualDebugReport(grant, filename, "2026-12-12T00:00:00.000Z")
+	saved := nextReportEvent[protocol.ViewerReportSavedMessage](host, "viewer-report-saved")
+	if saved.RequestID != request.RequestID || saved.PeerID != peerID || saved.Filename != filename {
+		t.Fatalf("Host round saved result = %+v", saved)
+	}
 }
 
 func checkReportCooldown(host *testClient, requestID string, retryAfter protocol.Int) {

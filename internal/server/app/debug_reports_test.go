@@ -240,6 +240,55 @@ func TestLegacyViewerReportUploadUsesViewerAutoArchive(t *testing.T) {
 	}
 }
 
+func TestWatchFailureReportUploadUsesViewerAutoArchive(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(t.TempDir(), "monitor.sqlite")
+	configuration := testConfig(t)
+	configuration.Monitor = &config.MonitorConfig{DatabasePath: path, AccessPassword: "test-only", RetentionDays: 90}
+	server := start(t, Options{Config: configuration, DebugReportDirectory: directory})
+	created, grant := createViewerReportRoom(t, server)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	host := openViewerReportSocket(t, ctx, server, protocol.AuthenticateHostMessage{
+		Type: "authenticate", Protocol: protocol.SignalingProtocol, Role: protocol.RoleHost,
+		RoomID: created.RoomID, ClientID: "report-host", Token: created.HostToken, RoomSession: true, RoomOnly: true,
+	})
+	const generation = "failure-report-share"
+	host.write(protocol.StartSharingMessage{Type: "start-sharing", ShareGeneration: generation,
+		RoutePolicy: protocol.RoutePolicy{PeerOnly: true}})
+	host.read("sharing-started")
+	viewer := openViewerReportSocket(t, ctx, server, protocol.AuthenticateViewerMessage{
+		Type: "authenticate", Protocol: protocol.SignalingProtocol, Role: protocol.RoleViewer,
+		RoomID: created.RoomID, ClientID: "report-viewer", ViewerGrant: grant,
+	})
+	viewer.write(protocol.SubscribeViewerReportMessage{Type: "subscribe-viewer-report", Status: "ready"})
+	viewer.read("route-update")
+	viewer.write(protocol.ViewerReceiveFailureMessage{Type: "viewer-receive-failure", ShareGeneration: generation,
+		Failure: protocol.VideoRejected})
+	request := viewer.read("viewer-report-request").(protocol.ViewerReportRequestMessage)
+	server.do(http.MethodPost, legacyViewerReportPath, withOrigin(allowedOrigin), withBearer(request.UploadToken),
+		withBody("application/gzip", viewerReportGzip(t))).expect(http.StatusNoContent, "")
+	files := debugReportFiles(t, directory, "viewer", "auto")
+	if len(files) != 1 {
+		t.Fatalf("saved viewer auto reports = %v", files)
+	}
+	checkSavedDebugReport(t, directory, "viewer", "auto", files[0])
+	if err := server.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var roomID, reason, filename string
+	err = db.QueryRow(`SELECT room_id, reason, report_filename
+		FROM monitor_events WHERE event_type = 'debug_report_saved'`).Scan(&roomID, &reason, &filename)
+	if err != nil || roomID != created.RoomID || reason != "viewer-auto" || filename != files[0] {
+		t.Fatalf("saved report event = %q, %q, %q, error %v", roomID, reason, filename, err)
+	}
+}
+
 // A classification test: each role/mode token writes only its own archive and
 // a self-initiated manual upload answers with the saved filename.
 func TestDebugReportUploadIsClassifiedByRoleAndMode(t *testing.T) {
