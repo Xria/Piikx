@@ -278,6 +278,7 @@ func New(options Options) *Controller {
 		hostPeerID:                      options.HostPeerID,
 		debugRoomID:                     options.DebugRoomID,
 		debugLog:                        options.DebugLog,
+		videoObserver:                   options.VideoObserver,
 		endpointMediaCopyCapacity:       options.EndpointMediaCopyCapacity,
 		operationTimeoutMs:              options.OperationTimeoutMs,
 		sfuEnabled:                      options.SfuEnabled,

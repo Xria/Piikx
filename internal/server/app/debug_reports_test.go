@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/TNTcraftHIM/Piik/internal/server/config"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 )
 
@@ -169,7 +171,10 @@ func TestLegacyViewerReportUploadUsesViewerAutoArchive(t *testing.T) {
 	directory := t.TempDir()
 	var now atomic.Int64
 	now.Store(time.Now().UnixMilli())
-	server := start(t, Options{DebugReportDirectory: directory, Now: now.Load})
+	path := filepath.Join(t.TempDir(), "monitor.sqlite")
+	configuration := testConfig(t)
+	configuration.Monitor = &config.MonitorConfig{DatabasePath: path, AccessPassword: "test-only", RetentionDays: 90}
+	server := start(t, Options{Config: configuration, DebugReportDirectory: directory, Now: now.Load})
 	var capabilities protocol.RuntimeCapabilities
 	if err := json.Unmarshal([]byte(server.do(http.MethodGet, "/api/capabilities").expectStatus(200).body), &capabilities); err != nil ||
 		!capabilities.ViewerReportUpload || !capabilities.ViewerReportCollection ||
@@ -217,6 +222,21 @@ func TestLegacyViewerReportUploadUsesViewerAutoArchive(t *testing.T) {
 	saved, err := os.ReadFile(filepath.Join(directory, "viewer", "auto", files[0]))
 	if err != nil || string(saved) != compressed {
 		t.Fatalf("saved file differs from the uploaded gzip: %v", err)
+	}
+	if err := server.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var count int
+	var roomID, reason, filename string
+	err = db.QueryRow(`SELECT COUNT(*), room_id, reason, report_filename
+		FROM monitor_events WHERE event_type = 'debug_report_saved'`).Scan(&count, &roomID, &reason, &filename)
+	if err != nil || count != 1 || roomID != created.RoomID || reason != "viewer-auto" || filename != files[0] {
+		t.Fatalf("saved report event = %d, %q, %q, %q, error %v", count, roomID, reason, filename, err)
 	}
 }
 

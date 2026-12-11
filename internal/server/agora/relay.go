@@ -109,6 +109,7 @@ type Relay struct {
 	subscriptions map[*subscription]struct{}
 	pausedRooms   map[string]time.Time
 	meter         *meter
+	observeUsage  func(Snapshot, time.Time)
 
 	stop chan struct{}
 	done chan struct{}
@@ -166,11 +167,22 @@ func (r *Relay) tick() {
 
 func (r *Relay) accrueLocked(now time.Time) bool {
 	spent := r.meter.accrue(now)
+	if r.observeUsage != nil {
+		r.observeUsage(r.meter.snapshotLocked(""), now)
+	}
 	if spent {
 		r.saveLocked(now)
 		r.logger.Warn("Agora relay budget is spent; Agora shares switch to P2P", "standardMinutes", int(r.meter.used/60))
 	}
 	return spent
+}
+
+// SetUsageObserver attaches an optional observer to existing metering updates.
+// The observer runs under the relay lock and must not block or do I/O.
+func (r *Relay) SetUsageObserver(observe func(Snapshot, time.Time)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.observeUsage = observe
 }
 
 func (r *Relay) finishAccrual(spent bool) {

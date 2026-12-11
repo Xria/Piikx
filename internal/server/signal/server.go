@@ -28,6 +28,7 @@ import (
 
 	"github.com/TNTcraftHIM/Piik/internal/server/agora"
 	"github.com/TNTcraftHIM/Piik/internal/server/config"
+	"github.com/TNTcraftHIM/Piik/internal/server/monitor"
 	"github.com/TNTcraftHIM/Piik/internal/server/ordered"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 	"github.com/TNTcraftHIM/Piik/internal/server/room"
@@ -87,6 +88,8 @@ type Options struct {
 	SiteAccessAtUpgrade  func(*http.Request) bool
 	ReportUpload         bool
 	PublicBaseURL        *url.URL
+	// Monitor runs under the signaling lock and must not block or do I/O.
+	Monitor func(monitor.Event)
 	// Now returns Unix milliseconds; nil uses the wall clock.
 	Now                     func() int64
 	AuthenticationTimeoutMs int
@@ -139,6 +142,8 @@ type roomShare struct {
 	coPlayGrants        []protocol.CoPlayGrant
 	agoraExhausted      bool
 	agoraQuotaSessionID string
+	monitorSeq          int64
+	monitorShare        *shareObservation
 }
 
 type senderQualityRateWindow struct {
@@ -149,7 +154,8 @@ type senderQualityRateWindow struct {
 // graceTimer callbacks compare their registered pointer so replacement or
 // cancellation invalidates a callback even after its timer has fired.
 type graceTimer struct {
-	stop func() bool
+	stop             func() bool
+	disconnectedAtMs int64
 }
 
 // Server owns room signaling and serializes its effects.
@@ -169,6 +175,7 @@ type Server struct {
 	now                       func() int64
 	afterFunc                 func(time.Duration, func()) func() bool
 	logger                    *slog.Logger
+	monitor                   func(monitor.Event)
 
 	authenticationTimeoutMs       int
 	viewerDisconnectGraceMs       int
@@ -232,6 +239,7 @@ func New(options Options) (*Server, error) {
 		now:                           options.Now,
 		afterFunc:                     options.AfterFunc,
 		logger:                        options.Logger,
+		monitor:                       options.Monitor,
 		authenticationTimeoutMs:       orDefault(options.AuthenticationTimeoutMs, defaultAuthenticationTimeoutMs),
 		viewerDisconnectGraceMs:       orDefault(options.ViewerDisconnectGraceMs, defaultViewerDisconnectGraceMs),
 		heartbeatIntervalMs:           orDefault(options.HeartbeatIntervalMs, defaultHeartbeatIntervalMs),
@@ -303,6 +311,12 @@ func New(options Options) (*Server, error) {
 		return nil, err
 	}
 	s.router = mediaRouter
+	if s.monitor != nil {
+		s.router.hooks.videoObserver = func(roomID string, rm *roomRuntime) route.VideoObserver {
+			return shareRouteObserver{server: s, roomID: roomID, runtime: rm}
+		}
+		s.router.hooks.videoRouteFailed = s.monitorRouteFailure
+	}
 	s.mu.Lock()
 	s.armHeartbeat()
 	s.mu.Unlock()
@@ -446,6 +460,11 @@ func (s *Server) hasConnectionCapacity() bool {
 func (s *Server) Close(ctx context.Context) error {
 	s.mu.Lock()
 	s.closing = true
+	if s.monitor != nil {
+		for roomID := range s.shares {
+			s.monitorShareStopped(roomID)
+		}
+	}
 	for roomID := range s.debugScreenshots {
 		s.releaseDebugScreenshots(roomID)
 	}
@@ -942,6 +961,7 @@ func (s *Server) completeAuthentication(sess *session, request authRequest, part
 		s.disconnectViewerReport(roomID, participant.Role, participant.ReplacedSessionID)
 	}
 	shareGeneration := ""
+	previousGeneration := s.shares[roomID].generation
 	if participant.Role == protocol.RoleHost && request.role == protocol.RoleHost {
 		shareGeneration = s.settleHostShare(roomID, sess.sessionID, request)
 	}
@@ -981,6 +1001,9 @@ func (s *Server) completeAuthentication(sess *session, request authRequest, part
 			sess.close(websocket.StatusInternalError, "Media assignment failed")
 			return
 		}
+	}
+	if participant.Role == protocol.RoleHost && mediaActive && shareGeneration != previousGeneration {
+		s.monitorShareStarted(roomID)
 	}
 	// The viewer's media identity is derived from the committed edge, never
 	// stored beside it; connectParticipant has just settled the graph.
@@ -1691,6 +1714,7 @@ func (s *Server) startSharing(sess *session, authenticated *authenticatedSession
 		return
 	}
 
+	s.monitorShareStarted(authenticated.roomID)
 	share = s.shares[authenticated.roomID]
 	qualitySettings := protocol.DefaultQualitySettings
 	if share.qualitySettings != nil {

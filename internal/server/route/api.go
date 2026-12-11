@@ -459,6 +459,14 @@ type RevisionSequence struct {
 	latest int64
 }
 
+// VideoObserver observes picture work under the controller caller's lock.
+// Its methods must not block or change controller state.
+type VideoObserver interface {
+	VideoDemand(peerID string, reason DemandReason, usable bool, nowMs int64)
+	VideoAttempt(peerID string, tuple CandidateTuple)
+	VideoCommit(peerID string, reason DemandReason, tuple CandidateTuple, nowMs int64)
+}
+
 // Options configures a Controller. DebugRoomID empty disables the sanitised
 // route debug events.
 type Options struct {
@@ -470,6 +478,7 @@ type Options struct {
 	// DebugLog receives sanitized route events. nil disables them; the effect
 	// layer owns environment, logger and retention policy.
 	DebugLog                  func(string, ...any)
+	VideoObserver             VideoObserver
 	EndpointMediaCopyCapacity int
 	OperationTimeoutMs        int64
 	SfuEnabled                bool
@@ -484,6 +493,7 @@ type Controller struct {
 	hostPeerID                string
 	debugRoomID               string
 	debugLog                  func(string, ...any)
+	videoObserver             VideoObserver
 	endpointMediaCopyCapacity int
 	operationTimeoutMs        int64
 	siteSfuOnly               bool // Fixed for the controller's lifetime.

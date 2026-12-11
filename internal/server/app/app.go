@@ -91,7 +91,7 @@ type Server struct {
 	debugScreenshotUploads chan struct{}
 	media                  *sfu.Media
 	agora                  *agora.Relay
-	monitor                *monitor.Recorder
+	monitor                atomic.Pointer[monitor.Recorder]
 	mediaMux               ice.UDPMux
 	sfuPublicIP            atomic.Pointer[string]
 	stopSFUDNS             func()
@@ -411,11 +411,10 @@ func (s *Server) stopServing(ctx context.Context) error {
 		err = errors.Join(err, s.mediaMux.Close())
 		s.mediaMux = nil
 	}
-	if s.monitor != nil {
-		if err := s.monitor.Close(ctx); err != nil {
+	if recorder := s.monitor.Swap(nil); recorder != nil {
+		if err := recorder.Close(ctx); err != nil {
 			s.logger.Error("Monitor shutdown did not complete", diagnostics.Error(err))
 		}
-		s.monitor = nil
 	}
 	return err
 }
@@ -435,7 +434,10 @@ func (s *Server) reconcile(ctx context.Context) error {
 		if err != nil {
 			s.logger.Error("Disabled site share monitoring after database open failure", diagnostics.Error(err))
 		} else {
-			s.monitor = recorder
+			s.monitor.Store(recorder)
+			if s.agora != nil {
+				s.agora.SetUsageObserver(observeAgoraQuota(recorder.Record))
+			}
 		}
 	}
 	// Serialize publication with shutdown; once closing is set, startup must
@@ -448,9 +450,11 @@ func (s *Server) reconcile(ctx context.Context) error {
 	if s.serveErr != nil {
 		return s.serveErr
 	}
-	// Signaling observations can take s.monitor.Record through signal.Options
-	// when enabled. The method is nonblocking and independent of Server.mu.
-	signaling, err := signal.New(s.signalOptions)
+	options := s.signalOptions
+	if recorder := s.monitor.Load(); recorder != nil {
+		options.Monitor = recorder.Record
+	}
+	signaling, err := signal.New(options)
 	if err != nil {
 		return err
 	}

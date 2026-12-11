@@ -75,6 +75,8 @@ type routerHooks struct {
 	voiceDemandChanged  func(roomID string)
 	voiceCandidateReady func(roomID, connectionID string) bool
 	voiceRouteFailed    func(roomID, peerID string)
+	videoObserver       func(roomID string, rm *roomRuntime) route.VideoObserver
+	videoRouteFailed    func(roomID, peerID, reason string)
 }
 
 // routerOptions supplies the shared mutex and timer factory.
@@ -1186,11 +1188,16 @@ func (r *router) createController(roomID string, rm *roomRuntime, host authentic
 		operationTimeoutMs = r.sfu.prepareTimeoutMs
 	}
 	sfuEnabled := r.sfu != nil && (!policy.PeerOnly || r.sfuOnly)
+	var observer route.VideoObserver
+	if r.hooks.videoObserver != nil {
+		observer = r.hooks.videoObserver(roomID, rm)
+	}
 	rm.controller = route.New(route.Options{
 		HostPeerID:                host.peerID,
 		Revisions:                 rm.revisions,
 		DebugRoomID:               roomID,
 		DebugLog:                  routeDebugSink(),
+		VideoObserver:             observer,
 		EndpointMediaCopyCapacity: r.capacity,
 		OperationTimeoutMs:        operationTimeoutMs,
 		SfuEnabled:                sfuEnabled,
@@ -1682,6 +1689,9 @@ func (r *router) sendViewerRouteStatus(roomID, viewerPeerID string, message prot
 		}
 	}
 	if viewer, ok := r.store.GetConnectedViewer(roomID, viewerPeerID); ok {
+		if message.State == "failed" && r.hooks.videoRouteFailed != nil {
+			r.hooks.videoRouteFailed(roomID, viewerPeerID, message.Reason)
+		}
 		r.hooks.sendToSession(viewer.SessionID, message)
 	}
 }

@@ -139,6 +139,9 @@ func (c *Controller) Reconcile(nowMs int64) ReconcileResult {
 		}
 		demand, _ := c.participants.Get(demandPeerID)
 		c.ensureDemand(demandPeerID, nowMs, reason)
+		if c.videoObserver != nil && c.videoWorkEnabled() && isAvailabilityOperation(reason) {
+			c.videoObserver.VideoDemand(childPeerID, reason, c.SourceVideoReady(childPeerID), nowMs)
+		}
 		var candidates []CandidatePlan
 		switch {
 		case continuation != nil:
@@ -346,6 +349,9 @@ func (c *Controller) BeginCurrentCandidate(input BeginInput) BeginResult {
 		c.debug("candidate-started", details...)
 	}
 	c.startCandidateTiming(op.demandPeerID, input.NowMs)
+	if c.videoObserver != nil && (!c.roomMedia || op.videoGeneration != "") && isAvailabilityOperation(op.reason) {
+		c.videoObserver.VideoAttempt(op.childPeerID, tuple)
+	}
 	return BeginResult{
 		Accepted:      true,
 		Operation:     c.operationSnapshot(),
@@ -518,6 +524,9 @@ func (c *Controller) CandidateReady(guard CandidateGuard, nowMs int64, commitRes
 	}
 	if op.reason == DemandPublicationAttach {
 		c.finishPublicationAttach(op, true)
+		if c.videoObserver != nil {
+			c.videoObserver.VideoCommit(op.childPeerID, op.reason, att.tuple, nowMs)
+		}
 		return SettleResult{Accepted: true, Committed: true, ActiveRevision: c.revision, Released: validation.released}
 	}
 	qualityPeer := op.reason == DemandQualityConvergence && att.tuple.Kind == UpstreamPeer
@@ -636,6 +645,9 @@ func (c *Controller) CandidateReady(guard CandidateGuard, nowMs int64, commitRes
 		}
 	}
 	released := concatResources(validation.released, c.commitAttempt(op, att))
+	if c.videoObserver != nil && (!c.roomMedia || op.videoGeneration != "") {
+		c.videoObserver.VideoCommit(op.childPeerID, op.reason, att.tuple, nowMs)
+	}
 	for _, childPeerID := range displacedSfuChildren {
 		c.ensureDemand(childPeerID, nowMs, DemandEdgeUnavailable)
 	}

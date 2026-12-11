@@ -165,9 +165,15 @@ func TestEventValidation(t *testing.T) {
 	if !valid.valid() {
 		t.Fatal("rejected a valid event")
 	}
+	for _, kind := range []EventType{AgoraQuotaLow, AgoraQuotaExhausted} {
+		if !(Event{Type: kind}).valid() || (Event{Type: kind, RoomID: "0123"}).valid() {
+			t.Errorf("invalid room validation for %s", kind)
+		}
+	}
 	for name, invalidate := range map[string]func(*Event){
 		"type":            func(e *Event) { e.Type = "unknown" },
 		"room code":       func(e *Event) { e.RoomID = "0123" },
+		"missing room":    func(e *Event) { e.RoomID = "" },
 		"capture mode":    func(e *Event) { e.CaptureMode = "app" },
 		"route policy":    func(e *Event) { e.RoutePolicy = "raw policy text" },
 		"route kind":      func(e *Event) { e.RouteKind = "peer" },

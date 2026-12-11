@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/TNTcraftHIM/Piik/internal/diagnostics"
+	"github.com/TNTcraftHIM/Piik/internal/server/monitor"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 	"github.com/TNTcraftHIM/Piik/internal/server/signal"
 )
@@ -159,6 +160,10 @@ func (s *Server) handleDebugReport(writer http.ResponseWriter, request *http.Req
 		}
 		sendJSON(writer, http.StatusServiceUnavailable, errorBody{"Report store unavailable"})
 		return
+	}
+	if recorder := s.monitor.Load(); recorder != nil {
+		recorder.Record(monitor.Event{Type: monitor.DebugReportSaved, TSMS: time.Now().UnixMilli(),
+			RoomID: grant.RoomID, ReportFilename: filename, Reason: archive.role + "-" + archive.mode})
 	}
 	if grant.RequestID != "" {
 		// Host-requested Viewer uploads still answer through the room control

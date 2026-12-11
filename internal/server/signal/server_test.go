@@ -33,6 +33,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/TNTcraftHIM/Piik/internal/server/config"
+	"github.com/TNTcraftHIM/Piik/internal/server/monitor"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 	"github.com/TNTcraftHIM/Piik/internal/server/room"
 	"github.com/TNTcraftHIM/Piik/internal/server/sfu"
@@ -411,6 +412,7 @@ type harnessOptions struct {
 	stunURLs                            []string
 	natPredictionEnabled                bool
 	reportUpload                        bool
+	monitor                             func(monitor.Event)
 	now                                 func() int64
 	store                               *room.Store
 	room                                *room.CreatedRoom
@@ -500,6 +502,7 @@ func startHarness(t *testing.T, options harnessOptions) *harness {
 		}),
 		NATPredictionEnabled: options.natPredictionEnabled,
 		ReportUpload:         options.reportUpload,
+		Monitor:              options.monitor,
 		AllowedOrigins:       map[string]struct{}{allowedOrigin: {}},
 		SiteAccessAtUpgrade: func(request *http.Request) bool {
 			return options.siteAccessPassword == "" ||

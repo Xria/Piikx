@@ -147,6 +147,9 @@ func (c *Controller) startPublicationAttach(nowMs int64) bool {
 			continue
 		}
 		c.operation = op
+		if c.videoObserver != nil {
+			c.videoObserver.VideoDemand(childID, op.reason, false, nowMs)
+		}
 		return true
 	}
 	return false
@@ -187,6 +190,9 @@ func (c *Controller) beginPublicationAttach(input BeginInput, op *operation, che
 		connectionID: input.ConnectionID, childSessionID: op.childSessionID,
 		parentSessionID: edge.ParentSessionID, publicationGeneration: edge.PublicationGeneration,
 		startedAtMs: input.NowMs, reservation: CandidateReservation{Kind: ReservationDirect},
+	}
+	if c.videoObserver != nil {
+		c.videoObserver.VideoAttempt(op.childPeerID, op.current.tuple)
 	}
 	return BeginResult{Accepted: true, Operation: c.operationSnapshot(), Released: checked.released}
 }

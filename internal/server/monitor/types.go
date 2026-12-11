@@ -53,10 +53,13 @@ const (
 var shortCode = regexp.MustCompile(`^[A-Za-z0-9_-]{0,48}$`)
 
 func (e Event) valid() bool {
+	roomOptional := false
 	switch e.Type {
 	case HostShareStarted, HostShareStopped, HostShareFailed,
 		ViewerWatchSucceeded, ViewerWatchFailed, ViewerAbandoned, ViewerWatchInterrupted,
-		ViewerWatchRecovered, ViewerWatchLost, AgoraQuotaLow, AgoraQuotaExhausted, DebugReportSaved:
+		ViewerWatchRecovered, ViewerWatchLost, DebugReportSaved:
+	case AgoraQuotaLow, AgoraQuotaExhausted:
+		roomOptional = true
 	default:
 		return false
 	}
@@ -67,7 +70,8 @@ func (e Event) valid() bool {
 	}
 	if e.TSMS < 0 || e.TSMS > maxTimestampMS || e.ShareSeq < 0 || e.ShareSeq > maxSequence ||
 		e.ViewerSeq < 0 || e.ViewerSeq > maxSequence || e.DurationMS < 0 || e.DurationMS > maxDurationMS ||
-		!protocol.ValidRoomCode(e.RoomID) || (e.RouteKind != "" && !validRouteKind(e.RouteKind)) ||
+		(!protocol.ValidRoomCode(e.RoomID) && !(roomOptional && e.RoomID == "")) ||
+		(e.RouteKind != "" && !validRouteKind(e.RouteKind)) ||
 		!shortCode.MatchString(e.Reason) || !shortCode.MatchString(e.RoutePolicy) {
 		return false
 	}

@@ -29,6 +29,7 @@ func (s *Server) setViewerReceiveFailure(actor *authenticatedSession, message pr
 		s.shares[actor.roomID] = share
 	}
 	share.receiveFailures[actor.peerID] = message.Failure
+	s.monitorFirstWatchFailure(actor.roomID, actor.peerID, string(message.Failure))
 	s.sendViewerPresence(actor.roomID)
 }
 
@@ -187,13 +188,15 @@ func (s *Server) handleDisconnect(sess *session) {
 	roomID, peerID := disconnected.RoomID, disconnected.PeerID
 	key := viewerKey(roomID, peerID)
 	timer := &graceTimer{}
+	if s.shares[roomID].monitorShare != nil {
+		timer.disconnectedAtMs = s.now()
+	}
 	timer.stop = s.afterFunc(time.Duration(s.viewerDisconnectGraceMs)*time.Millisecond, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.viewerGraceTimers[key] != timer {
 			return
 		}
-		delete(s.viewerGraceTimers, key)
 		if s.store.RemoveDisconnectedViewer(roomID, peerID) {
 			if voice := s.voices[roomID]; voice != nil {
 				delete(voice.members, peerID)
@@ -202,6 +205,7 @@ func (s *Server) handleDisconnect(sess *session) {
 			s.clearViewerState(roomID, peerID)
 			s.router.removeViewer(roomID, peerID)
 		}
+		delete(s.viewerGraceTimers, key)
 	})
 	s.viewerGraceTimers[key] = timer
 }
@@ -209,6 +213,7 @@ func (s *Server) handleDisconnect(sess *session) {
 // stopSharing sends sharing-stopped then host-status to each viewer.
 // The share generation deliberately survives.
 func (s *Server) stopSharing(roomID string) {
+	s.monitorShareStopped(roomID)
 	var restoreRoomPolicy bool
 	if current, ok := s.shares[roomID]; ok {
 		restoreRoomPolicy = current.routePolicy != nil && current.routePolicy.SfuOnly && !s.router.sfuOnly
@@ -218,7 +223,7 @@ func (s *Server) stopSharing(roomID string) {
 				sess.authenticated.shareGeneration = ""
 			}
 		}
-		s.shares[roomID] = roomShare{generation: current.generation}
+		s.shares[roomID] = roomShare{generation: current.generation, monitorSeq: current.monitorSeq}
 	}
 	s.broadcastAudioPresence(roomID)
 	s.broadcastCoPlayPresence(roomID)
@@ -258,6 +263,7 @@ func (s *Server) abandonRoom(roomID string) error {
 // closeRoom closes the host session first, then
 // viewers in store order, each told room-closed then closed with 1000.
 func (s *Server) closeRoom(closed room.ClosedRoom) {
+	s.monitorShareStopped(closed.RoomID)
 	s.closeRoomVoice(closed.RoomID)
 	s.clearRoomGraceTimers(closed.RoomID)
 	s.clearRoomViewerEvidence(closed.RoomID)
@@ -345,6 +351,13 @@ func (s *Server) clearViewerGrace(roomID, peerID string) {
 }
 
 func (s *Server) clearViewerState(roomID, peerID string) {
+	if s.shares[roomID].monitorShare != nil {
+		leftAt := s.now()
+		if timer := s.viewerGraceTimers[viewerKey(roomID, peerID)]; timer != nil {
+			leftAt = timer.disconnectedAtMs
+		}
+		s.monitorViewerLeft(roomID, peerID, leftAt)
+	}
 	s.clearViewerGrace(roomID, peerID)
 	s.clearViewerEvidence(roomID, peerID)
 	delete(s.shares[roomID].receiveFailures, peerID)
