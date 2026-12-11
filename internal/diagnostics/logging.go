@@ -24,6 +24,9 @@ const maxLineBytes = 64 << 10
 
 var utc8 = time.FixedZone("UTC+8", 8*60*60)
 
+// UTC8 is the fixed location shared by diagnostic and monitoring timestamps.
+func UTC8() *time.Location { return utc8 }
+
 var (
 	privateKey               = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)`)
 	bearer                   = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+`)

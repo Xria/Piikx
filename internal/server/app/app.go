@@ -34,6 +34,7 @@ import (
 	"github.com/TNTcraftHIM/Piik/internal/media/forwarding"
 	"github.com/TNTcraftHIM/Piik/internal/server/agora"
 	"github.com/TNTcraftHIM/Piik/internal/server/config"
+	"github.com/TNTcraftHIM/Piik/internal/server/monitor"
 	"github.com/TNTcraftHIM/Piik/internal/server/room"
 	"github.com/TNTcraftHIM/Piik/internal/server/sfu"
 	"github.com/TNTcraftHIM/Piik/internal/server/signal"
@@ -90,6 +91,7 @@ type Server struct {
 	debugScreenshotUploads chan struct{}
 	media                  *sfu.Media
 	agora                  *agora.Relay
+	monitor                *monitor.Recorder
 	mediaMux               ice.UDPMux
 	sfuPublicIP            atomic.Pointer[string]
 	stopSFUDNS             func()
@@ -346,7 +348,7 @@ func (s *Server) start(ctx context.Context, listenPacket func(string, string) (n
 	}
 	port := s.listeners[0].Addr().(*net.TCPAddr).Port
 
-	if err := s.reconcile(); err != nil {
+	if err := s.reconcile(ctx); err != nil {
 		// Give the database and the listener back before reporting.
 		var cleanup []error
 		if closeErr := s.store.Close(); closeErr != nil {
@@ -409,13 +411,32 @@ func (s *Server) stopServing(ctx context.Context) error {
 		err = errors.Join(err, s.mediaMux.Close())
 		s.mediaMux = nil
 	}
+	if s.monitor != nil {
+		if err := s.monitor.Close(ctx); err != nil {
+			s.logger.Error("Monitor shutdown did not complete", diagnostics.Error(err))
+		}
+		s.monitor = nil
+	}
 	return err
 }
 
 // reconcile restores room authority and enables traffic unless shutdown has begun.
-func (s *Server) reconcile() error {
+func (s *Server) reconcile(ctx context.Context) error {
 	if err := s.store.Initialize(); err != nil {
 		return err
+	}
+	if configuration := s.config.Monitor; configuration != nil {
+		recorder, err := monitor.Open(ctx, monitor.Options{
+			DatabasePath:  configuration.DatabasePath,
+			RetentionDays: configuration.RetentionDays,
+			Now:           s.signalOptions.Now,
+			Logger:        s.logger,
+		})
+		if err != nil {
+			s.logger.Error("Disabled site share monitoring after database open failure", diagnostics.Error(err))
+		} else {
+			s.monitor = recorder
+		}
 	}
 	// Serialize publication with shutdown; once closing is set, startup must
 	// never re-enable traffic.
@@ -427,6 +448,8 @@ func (s *Server) reconcile() error {
 	if s.serveErr != nil {
 		return s.serveErr
 	}
+	// Signaling observations can take s.monitor.Record through signal.Options
+	// when enabled. The method is nonblocking and independent of Server.mu.
 	signaling, err := signal.New(s.signalOptions)
 	if err != nil {
 		return err

@@ -84,6 +84,13 @@ type AgoraConfig struct {
 	UsagePath string
 }
 
+// MonitorConfig enables Hosted site monitoring with its own database and password.
+type MonitorConfig struct {
+	DatabasePath   string
+	AccessPassword string
+	RetentionDays  int
+}
+
 // Config describes runtime configuration. Zero values mean open site
 // access, process-memory rooms, and no SFU fallback.
 type Config struct {
@@ -102,6 +109,7 @@ type Config struct {
 	EndpointMediaCopyCapacity int
 	SFU                       *SFUConfig
 	Agora                     *AgoraConfig
+	Monitor                   *MonitorConfig
 	STUNURLs                  []string
 	// STUNListenAddresses belongs to the application lifecycle. Pure LAN binds
 	// its selected interface; public-link discovery URLs never create listeners.
@@ -223,6 +231,10 @@ func Load(env map[string]string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	monitor, err := parseMonitor(env)
+	if err != nil {
+		return Config{}, err
+	}
 
 	if environment == EnvironmentProduction && len(stunURLs) == 0 {
 		return Config{}, errors.New("STUN is required in production")
@@ -251,6 +263,7 @@ func Load(env map[string]string) (Config, error) {
 		EndpointMediaCopyCapacity: int(endpointMediaCopyCapacity),
 		SFU:                       sfu,
 		Agora:                     agora,
+		Monitor:                   monitor,
 		STUNURLs:                  stunURLs,
 		STUNListenAddresses:       stunListeners,
 		STUNListenAddresses6:      stunListeners6,
@@ -416,6 +429,25 @@ func parseAgora(env map[string]string, sfu *SFUConfig, roomDatabasePath string) 
 func agoraKey(value string) bool {
 	_, err := hex.DecodeString(value)
 	return len(value) == 32 && err == nil
+}
+
+func parseMonitor(env map[string]string) (*MonitorConfig, error) {
+	path := strings.TrimSpace(env["MONITOR_DATABASE_PATH"])
+	if path == "" {
+		return nil, nil
+	}
+	if strings.ContainsRune(path, 0) || !filepath.IsAbs(path) {
+		return nil, errors.New("MONITOR_DATABASE_PATH must be an absolute file path")
+	}
+	password := env["MONITOR_ACCESS_PASSWORD"]
+	if password == "" {
+		return nil, errors.New("MONITOR_ACCESS_PASSWORD is required when monitoring is enabled")
+	}
+	days, err := parseBoundedInteger(env["MONITOR_RETENTION_DAYS"], 90, "MONITOR_RETENTION_DAYS", 7, 365)
+	if err != nil {
+		return nil, err
+	}
+	return &MonitorConfig{DatabasePath: path, AccessPassword: password, RetentionDays: int(days)}, nil
 }
 
 func parseURLList(value string, name string) ([]string, error) {

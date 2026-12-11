@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -141,8 +142,13 @@ func TestLocalTunnelledClientWithoutLANAddress(t *testing.T) {
 }
 
 func TestLocalDefaults(t *testing.T) {
+	t.Setenv("MONITOR_DATABASE_PATH", filepath.Join(t.TempDir(), "monitor.sqlite"))
+	t.Setenv("MONITOR_ACCESS_PASSWORD", "unused local monitor password")
 	config := mustLocal(t, LocalOptions{PublicAddress: "192.168.1.10"})
 
+	if config.Monitor != nil {
+		t.Error("Local enabled Hosted monitoring")
+	}
 	if config.SiteAccessPassword != "" {
 		t.Errorf("SiteAccessPassword = %q, want the open site", config.SiteAccessPassword)
 	}

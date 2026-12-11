@@ -53,7 +53,7 @@ func TestOwnedHTTPListenerFailureReachesOwner(t *testing.T) {
 	if server.acceptingTraffic.Load() || health(listeners[1]) != http.StatusServiceUnavailable {
 		t.Fatal("failed service remained ready on its surviving listener")
 	}
-	if err = server.reconcile(); err == nil || server.acceptingTraffic.Load() {
+	if err = server.reconcile(context.Background()); err == nil || server.acceptingTraffic.Load() {
 		t.Fatal("startup reconciliation revived a failed listener")
 	}
 	listeners[1].Close()

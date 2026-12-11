@@ -116,6 +116,20 @@ environment file cannot silently drop a deployment out of production. The
 private deployment uses its scoped atomic updater. Supported public upgrades and
 any compatibility handling follow the active [versioning contract](./versioning.md).
 
+### Site share monitoring
+
+Hosted private sites can enable the share monitoring store. Its SQLite file
+uses a separate path from the room database and needs an existing, writable
+parent directory. The container path is `/home/nonroot/monitor.sqlite`.
+
+| Variable | Contract |
+| --- | --- |
+| `MONITOR_DATABASE_PATH` | Absolute SQLite file path. Leave unset or blank to disable monitoring. |
+| `MONITOR_ACCESS_PASSWORD` | Separate monitoring password, required when a monitoring database path is set. Inject it through the deployment's secret environment. |
+| `MONITOR_RETENTION_DAYS` | Event detail retention in days, integer `7..365`, default `90`. Hourly totals and first-frame buckets retain 366 days. |
+
+Private ADR-P0006 in the private notes owns the monitoring design.
+
 ## Piik App Configuration
 
 Piik App stores `Piik/client.json` under the operating system's user configuration

@@ -1,0 +1,261 @@
+package monitor
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"sort"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/TNTcraftHIM/Piik/internal/diagnostics"
+)
+
+const schemaVersion = 1
+
+const schema = `
+CREATE TABLE monitor_events (
+  id INTEGER PRIMARY KEY,
+  ts_ms INTEGER NOT NULL,
+  event_type TEXT NOT NULL,
+  room_id TEXT NOT NULL,
+  share_seq INTEGER NOT NULL DEFAULT 0,
+  viewer_seq INTEGER NOT NULL DEFAULT 0,
+  capture_mode TEXT NOT NULL DEFAULT '',
+  route_policy TEXT NOT NULL DEFAULT '',
+  route_kind TEXT NOT NULL DEFAULT '',
+  attempted_routes TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  report_filename TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX monitor_events_time ON monitor_events (ts_ms);
+CREATE INDEX monitor_events_type_time ON monitor_events (event_type, ts_ms);
+CREATE INDEX monitor_events_room_time ON monitor_events (room_id, ts_ms);
+
+CREATE TABLE monitor_hourly_stats (
+  hour_ts_ms INTEGER PRIMARY KEY,
+  host_starts INTEGER NOT NULL DEFAULT 0,
+  host_failures INTEGER NOT NULL DEFAULT 0,
+  watch_success INTEGER NOT NULL DEFAULT 0,
+  watch_fail INTEGER NOT NULL DEFAULT 0,
+  watch_abandoned INTEGER NOT NULL DEFAULT 0,
+  interrupted INTEGER NOT NULL DEFAULT 0,
+  recovered INTEGER NOT NULL DEFAULT 0,
+  lost INTEGER NOT NULL DEFAULT 0,
+  route_direct INTEGER NOT NULL DEFAULT 0,
+  route_relay INTEGER NOT NULL DEFAULT 0,
+  route_sfu INTEGER NOT NULL DEFAULT 0,
+  route_agora INTEGER NOT NULL DEFAULT 0,
+  events_dropped INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+CREATE TABLE monitor_first_frame_buckets (
+  hour_ts_ms INTEGER NOT NULL,
+  upper_ms INTEGER NOT NULL,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (hour_ts_ms, upper_ms)
+) STRICT;
+`
+
+type store struct{ db *sql.DB }
+
+func openStore(ctx context.Context, path string) (_ *store, err error) {
+	// Use a literal file URI and one connection, as the room database does.
+	filename := (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath()
+	db, err := sql.Open("sqlite", "file:"+filename+"?_pragma=busy_timeout(3000)&_pragma=synchronous(NORMAL)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	defer func() {
+		if err != nil {
+			_ = db.Close()
+		}
+	}()
+
+	var version int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return nil, err
+	}
+	if version != 0 && version != schemaVersion {
+		return nil, fmt.Errorf("unsupported monitor database version %d (current %d)", version, schemaVersion)
+	}
+	var mode string
+	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode = WAL").Scan(&mode); err != nil {
+		return nil, err
+	}
+	if mode != "wal" {
+		return nil, fmt.Errorf("monitor database could not enable WAL (mode %s)", mode)
+	}
+	if version == 0 {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, schema+fmt.Sprintf("PRAGMA user_version = %d;", schemaVersion)); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+	}
+	return &store{db: db}, nil
+}
+
+const insertEvent = `INSERT INTO monitor_events (
+  ts_ms, event_type, room_id, share_seq, viewer_seq, capture_mode,
+  route_policy, route_kind, attempted_routes, reason, duration_ms, report_filename
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+const upsertHour = `INSERT INTO monitor_hourly_stats (
+  hour_ts_ms, host_starts, host_failures, watch_success, watch_fail, watch_abandoned,
+  interrupted, recovered, lost, route_direct, route_relay, route_sfu, route_agora, events_dropped
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(hour_ts_ms) DO UPDATE SET
+  host_starts = host_starts + excluded.host_starts,
+  host_failures = host_failures + excluded.host_failures,
+  watch_success = watch_success + excluded.watch_success,
+  watch_fail = watch_fail + excluded.watch_fail,
+  watch_abandoned = watch_abandoned + excluded.watch_abandoned,
+  interrupted = interrupted + excluded.interrupted,
+  recovered = recovered + excluded.recovered,
+  lost = lost + excluded.lost,
+  route_direct = route_direct + excluded.route_direct,
+  route_relay = route_relay + excluded.route_relay,
+  route_sfu = route_sfu + excluded.route_sfu,
+  route_agora = route_agora + excluded.route_agora,
+  events_dropped = events_dropped + excluded.events_dropped`
+
+const upsertBucket = `INSERT INTO monitor_first_frame_buckets (hour_ts_ms, upper_ms, count)
+VALUES (?, ?, ?) ON CONFLICT(hour_ts_ms, upper_ms) DO UPDATE SET count = count + excluded.count`
+
+// The last slot holds samples above every upper bound and is stored as 0.
+var firstFrameBounds = [...]int64{500, 1000, 2000, 3000, 5000, 8000, 13000, 20000, 30000, 60000}
+
+type hourlyStats struct {
+	hostStarts, hostFailures                int
+	watchSuccess, watchFail, watchAbandoned int
+	interrupted, recovered, lost            int
+	direct, relay, sfu, agora               int
+	dropped                                 int64
+	buckets                                 [len(firstFrameBounds) + 1]int
+}
+
+func (h *hourlyStats) add(event Event) bool {
+	switch event.Type {
+	case HostShareStarted:
+		h.hostStarts++
+	case HostShareFailed:
+		h.hostFailures++
+	case ViewerWatchSucceeded:
+		h.watchSuccess++
+		switch event.RouteKind {
+		case "direct":
+			h.direct++
+		case "relay":
+			h.relay++
+		case "sfu":
+			h.sfu++
+		case "agora":
+			h.agora++
+		}
+		bucket := sort.Search(len(firstFrameBounds), func(i int) bool { return event.DurationMS <= firstFrameBounds[i] })
+		h.buckets[bucket]++
+	case ViewerWatchFailed:
+		h.watchFail++
+	case ViewerAbandoned:
+		h.watchAbandoned++
+	case ViewerWatchInterrupted:
+		h.interrupted++
+	case ViewerWatchRecovered:
+		h.recovered++
+	case ViewerWatchLost:
+		h.lost++
+	default:
+		return false
+	}
+	return true
+}
+
+func hourStart(t time.Time) int64 {
+	local := t.In(diagnostics.UTC8())
+	return time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), 0, 0, 0, local.Location()).UnixMilli()
+}
+
+func (s *store) write(events []Event, dropped, nowMS int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	hours := make(map[int64]hourlyStats)
+	for _, event := range events {
+		if _, err := tx.Exec(insertEvent, event.TSMS, event.Type, event.RoomID, event.ShareSeq, event.ViewerSeq,
+			event.CaptureMode, event.RoutePolicy, event.RouteKind, event.AttemptedRoutes, event.Reason,
+			event.DurationMS, event.ReportFilename); err != nil {
+			return err
+		}
+		hour := hourStart(time.UnixMilli(event.TSMS))
+		stats := hours[hour]
+		if stats.add(event) {
+			hours[hour] = stats
+		}
+	}
+	if dropped > 0 {
+		hour := hourStart(time.UnixMilli(nowMS))
+		stats := hours[hour]
+		stats.dropped = dropped
+		hours[hour] = stats
+	}
+	for hour, h := range hours {
+		if _, err := tx.Exec(upsertHour, hour, h.hostStarts, h.hostFailures, h.watchSuccess, h.watchFail, h.watchAbandoned,
+			h.interrupted, h.recovered, h.lost, h.direct, h.relay, h.sfu, h.agora, h.dropped); err != nil {
+			return err
+		}
+		for i, count := range h.buckets {
+			if count == 0 {
+				continue
+			}
+			var upper int64
+			if i < len(firstFrameBounds) {
+				upper = firstFrameBounds[i]
+			}
+			if _, err := tx.Exec(upsertBucket, hour, upper, count); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *store) prune(nowMS int64, retentionDays int) error {
+	const dayMS = int64(24 * time.Hour / time.Millisecond)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	eventCutoff := nowMS - int64(retentionDays)*dayMS
+	hourCutoff := hourStart(time.UnixMilli(nowMS - 366*dayMS))
+	for _, deletion := range []struct {
+		query string
+		arg   int64
+	}{
+		{"DELETE FROM monitor_events WHERE ts_ms < ?", eventCutoff},
+		{`DELETE FROM monitor_events WHERE id IN (
+            SELECT id FROM monitor_events ORDER BY ts_ms DESC, id DESC LIMIT -1 OFFSET ?
+          )`, 200_000},
+		{"DELETE FROM monitor_hourly_stats WHERE hour_ts_ms < ?", hourCutoff},
+		{"DELETE FROM monitor_first_frame_buckets WHERE hour_ts_ms < ?", hourCutoff},
+	} {
+		if _, err := tx.Exec(deletion.query, deletion.arg); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

@@ -101,6 +101,46 @@ func TestLoadDevelopmentDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadMonitor(t *testing.T) {
+	for _, disabled := range []map[string]string{nil, {
+		"MONITOR_DATABASE_PATH":   "",
+		"MONITOR_RETENTION_DAYS":  "ignored while disabled",
+		"MONITOR_ACCESS_PASSWORD": "unused",
+	}} {
+		if got := mustLoad(t, disabled).Monitor; got != nil {
+			t.Fatal("monitoring enabled without a database path")
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "monitor.sqlite")
+	const password = " monitoring secret "
+	base := map[string]string{
+		"MONITOR_DATABASE_PATH":    path,
+		"MONITOR_ACCESS_PASSWORD":  password,
+		"MONITOR_ALERT_THRESHOLD":  "ignored in phase one",
+		"MONITOR_DIGEST_TIME":      "ignored in phase one",
+		"MONITOR_PROBE_TOKEN_HOST": "ignored in phase one",
+	}
+	for raw, days := range map[string]int{"": 90, "7": 7, "365": 365} {
+		got := mustLoad(t, env(base, map[string]string{"MONITOR_RETENTION_DAYS": raw})).Monitor
+		if got == nil || *got != (MonitorConfig{DatabasePath: path, AccessPassword: password, RetentionDays: days}) {
+			t.Fatalf("monitor config did not preserve path, password and retention %d", days)
+		}
+	}
+	for _, tt := range []struct{ key, value string }{
+		{"MONITOR_ACCESS_PASSWORD", ""},
+		{"MONITOR_DATABASE_PATH", "monitor.sqlite"},
+		{"MONITOR_DATABASE_PATH", path + "\x00"},
+		{"MONITOR_RETENTION_DAYS", "6"},
+		{"MONITOR_RETENTION_DAYS", "366"},
+		{"MONITOR_RETENTION_DAYS", "7.5"},
+	} {
+		if _, err := Load(env(base, productionBase, map[string]string{tt.key: tt.value})); err == nil || !strings.Contains(err.Error(), tt.key) {
+			t.Errorf("Load with invalid %s returned %v", tt.key, err)
+		}
+	}
+}
+
 func TestLoadServesTheSiteBelowThePublicBaseURLPath(t *testing.T) {
 	for value, want := range map[string]string{
 		"https://Share.Test/piik":       "https://share.test/piik/",

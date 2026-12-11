@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TNTcraftHIM/Piik/internal/diagnostics"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 	"github.com/TNTcraftHIM/Piik/internal/server/signal"
 )
@@ -28,8 +29,6 @@ const (
 	debugReportManualFiles  = 256
 	debugReportStampLayout  = "20060102T150405.000000000Z0700"
 )
-
-var utc8 = time.FixedZone("UTC+8", 8*60*60)
 
 type debugReportClassification struct {
 	role string
@@ -209,7 +208,7 @@ func (archive *debugReportArchive) save(roomID string, body []byte) (filename st
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return "", "", err
 	}
-	receivedAt := time.Now().In(utc8)
+	receivedAt := time.Now().In(diagnostics.UTC8())
 	stamp := receivedAt.Format(debugReportStampLayout)
 	savedAt = receivedAt.Format("2006-01-02T15:04:05.000Z07:00")
 	suffix := strings.TrimPrefix(filepath.Base(file.Name()), ".incoming-report-")

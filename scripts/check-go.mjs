@@ -224,7 +224,7 @@ if (mode === "--race") {
     "./internal/app/portmapping", "./internal/app/mediaedge",
     "./internal/app/nativecontrol", "./internal/app/loopback",
     "./internal/media/forwarding",
-    "./internal/server/app",
+    "./internal/server/app", "./internal/server/monitor",
     "github.com/netbirdio/go-nat/...", "github.com/jackpal/go-nat-pmp",
   ], ["-race", "-count=1", "-timeout=2m"]);
 } else {

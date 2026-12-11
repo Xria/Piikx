@@ -1,0 +1,100 @@
+// Package monitor records bounded site share observations in a dedicated SQLite database.
+package monitor
+
+import (
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
+)
+
+type EventType string
+
+const (
+	HostShareStarted       EventType = "host_share_started"
+	HostShareStopped       EventType = "host_share_stopped"
+	HostShareFailed        EventType = "host_share_failed"
+	ViewerWatchSucceeded   EventType = "viewer_watch_succeeded"
+	ViewerWatchFailed      EventType = "viewer_watch_failed"
+	ViewerAbandoned        EventType = "viewer_abandoned"
+	ViewerWatchInterrupted EventType = "viewer_watch_interrupted"
+	ViewerWatchRecovered   EventType = "viewer_watch_recovered"
+	ViewerWatchLost        EventType = "viewer_watch_lost"
+	AgoraQuotaLow          EventType = "agora_quota_low"
+	AgoraQuotaExhausted    EventType = "agora_quota_exhausted"
+	DebugReportSaved       EventType = "debug_report_saved"
+)
+
+// Event is a sanitized observation. TSMS is Unix milliseconds. ShareSeq and
+// ViewerSeq are local ordinals. AttemptedRoutes is a comma-separated list.
+// RoutePolicy and Reason are optional short codes supplied by the producer.
+type Event struct {
+	TSMS            int64
+	Type            EventType
+	RoomID          string
+	ShareSeq        int64
+	ViewerSeq       int64
+	CaptureMode     string
+	RoutePolicy     string
+	RouteKind       string
+	AttemptedRoutes string
+	Reason          string
+	DurationMS      int64
+	ReportFilename  string
+}
+
+const (
+	maxTimestampMS = 253402300799999 // End of year 9999, the last four-digit year.
+	maxSequence    = 1<<31 - 1
+	maxDurationMS  = int64(366 * 24 * time.Hour / time.Millisecond)
+)
+
+var shortCode = regexp.MustCompile(`^[A-Za-z0-9_-]{0,48}$`)
+
+func (e Event) valid() bool {
+	switch e.Type {
+	case HostShareStarted, HostShareStopped, HostShareFailed,
+		ViewerWatchSucceeded, ViewerWatchFailed, ViewerAbandoned, ViewerWatchInterrupted,
+		ViewerWatchRecovered, ViewerWatchLost, AgoraQuotaLow, AgoraQuotaExhausted, DebugReportSaved:
+	default:
+		return false
+	}
+	switch e.CaptureMode {
+	case "", "browser", "native":
+	default:
+		return false
+	}
+	if e.TSMS < 0 || e.TSMS > maxTimestampMS || e.ShareSeq < 0 || e.ShareSeq > maxSequence ||
+		e.ViewerSeq < 0 || e.ViewerSeq > maxSequence || e.DurationMS < 0 || e.DurationMS > maxDurationMS ||
+		!protocol.ValidRoomCode(e.RoomID) || (e.RouteKind != "" && !validRouteKind(e.RouteKind)) ||
+		!shortCode.MatchString(e.Reason) || !shortCode.MatchString(e.RoutePolicy) {
+		return false
+	}
+	if e.ReportFilename != "" && (len(e.ReportFilename) > 128 ||
+		!protocol.DebugReportFilenamePattern.MatchString(e.ReportFilename)) {
+		return false
+	}
+	if e.AttemptedRoutes != "" {
+		const maxRoutes = 8
+		if len(e.AttemptedRoutes) > maxRoutes*len("direct")+maxRoutes-1 ||
+			strings.Count(e.AttemptedRoutes, ",") >= maxRoutes {
+			return false
+		}
+		for route := range strings.SplitSeq(e.AttemptedRoutes, ",") {
+			if !validRouteKind(route) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validRouteKind(kind string) bool {
+	switch kind {
+	case "direct", "relay", "sfu", "agora":
+		return true
+	default:
+		return false
+	}
+}
