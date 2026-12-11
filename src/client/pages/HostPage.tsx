@@ -43,7 +43,6 @@ import { readRoomPreferences, saveRoomPreferences } from "../lib/room-preference
 import {
   budgetStandardMinutes,
   formatMinutes,
-  formatUsageMonth,
   formatUsageReset,
   remainingStandardMinutes,
   shareStandardMinutes,
@@ -4502,7 +4501,11 @@ export function HostPage({
   const agoraQuotaUsed = agoraQuota ? usedStandardMinutes(agoraQuota.usedSeconds) : 0;
   const agoraQuotaRemaining = agoraQuota
     ? remainingStandardMinutes(agoraQuota.usedSeconds, agoraQuota.budgetSeconds) : 0;
-  const agoraQuotaMonth = agoraQuota ? formatUsageMonth(agoraQuota.month, agoraTag) : "";
+  const agoraQuotaHelp = ({
+    "agora-economy": "host.relay.quota.help.economy",
+    "agora-realtime": "host.relay.quota.help.realtime",
+    "server": "host.relay.quota.help.server",
+  } as const)[activeRelayChoice];
   const agoraQuotaRecovery = agoraQuota
     ? formatUsageReset(agoraQuota.month, agoraTag) : "";
   const agoraShareMinutes = agoraQuota ? shareStandardMinutes(agoraQuota.shareSeconds) : 0;
@@ -5075,12 +5078,7 @@ export function HostPage({
                           remaining: formatMinutes(agoraQuotaRemaining),
                         })}</small>
                   <Tooltip kind="hint-help" toggleOnClick place="below" align="start"
-                    text={t("host.relay.quota.help", {
-                      month: agoraQuotaMonth,
-                      recovery: agoraQuotaRecovery,
-                      economy: "4.57",
-                      realtime: "9",
-                    })}>
+                    text={t(agoraQuotaHelp)}>
                     <button type="button" className="lr-btn is-dense is-quiet"
                       aria-label={t("host.relay.quota.helpLabel")}>
                       <Glyph name="help" size={15} />
