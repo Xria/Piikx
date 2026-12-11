@@ -100,6 +100,13 @@ try {
 
     git update-ref -m "Package verified Server and Windows App $buildId" refs/heads/release $revision $previousRelease
 
+    try {
+        & (Join-Path $PSScriptRoot 'prune-private-releases.ps1') -Repository $Repository -OutputRoot $OutputRoot
+    }
+    catch {
+        Write-Warning "Could not prune private releases: $_"
+    }
+
     Write-Output "Image: $image"
     Write-Output "Archive: $archive"
     Write-Output "Checksum: $archive.sha256"
