@@ -32,6 +32,8 @@ var (
 type siteAccessOptions struct {
 	// Password empty means site access is not required.
 	Password string
+	// CookieName empty selects piik-site-access.
+	CookieName string
 	// Secure selects the __Host- cookie name and appends the Secure attribute.
 	Secure bool
 	// Now returns Unix milliseconds; nil uses the wall clock.
@@ -43,6 +45,7 @@ type siteAccessOptions struct {
 // siteAccessGate issues and verifies the stateless site-access cookie.
 type siteAccessGate struct {
 	password   string
+	name       string
 	signingKey [32]byte
 	secure     bool
 	now        func() int64
@@ -53,17 +56,21 @@ type siteAccessGate struct {
 // origins. Select the cookie contract by its configured destination, never by
 // the initiating Origin or an untrusted forwarded-protocol header.
 func (s *Server) siteAccessForRequest(request *http.Request) *siteAccessGate {
-	if !s.siteAccess.secure || request.TLS != nil {
-		return s.siteAccess
+	return s.accessForRequest(s.siteAccess, request)
+}
+
+func (s *Server) accessForRequest(gate *siteAccessGate, request *http.Request) *siteAccessGate {
+	if !gate.secure || request.TLS != nil {
+		return gate
 	}
 	plain := config.Origin(&url.URL{Scheme: "http", Host: request.Host})
 	secure := config.Origin(&url.URL{Scheme: "https", Host: request.Host})
 	_, allowsPlain := s.config.AllowedOrigins[plain]
 	_, allowsSecure := s.config.AllowedOrigins[secure]
 	if !allowsPlain || allowsSecure || strings.EqualFold(request.Host, s.config.PublicBaseURL.Host) {
-		return s.siteAccess
+		return gate
 	}
-	access := *s.siteAccess
+	access := *gate
 	access.secure = false
 	return &access
 }
@@ -81,8 +88,13 @@ func newSiteAccess(options siteAccessOptions) (*siteAccessGate, error) {
 	if now == nil {
 		now = func() int64 { return time.Now().UnixMilli() }
 	}
+	name := options.CookieName
+	if name == "" {
+		name = "piik-site-access"
+	}
 	access := &siteAccessGate{
 		password:   options.Password,
+		name:       name,
 		secure:     options.Secure,
 		now:        now,
 		ttlSeconds: ttlSeconds,
@@ -140,11 +152,14 @@ func (a *siteAccessGate) createCookie() string {
 	}
 	expiresAt := floorSeconds(a.now()) + int64(a.ttlSeconds)
 	payload := cookieVersion + "." + strconv.FormatInt(expiresAt, 10)
-	value := payload + "." + a.sign(payload)
+	return a.cookie(payload+"."+a.sign(payload), a.ttlSeconds)
+}
+
+func (a *siteAccessGate) cookie(value string, maxAge int) string {
 	attributes := []string{
 		a.cookieName() + "=" + value,
 		"Path=/",
-		"Max-Age=" + strconv.Itoa(a.ttlSeconds),
+		"Max-Age=" + strconv.Itoa(maxAge),
 		"HttpOnly",
 		"SameSite=Strict",
 	}
@@ -156,9 +171,9 @@ func (a *siteAccessGate) createCookie() string {
 
 func (a *siteAccessGate) cookieName() string {
 	if a.secure {
-		return "__Host-piik-site-access"
+		return "__Host-" + a.name
 	}
-	return "piik-site-access"
+	return a.name
 }
 
 func (a *siteAccessGate) sign(payload string) string {

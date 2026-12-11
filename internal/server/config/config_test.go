@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 )
@@ -103,9 +104,12 @@ func TestLoadDevelopmentDefaults(t *testing.T) {
 
 func TestLoadMonitor(t *testing.T) {
 	for _, disabled := range []map[string]string{nil, {
-		"MONITOR_DATABASE_PATH":   "",
-		"MONITOR_RETENTION_DAYS":  "ignored while disabled",
-		"MONITOR_ACCESS_PASSWORD": "unused",
+		"MONITOR_DATABASE_PATH":          "",
+		"MONITOR_RETENTION_DAYS":         "ignored while disabled",
+		"MONITOR_ACCESS_PASSWORD":        "unused",
+		"MONITOR_ALERT_TARGETS":          "ignored",
+		"MONITOR_DIGEST_TIME":            "ignored",
+		"MONITOR_ALERT_COOLDOWN_SECONDS": "ignored",
 	}} {
 		if got := mustLoad(t, disabled).Monitor; got != nil {
 			t.Fatal("monitoring enabled without a database path")
@@ -118,12 +122,14 @@ func TestLoadMonitor(t *testing.T) {
 		"MONITOR_DATABASE_PATH":    path,
 		"MONITOR_ACCESS_PASSWORD":  password,
 		"MONITOR_ALERT_THRESHOLD":  "ignored in phase one",
-		"MONITOR_DIGEST_TIME":      "ignored in phase one",
 		"MONITOR_PROBE_TOKEN_HOST": "ignored in phase one",
 	}
 	for raw, days := range map[string]int{"": 90, "7": 7, "365": 365} {
 		got := mustLoad(t, env(base, map[string]string{"MONITOR_RETENTION_DAYS": raw})).Monitor
-		if got == nil || *got != (MonitorConfig{DatabasePath: path, AccessPassword: password, RetentionDays: days}) {
+		digest := 23 * time.Hour
+		want := &MonitorConfig{DatabasePath: path, AccessPassword: password, RetentionDays: days,
+			AlertCooldown: 300 * time.Second, DigestTime: &digest}
+		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("monitor config did not preserve path, password and retention %d", days)
 		}
 	}
@@ -134,10 +140,51 @@ func TestLoadMonitor(t *testing.T) {
 		{"MONITOR_RETENTION_DAYS", "6"},
 		{"MONITOR_RETENTION_DAYS", "366"},
 		{"MONITOR_RETENTION_DAYS", "7.5"},
+		{"MONITOR_ALERT_COOLDOWN_SECONDS", "29"},
+		{"MONITOR_ALERT_COOLDOWN_SECONDS", "3601"},
+		{"MONITOR_ALERT_COOLDOWN_SECONDS", "30.1"},
+		{"MONITOR_DIGEST_TIME", "24:00"},
+		{"MONITOR_DIGEST_TIME", "8:05"},
+		{"MONITOR_DIGEST_TIME", "12:60"},
+		{"MONITOR_ALERT_TARGETS", "bark"},
+		{"MONITOR_ALERT_TARGETS", "generic:https://push.example.test/secret"},
+		{"MONITOR_ALERT_TARGETS", "bark:http://push.example.test/secret"},
+		{"MONITOR_ALERT_TARGETS", "bark:https://push.example.test:65536/secret"},
+		{"MONITOR_ALERT_TARGETS", "bark:https://user:secret@push.example.test/key"},
+		{"MONITOR_ALERT_TARGETS", "bark:https://push.example.test/key#secret"},
 	} {
 		if _, err := Load(env(base, productionBase, map[string]string{tt.key: tt.value})); err == nil || !strings.Contains(err.Error(), tt.key) {
 			t.Errorf("Load with invalid %s returned %v", tt.key, err)
 		}
+	}
+	for _, token := range []string{"", "abc\r\ndef", "abc def"} {
+		_, err := Load(env(base, productionBase, map[string]string{
+			"MONITOR_ALERT_TARGETS": "relay:https://relay.example.test/secret", "MONITOR_ALERT_RELAY_TOKEN": token,
+		}))
+		if err == nil || !strings.Contains(err.Error(), "MONITOR_ALERT_RELAY_TOKEN") || strings.Contains(err.Error(), "secret") {
+			t.Errorf("invalid relay token error = %v", err)
+		}
+	}
+	_, err := Load(env(base, productionBase, map[string]string{"MONITOR_ALERT_TARGETS": "generic:https://secret.example.test"}))
+	if err == nil || !strings.Contains(err.Error(), "supports only the bark and relay formats") || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("unsupported target error = %v", err)
+	}
+	got := mustLoad(t, env(base, map[string]string{
+		"MONITOR_ALERT_TARGETS":          "bark:https://bark.example.test/key  relay:https://relay.example.test/notify/piik",
+		"MONITOR_ALERT_RELAY_TOKEN":      "relay-token",
+		"MONITOR_ALERT_COOLDOWN_SECONDS": "3600",
+		"MONITOR_DIGEST_TIME":            "off",
+	})).Monitor
+	wantTargets := []MonitorAlertTarget{{"bark", "https://bark.example.test/key"}, {"relay", "https://relay.example.test/notify/piik"}}
+	if !reflect.DeepEqual(got.AlertTargets, wantTargets) || got.AlertRelayToken != "relay-token" ||
+		got.AlertCooldown != time.Hour || got.DigestTime != nil {
+		t.Fatal("monitor push settings not preserved")
+	}
+	got = mustLoad(t, env(base, map[string]string{
+		"MONITOR_ALERT_COOLDOWN_SECONDS": "30", "MONITOR_DIGEST_TIME": "00:05",
+	})).Monitor
+	if got.AlertCooldown != 30*time.Second || got.DigestTime == nil || *got.DigestTime != 5*time.Minute {
+		t.Fatal("monitor schedule settings not preserved")
 	}
 }
 

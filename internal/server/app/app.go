@@ -92,6 +92,8 @@ type Server struct {
 	media                  *sfu.Media
 	agora                  *agora.Relay
 	monitor                atomic.Pointer[monitor.Recorder]
+	monitorAccess          *siteAccessGate
+	monitorAuthFailures    monitorAuthFailures
 	mediaMux               ice.UDPMux
 	sfuPublicIP            atomic.Pointer[string]
 	stopSFUDNS             func()
@@ -157,6 +159,18 @@ func New(options Options) (*Server, error) {
 		debugScreenshotUploads: make(chan struct{}, 4),
 		startupDone:            make(chan struct{}),
 		done:                   make(chan error, 1),
+	}
+	if configuration.Monitor != nil {
+		if configuration.Monitor.AccessPassword == "" {
+			return nil, errors.New("Monitor access password is required")
+		}
+		server.monitorAccess, err = newSiteAccess(siteAccessOptions{
+			Password: configuration.Monitor.AccessPassword, CookieName: "piik-monitor-access",
+			Secure: siteAccess.secure, Now: now,
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 	server.listeners = append([]net.Listener(nil), options.Listeners...)
 	if options.DebugReportDirectory != "" {
@@ -426,10 +440,14 @@ func (s *Server) reconcile(ctx context.Context) error {
 	}
 	if configuration := s.config.Monitor; configuration != nil {
 		recorder, err := monitor.Open(ctx, monitor.Options{
-			DatabasePath:  configuration.DatabasePath,
-			RetentionDays: configuration.RetentionDays,
-			Now:           s.signalOptions.Now,
-			Logger:        s.logger,
+			DatabasePath:    configuration.DatabasePath,
+			RetentionDays:   configuration.RetentionDays,
+			AlertTargets:    configuration.AlertTargets,
+			AlertRelayToken: configuration.AlertRelayToken,
+			AlertCooldown:   configuration.AlertCooldown,
+			DigestTime:      configuration.DigestTime,
+			Now:             s.signalOptions.Now,
+			Logger:          s.logger,
 		})
 		if err != nil {
 			s.logger.Error("Disabled site share monitoring after database open failure", diagnostics.Error(err))
@@ -491,6 +509,9 @@ func (s *Server) runShutdown(ctx context.Context, endRooms bool) error {
 	if awaitStartup {
 		// The listen caller owns the startup error; shutdown only waits.
 		<-s.startupDone
+	}
+	if recorder := s.monitor.Load(); recorder != nil {
+		recorder.StopAlerts()
 	}
 
 	var failures []error

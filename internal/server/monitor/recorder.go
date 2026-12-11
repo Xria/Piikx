@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/TNTcraftHIM/Piik/internal/diagnostics"
+	"github.com/TNTcraftHIM/Piik/internal/server/config"
 )
 
 const (
@@ -19,8 +20,12 @@ const (
 )
 
 type Options struct {
-	DatabasePath  string
-	RetentionDays int
+	DatabasePath    string
+	RetentionDays   int
+	AlertTargets    []config.MonitorAlertTarget
+	AlertRelayToken string
+	AlertCooldown   time.Duration
+	DigestTime      *time.Duration
 	// Now returns Unix milliseconds. Only the writer calls it.
 	Now    func() int64
 	Logger *slog.Logger
@@ -28,6 +33,9 @@ type Options struct {
 
 // Recorder owns the queue and its single SQLite writer.
 type Recorder struct {
+	store   *store
+	alerts  *alertService
+	flushes chan chan error
 	queue   chan Event
 	dropped atomic.Int64
 	invalid atomic.Int64
@@ -53,11 +61,20 @@ func Open(ctx context.Context, options Options) (*Recorder, error) {
 		options.Logger = slog.Default()
 	}
 	r := &Recorder{
+		store:  store,
 		queue:  make(chan Event, queueCapacity),
 		done:   make(chan struct{}),
 		logger: options.Logger,
 	}
-	go r.run(store, options.Now, options.RetentionDays)
+	if len(options.AlertTargets) > 0 {
+		r.alerts = newAlertService(options)
+		if options.DigestTime != nil {
+			r.flushes = make(chan chan error)
+			at := *options.DigestTime
+			r.alerts.workers.Go(func() { r.runDigest(at) })
+		}
+	}
+	go r.run(options.Now, options.RetentionDays)
 	return r, nil
 }
 
@@ -81,8 +98,9 @@ func (r *Recorder) Record(event Event) {
 	}
 }
 
-func (r *Recorder) run(store *store, now func() int64, retentionDays int) {
+func (r *Recorder) run(now func() int64, retentionDays int) {
 	defer close(r.done)
+	store := r.store
 	flushTicker := time.NewTicker(flushInterval)
 	defer flushTicker.Stop()
 	pruneTicker := time.NewTicker(pruneInterval)
@@ -111,22 +129,63 @@ func (r *Recorder) run(store *store, now func() int64, retentionDays int) {
 		}
 		return err
 	}
-	for {
+	accept := func(event Event) {
+		if r.alerts != nil {
+			r.alerts.observe(event)
+		}
+		batch = append(batch, event)
+		if len(batch) == batchSize {
+			_ = flush()
+		}
+	}
+	events := r.queue
+	var deliveries <-chan deliveryWrite
+	if r.alerts != nil {
+		deliveries = r.alerts.results
+	}
+	for events != nil || deliveries != nil {
 		select {
-		case event, ok := <-r.queue:
+		case event, ok := <-events:
 			if !ok {
-				r.closeErr = errors.Join(flush(), store.db.Close())
-				return
+				r.closeErr = flush()
+				events = nil
+				continue
 			}
-			batch = append(batch, event)
-			if len(batch) == batchSize {
-				_ = flush()
+			accept(event)
+		case write, ok := <-deliveries:
+			if !ok {
+				deliveries = nil
+				continue
 			}
+			if err := store.writeDelivery(write.Delivery, now()); err != nil {
+				r.logger.Warn("Monitor could not write delivery result", "target", write.Target)
+			}
+			if write.ErrorClass != "" {
+				r.logger.Warn("Monitor notification delivery failed", "target", write.Target,
+					"error_class", write.ErrorClass, "attempts", write.Attempts)
+			}
+			close(write.done)
+		case done := <-r.flushes:
+			// Include events already queued for the digest, even if the next
+			// periodic flush has not arrived. Later arrivals stay in the queue.
+			for range len(events) {
+				accept(<-events)
+			}
+			done <- flush()
 		case <-flushTicker.C:
 			_ = flush()
 		case <-pruneTicker.C:
 			prune()
 		}
+	}
+	r.closeErr = errors.Join(r.closeErr, store.read.Close(), store.db.Close())
+}
+
+// StopAlerts cancels notifications while leaving the event writer available
+// for shutdown observations from signaling and the Agora meter.
+func (r *Recorder) StopAlerts() {
+	if r.alerts != nil {
+		r.alerts.stop()
 	}
 }
 
@@ -136,6 +195,7 @@ func (r *Recorder) Close(ctx context.Context) error {
 	r.gate.Lock()
 	if !r.closed {
 		r.closed = true
+		r.StopAlerts()
 		close(r.queue)
 	}
 	r.gate.Unlock()

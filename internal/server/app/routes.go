@@ -48,10 +48,23 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		}
 		request = inner
 	}
-	if !s.acceptingTraffic.Load() {
+	path := requestPath(request)
+	accepting := s.acceptingTraffic.Load()
+	if isMonitorPath(path) {
+		noStoreJSON(recorder)
+		if s.config.Monitor == nil {
+			notFoundJSON(recorder, request)
+			return
+		}
+		if accepting {
+			s.handleMonitor(recorder, request)
+			return
+		}
+	}
+	if !accepting {
 		// No traffic is accepted until startup completes; /healthz also returns 503.
 		recorder.Header().Set("Cache-Control", "no-store")
-		if requestPath(request) == debugScreenshotPath {
+		if path == debugScreenshotPath {
 			noStoreJSON(recorder)
 		}
 		recorder.Header().Set("Retry-After", "1")
@@ -246,15 +259,12 @@ func (s *Server) handleSiteAccess(writer http.ResponseWriter, request *http.Requ
 	// that cannot be represented in an HTTP header and takes precedence when sent.
 	provided := bearerToken(request)
 	if hasRequestBody(request) {
-		body, err := readJSONBody(request)
-		var fields map[string]json.RawMessage
-		var password *string
-		if err != nil || json.Unmarshal(body, &fields) != nil || len(fields) != 1 ||
-			json.Unmarshal(fields["password"], &password) != nil || password == nil {
+		password, ok := readAccessPassword(request)
+		if !ok {
 			sendJSON(writer, http.StatusBadRequest, errorBody{"Invalid site access request"})
 			return
 		}
-		provided = *password
+		provided = password
 	}
 	if !access.required() {
 		sendJSON(writer, http.StatusOK, siteAccessBody{Required: false, Authenticated: true})
@@ -267,6 +277,17 @@ func (s *Server) handleSiteAccess(writer http.ResponseWriter, request *http.Requ
 	}
 	writer.Header().Set("Set-Cookie", access.createCookie())
 	sendJSON(writer, http.StatusOK, siteAccessBody{Required: true, Authenticated: true})
+}
+
+func readAccessPassword(request *http.Request) (string, bool) {
+	body, err := readJSONBody(request)
+	var fields map[string]json.RawMessage
+	var password *string
+	if err != nil || json.Unmarshal(body, &fields) != nil || len(fields) != 1 ||
+		json.Unmarshal(fields["password"], &password) != nil || password == nil {
+		return "", false
+	}
+	return *password, true
 }
 
 func (s *Server) handleRoomReplacement(

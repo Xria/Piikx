@@ -59,9 +59,30 @@ CREATE TABLE monitor_first_frame_buckets (
   count INTEGER NOT NULL,
   PRIMARY KEY (hour_ts_ms, upper_ms)
 ) STRICT;
+
+CREATE TABLE monitor_alert_deliveries (
+  id INTEGER PRIMARY KEY,
+  ts_ms INTEGER NOT NULL,
+  target TEXT NOT NULL,
+  alert_kind TEXT NOT NULL,
+  status TEXT NOT NULL,
+  attempts INTEGER NOT NULL,
+  latency_ms INTEGER NOT NULL,
+  error_class TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX monitor_alert_deliveries_time ON monitor_alert_deliveries (ts_ms);
+CREATE INDEX monitor_alert_deliveries_target_time ON monitor_alert_deliveries (target, ts_ms);
+
+CREATE TABLE monitor_write_state (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  last_write_ms INTEGER NOT NULL
+) STRICT;
 `
 
-type store struct{ db *sql.DB }
+type store struct {
+	db   *sql.DB
+	read *sql.DB
+}
 
 func openStore(ctx context.Context, path string) (_ *store, err error) {
 	// Use a literal file URI and one connection, as the room database does.
@@ -103,8 +124,24 @@ func openStore(ctx context.Context, path string) (_ *store, err error) {
 		if err := tx.Commit(); err != nil {
 			return nil, err
 		}
+	} else {
+		// Version 1 was finalized before deployment. Reject a pre-release file
+		// rather than serve monitoring with missing tables.
+		var tables int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN
+('monitor_events', 'monitor_hourly_stats', 'monitor_first_frame_buckets', 'monitor_alert_deliveries', 'monitor_write_state')`).Scan(&tables); err != nil {
+			return nil, err
+		}
+		if tables != 5 {
+			return nil, fmt.Errorf("incomplete monitor database schema version %d", version)
+		}
 	}
-	return &store{db: db}, nil
+	read, err := sql.Open("sqlite", "file:"+filename+"?mode=ro&_pragma=busy_timeout(3000)")
+	if err != nil {
+		return nil, err
+	}
+	read.SetMaxOpenConns(4)
+	return &store{db: db, read: read}, nil
 }
 
 const insertEvent = `INSERT INTO monitor_events (
@@ -230,6 +267,28 @@ func (s *store) write(events []Event, dropped, nowMS int64) error {
 			}
 		}
 	}
+	return commitMonitorWrite(tx, nowMS)
+}
+
+func (s *store) writeDelivery(result Delivery, nowMS int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO monitor_alert_deliveries
+(ts_ms, target, alert_kind, status, attempts, latency_ms, error_class) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		result.TimestampMS, result.Target, result.AlertKind, result.Status, result.Attempts, result.LatencyMS, result.ErrorClass); err != nil {
+		return err
+	}
+	return commitMonitorWrite(tx, nowMS)
+}
+
+func commitMonitorWrite(tx *sql.Tx, nowMS int64) error {
+	if _, err := tx.Exec(`INSERT INTO monitor_write_state VALUES (1, ?)
+ON CONFLICT(singleton) DO UPDATE SET last_write_ms = excluded.last_write_ms`, nowMS); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -252,6 +311,7 @@ func (s *store) prune(nowMS int64, retentionDays int) error {
           )`, 200_000},
 		{"DELETE FROM monitor_hourly_stats WHERE hour_ts_ms < ?", hourCutoff},
 		{"DELETE FROM monitor_first_frame_buckets WHERE hour_ts_ms < ?", hourCutoff},
+		{"DELETE FROM monitor_alert_deliveries WHERE ts_ms < ?", nowMS - 30*dayMS},
 	} {
 		if _, err := tx.Exec(deletion.query, deletion.arg); err != nil {
 			return err

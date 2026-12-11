@@ -127,6 +127,10 @@ parent directory. The container path is `/home/nonroot/monitor.sqlite`.
 | `MONITOR_DATABASE_PATH` | Absolute SQLite file path. Leave unset or blank to disable monitoring. |
 | `MONITOR_ACCESS_PASSWORD` | Separate monitoring password, required when a monitoring database path is set. Inject it through the deployment's secret environment. |
 | `MONITOR_RETENTION_DAYS` | Event detail retention in days, integer `7..365`, default `90`. Hourly totals and first-frame buckets retain 366 days. |
+| `MONITOR_ALERT_TARGETS` | Space-separated `format:address` entries. Supported formats are `bark` for a Bark device HTTPS URL and `relay` for an Apprise relay HTTPS URL. Leave unset or blank to disable push delivery. Inject target addresses through the deployment's secret environment. |
+| `MONITOR_ALERT_RELAY_TOKEN` | Bearer token required when any `relay` target is set. Inject it through the deployment's secret environment. |
+| `MONITOR_ALERT_COOLDOWN_SECONDS` | Cooldown for the same room, event type and reason, integer `30..3600`, default `300`. |
+| `MONITOR_DIGEST_TIME` | Daily digest time in UTC+8, in `HH:MM` format, default `23:00`. Set to `off` to disable the digest. |
 
 Private ADR-P0006 in the private notes owns the monitoring design.
 

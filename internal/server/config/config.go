@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/net/idna"
 	"golang.org/x/text/cases"
@@ -86,9 +87,18 @@ type AgoraConfig struct {
 
 // MonitorConfig enables Hosted site monitoring with its own database and password.
 type MonitorConfig struct {
-	DatabasePath   string
-	AccessPassword string
-	RetentionDays  int
+	DatabasePath    string
+	AccessPassword  string
+	RetentionDays   int
+	AlertTargets    []MonitorAlertTarget
+	AlertRelayToken string
+	AlertCooldown   time.Duration
+	DigestTime      *time.Duration // Time since midnight UTC+8. Nil disables the digest.
+}
+
+type MonitorAlertTarget struct {
+	Format string
+	URL    string
 }
 
 // Config describes runtime configuration. Zero values mean open site
@@ -447,7 +457,53 @@ func parseMonitor(env map[string]string) (*MonitorConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &MonitorConfig{DatabasePath: path, AccessPassword: password, RetentionDays: int(days)}, nil
+	cooldown, err := parseBoundedInteger(env["MONITOR_ALERT_COOLDOWN_SECONDS"], 300, "MONITOR_ALERT_COOLDOWN_SECONDS", 30, 3600)
+	if err != nil {
+		return nil, err
+	}
+	configuration := &MonitorConfig{
+		DatabasePath: path, AccessPassword: password, RetentionDays: int(days),
+		AlertCooldown: time.Duration(cooldown) * time.Second,
+	}
+	for _, entry := range strings.Fields(env["MONITOR_ALERT_TARGETS"]) {
+		format, address, ok := strings.Cut(entry, ":")
+		if !ok {
+			return nil, errors.New("MONITOR_ALERT_TARGETS entries must be format:address")
+		}
+		if format != "bark" && format != "relay" {
+			return nil, errors.New("MONITOR_ALERT_TARGETS supports only the bark and relay formats")
+		}
+		endpoint, err := url.Parse(address)
+		if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil || strings.Contains(address, "#") {
+			return nil, errors.New("MONITOR_ALERT_TARGETS entries require a valid HTTPS address")
+		}
+		if port := endpoint.Port(); port != "" {
+			if value, err := strconv.ParseUint(port, 10, 16); err != nil || value == 0 {
+				return nil, errors.New("MONITOR_ALERT_TARGETS entries require a valid HTTPS port")
+			}
+		}
+		if format == "relay" {
+			token := strings.TrimSpace(env["MONITOR_ALERT_RELAY_TOKEN"])
+			if token == "" || strings.ContainsFunc(token, func(r rune) bool { return r < '!' || r > '~' }) {
+				return nil, errors.New("MONITOR_ALERT_RELAY_TOKEN must be a valid non-empty Bearer token when a relay target is set")
+			}
+			configuration.AlertRelayToken = token
+		}
+		configuration.AlertTargets = append(configuration.AlertTargets, MonitorAlertTarget{Format: format, URL: endpoint.String()})
+	}
+	digest := strings.TrimSpace(env["MONITOR_DIGEST_TIME"])
+	if digest == "" {
+		digest = "23:00"
+	}
+	if digest != "off" {
+		parsed, err := time.Parse("15:04", digest)
+		if err != nil || parsed.Format("15:04") != digest {
+			return nil, errors.New("MONITOR_DIGEST_TIME must be HH:MM (UTC+8) or off")
+		}
+		digestTime := time.Duration(parsed.Hour())*time.Hour + time.Duration(parsed.Minute())*time.Minute
+		configuration.DigestTime = &digestTime
+	}
+	return configuration, nil
 }
 
 func parseURLList(value string, name string) ([]string, error) {
