@@ -68,6 +68,8 @@ type session struct {
 	inputEndpoint              string
 	inputSecret                string
 	nextInteractionAtMs        int64
+	nextShareFailureAtMs       int64
+	shareFailureCount          int
 	reportAutoNonce            string
 	reportAutoExpiresAtMs      int64
 	nextReportAutoAtMs         int64

@@ -132,6 +132,13 @@ const activeMediaRouteUpstreamSchema = z.discriminatedUnion("kind", [
 const videoReceiveFailureSchema = z.enum(["AV1_REJECTED", "VIDEO_REJECTED"]);
 export type VideoReceiveFailure = z.infer<typeof videoReceiveFailureSchema>;
 
+const shareStartFailureSchema = z.enum([
+  "capture-denied", "capture-timeout", "app-missing", "app-incompatible", "app-refused", "publish-failed", "other",
+]);
+export type ShareStartFailure = z.infer<typeof shareStartFailureSchema>;
+const captureModeSchema = z.enum(["browser", "app"]);
+export type CaptureMode = z.infer<typeof captureModeSchema>;
+
 export const viewerPresenceEntrySchema = z
   .object({
     role: z.literal("viewer"),
@@ -272,6 +279,7 @@ export const runtimeCapabilitiesSchema = z.object({
   roomRelayCapacity: z.boolean().optional(),
   roomReactionIds: z.array(z.string().max(32).regex(/^[a-z][a-z0-9-]*$/)).max(64).optional(),
   hostRoomSession: z.boolean().default(false),
+  shareStartFailure: z.boolean().optional(),
   remoteInput: z.boolean().default(false),
   viewerRouteSelection: z.boolean().default(false),
   liveRoutePolicy: z.boolean().default(false),
@@ -928,6 +936,7 @@ const authenticateMessageSchema = z.discriminatedUnion("role", [
       token: tokenSchema,
       clientId: opaqueIdSchema,
       shareGeneration: opaqueIdSchema.optional(),
+      captureMode: captureModeSchema.optional(),
       roomOnly: z.literal(true).optional(),
       roomSession: z.literal(true).optional(),
       sharingPaused: z.boolean().optional(),
@@ -1028,6 +1037,11 @@ export const clientMessageSchema = z.union([
       .refine(grants => new Set(grants.map(grant => grant.endpointId)).size === grants.length) }).strict(),
   z.object({ type: z.literal("set-audio-presence"), shareGeneration: opaqueIdSchema, available: z.boolean() }).strict(),
   z.object({ type: z.literal("viewer-receive-failure"), shareGeneration: opaqueIdSchema, failure: videoReceiveFailureSchema }).strict(),
+  z.object({
+    type: z.literal("share-start-failure"),
+    category: shareStartFailureSchema,
+    captureMode: captureModeSchema.optional(),
+  }).strict(),
   z.object({ type: z.literal("subscribe-remote-input"), endpointId: z.string().regex(/^[0-9a-f]{32}$/).optional(),
     secret: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict(),
   z.object({ type: z.literal("subscribe-room-interactions") }).strict(),
@@ -1144,6 +1158,7 @@ export const clientMessageSchema = z.union([
     .object({
       type: z.literal("start-sharing"),
       shareGeneration: opaqueIdSchema,
+      captureMode: captureModeSchema.optional(),
       sharingPaused: z.boolean().optional(),
       qualitySettings: qualitySettingsSchema.optional(),
       routePolicy: routePolicySchema,

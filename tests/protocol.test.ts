@@ -29,6 +29,22 @@ const token = "a".repeat(43);
 const roomId = "1234";
 const viewerGrant = `${"b".repeat(21)}g`;
 
+it("opts into reporting a share start failure with a category and optional capture mode", () => {
+  expect(runtimeCapabilitiesSchema.parse({ shareStartFailure: true }).shareStartFailure).toBe(true);
+  expect(runtimeCapabilitiesSchema.parse({}).shareStartFailure).toBeFalsy();
+  const failure = { type: "share-start-failure", category: "capture-denied" };
+  expect(clientMessageSchema.parse(failure)).toEqual(failure);
+  for (const captureMode of ["app", "browser"]) {
+    const report = { ...failure, captureMode };
+    expect(clientMessageSchema.parse(report)).toEqual(report);
+  }
+  for (const captureMode of ["native", "", null]) {
+    expect(clientMessageSchema.safeParse({ ...failure, captureMode }).success).toBe(false);
+  }
+  expect(clientMessageSchema.safeParse({ ...failure, category: "unknown" }).success).toBe(false);
+  expect(clientMessageSchema.safeParse({ ...failure, detail: "private" }).success).toBe(false);
+});
+
 it("keeps audio availability nullable for older Hosts and generation-scoped for updates", () => {
   expect(clientMessageSchema.safeParse({ type: "subscribe-audio-presence" }).success).toBe(true);
   for (const available of [false, true, null]) {

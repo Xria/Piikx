@@ -222,6 +222,7 @@ type RuntimeCapabilities struct {
 	RelayVolunteer             bool     `json:"relayVolunteer,omitempty"`
 	RoomRelayCapacity          bool     `json:"roomRelayCapacity,omitempty"`
 	HostRoomSession            bool     `json:"hostRoomSession,omitempty"`
+	ShareStartFailure          bool     `json:"shareStartFailure,omitempty"`
 	RemoteInput                bool     `json:"remoteInput,omitempty"`
 	ViewerRouteSelection       bool     `json:"viewerRouteSelection,omitempty"`
 	LiveRoutePolicy            bool     `json:"liveRoutePolicy,omitempty"`
@@ -245,12 +246,13 @@ func (v *RuntimeCapabilities) UnmarshalJSON(data []byte) error {
 	if present == nil {
 		return errors.New("runtime capabilities must be an object")
 	}
-	if err := present.optional("sfu", "sfuOnly", "sfuAv1", "roomInteractions", "roomVoice", "roomVoiceListeningPresence", "roomVoiceBitrate", "relayVolunteer", "roomRelayCapacity", "hostRoomSession", "natPrediction", "remoteInput", "viewerRouteSelection", "liveRoutePolicy", "viewerReportUpload", "viewerReportCollection", "hostReportUpload", "debugReportManualUpload", "audioPresence", "coPlayPresence", "debugScreenshot", "agoraRelay", "roomReactionIds"); err != nil {
+	if err := present.optional("sfu", "sfuOnly", "sfuAv1", "roomInteractions", "roomVoice", "roomVoiceListeningPresence", "roomVoiceBitrate", "relayVolunteer", "roomRelayCapacity", "hostRoomSession", "shareStartFailure", "natPrediction", "remoteInput", "viewerRouteSelection", "liveRoutePolicy", "viewerReportUpload", "viewerReportCollection", "hostReportUpload", "debugReportManualUpload", "audioPresence", "coPlayPresence", "debugScreenshot", "agoraRelay", "roomReactionIds"); err != nil {
 		return err
 	}
 	for key, target := range map[string]*bool{
 		"sfu": &v.Sfu, "sfuOnly": &v.SfuOnly, "sfuAv1": &v.SfuAV1, "natPrediction": &v.NatPrediction,
 		"roomInteractions": &v.RoomInteractions, "hostRoomSession": &v.HostRoomSession,
+		"shareStartFailure":          &v.ShareStartFailure,
 		"roomVoice":                  &v.RoomVoice,
 		"roomVoiceListeningPresence": &v.RoomVoiceListeningPresence,
 		"roomVoiceBitrate":           &v.RoomVoiceBitrate,

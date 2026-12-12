@@ -51,7 +51,7 @@ func TestRecorderFlushesAndCloses(t *testing.T) {
 	var logs bytes.Buffer
 	r := testRecorder(t, Options{DatabasePath: path, RetentionDays: 90, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 	db := readDatabase(t, path)
-	event := Event{Type: HostShareStarted, RoomID: "1234", TSMS: time.Now().UnixMilli(), CaptureMode: "native"}
+	event := Event{Type: HostShareStarted, RoomID: "1234", TSMS: time.Now().UnixMilli(), CaptureMode: "app"}
 	for range batchSize {
 		r.Record(event)
 	}
@@ -177,7 +177,7 @@ func TestEventValidation(t *testing.T) {
 		"type":            func(e *Event) { e.Type = "unknown" },
 		"room code":       func(e *Event) { e.RoomID = "0123" },
 		"missing room":    func(e *Event) { e.RoomID = "" },
-		"capture mode":    func(e *Event) { e.CaptureMode = "app" },
+		"capture mode":    func(e *Event) { e.CaptureMode = "native" },
 		"route policy":    func(e *Event) { e.RoutePolicy = "raw policy text" },
 		"route kind":      func(e *Event) { e.RouteKind = "peer" },
 		"route list":      func(e *Event) { e.AttemptedRoutes = "sfu,,relay" },

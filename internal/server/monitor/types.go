@@ -74,9 +74,7 @@ func (e Event) valid() bool {
 	default:
 		return false
 	}
-	switch e.CaptureMode {
-	case "", "browser", "native":
-	default:
+	if e.CaptureMode != "" && !protocol.ValidCaptureMode(e.CaptureMode) {
 		return false
 	}
 	if e.TSMS < 0 || e.TSMS > maxTimestampMS || e.ShareSeq < 0 || e.ShareSeq > maxSequence ||

@@ -278,7 +278,7 @@ type Failures struct {
 	Recent  []Failure       `json:"recent"`
 }
 
-const failureFilter = `e.event_type IN ('viewer_watch_failed', 'viewer_watch_lost') AND e.ts_ms >= ? AND e.ts_ms < ?`
+const failureFilter = `e.event_type IN ('host_share_failed', 'viewer_watch_failed', 'viewer_watch_lost') AND e.ts_ms >= ? AND e.ts_ms < ?`
 
 func (r *Recorder) Failures(ctx context.Context, window Window, limit int) (Failures, error) {
 	tx, err := r.store.read.BeginTx(ctx, nil)

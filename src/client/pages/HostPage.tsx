@@ -13,11 +13,13 @@ import {
   MAX_VIEWERS_PER_ROOM_LIMIT,
   viewerPasswordSchema,
   type CreateRoomResponse,
+  type CaptureMode,
   type ClientMessage,
   type IceConfig,
   type ParticipantPresenceEntry,
   type PreparedRouteCandidate,
   type ServerMessage,
+  type ShareStartFailure,
   type SignalPayload,
   type CodeEntryPolicy,
   type RoutePolicy,
@@ -256,6 +258,7 @@ import {
   hostServerErrorKey,
   sourceSwitchNotice,
   isCapturePermissionFailure,
+  shareStartFailureCategory,
   hostFailureCode,
   hostFailureChecks,
   type HostAction,
@@ -386,6 +389,7 @@ interface HostPageProps {
   roomInteractionsAvailable?: boolean;
   roomReactionIds?: readonly string[];
   hostRoomSessionAvailable?: boolean;
+  shareStartFailureAvailable?: boolean;
   sfuAvailable?: boolean;
   sfuAv1Available?: boolean;
   agoraRelayAvailable?: boolean;
@@ -415,6 +419,7 @@ export function HostPage({
   roomInteractionsAvailable = false,
   roomReactionIds,
   hostRoomSessionAvailable = false,
+  shareStartFailureAvailable = false,
   sfuAvailable = false,
   sfuAv1Available = false,
   agoraRelayAvailable = false,
@@ -1656,6 +1661,9 @@ export function HostPage({
             bridge?.dispose();
             return;
           }
+          if (event.failed && !replacement && serverShareGenerationRef.current !== shareGeneration) {
+            reportShareStartFailure("other", "app");
+          }
           endNativeSharing(
             event.failed ? { key: "host.shareEnded", failureCode: "app/capture/failed" } : { key: "host.stopNotice" },
             event.failed ? "source-failed" : "share-ended",
@@ -1771,6 +1779,7 @@ export function HostPage({
     if (nativeMediaIngressRef.current) {
       recoverBrowserFanout(nativeMediaIngressRef.current);
     } else if (nativeModeRef.current && activeGenerationRef.current !== null) {
+      if (serverShareGenerationRef.current !== shareGenerationRef.current) reportShareStartFailure("app-missing", "app");
       endNativeSharing({ key: "native.fail.controlDisconnected", failureCode: "app/control/disconnected" }, "route-failed", "bad");
     }
     updateHostRelayCapacity();
@@ -1824,7 +1833,21 @@ export function HostPage({
     releaseUnusedNativeClient();
   }
 
+  function reportShareStartFailure(category: ShareStartFailure, captureMode?: CaptureMode): void {
+    if (!shareStartFailureAvailable) return;
+    try {
+      signalRef.current?.send({ type: "share-start-failure", category, ...(captureMode && { captureMode }) });
+    } catch {
+      // A closed socket must not interrupt cleanup or replay a failure in another session.
+    }
+  }
+
   async function openCaptureSourcePicker(): Promise<void> {
+    const openingForStart = !nativeSourceRequestRef.current && phase !== "live";
+    function pickerFailure(kind: "unavailable" | "incompatible" | "unsupported" | "failed", category: ShareStartFailure): void {
+      if (openingForStart) reportShareStartFailure(category, "app");
+      setNativeSources({ kind });
+    }
     if (!nativeSourceRequestRef.current) {
       sourcePickerReturnRef.current = {
         id: phase === "live" ? "host-switch-source" : "host-start-share", restore: false,
@@ -1847,7 +1870,7 @@ export function HostPage({
       client = await acquireNativeClient();
     } catch (error) {
       if (nativeSourceRequestRef.current === request) {
-        setNativeSources({ kind: error instanceof NativeCompatibilityError ? "incompatible" : "unavailable" });
+        pickerFailure(error instanceof NativeCompatibilityError ? "incompatible" : "unavailable", shareStartFailureCategory(error));
       }
       return;
     }
@@ -1855,7 +1878,7 @@ export function HostPage({
       return;
     }
     if (!client) {
-      setNativeSources({ kind: "unavailable" });
+      pickerFailure("unavailable", "app-missing");
       return;
     }
     if (
@@ -1863,7 +1886,7 @@ export function HostPage({
       (!client.health.nativeMedia.hardwareH264 &&
         !client.health.nativeMedia.softwareVP8)
     ) {
-      setNativeSources({ kind: "unsupported" });
+      pickerFailure("unsupported", "other");
       return;
     }
     try {
@@ -1882,7 +1905,7 @@ export function HostPage({
       }
       if (!path) {
         debugEvent("native", "capture-unavailable", { codec });
-        setNativeSources({ kind: "unsupported" });
+        pickerFailure("unsupported", "other");
         return;
       }
       nativeSourcePathRef.current = path;
@@ -1903,7 +1926,7 @@ export function HostPage({
       if (!nativeShareGenerationRef.current) {
         nativeConnection.discard(client);
       }
-      setNativeSources({ kind: "failed" });
+      pickerFailure("failed", shareStartFailureCategory(error));
     } finally {
       request.abort();
     }
@@ -3391,6 +3414,7 @@ export function HostPage({
           }
           if (message.type === "sharing-start-failed") {
             if (localShareActive && message.shareGeneration === currentShareGeneration) {
+              reportShareStartFailure("publish-failed", publicationCaptureMode());
               endSharing({ key: hostServerErrorKey(message.code) }, false, "signal-failed", "bad");
             }
             return;
@@ -3454,6 +3478,19 @@ export function HostPage({
     return signal;
   }
 
+  function publicationCaptureMode(): CaptureMode | undefined {
+    return nativeModeRef.current ? "app" : streamRef.current ? "browser" : undefined;
+  }
+
+  function publishShare(room: HostRoomState, shareGeneration: string, allowReplacement = true): void {
+    const signal = connectRoomSignal(room, shareGeneration, allowReplacement);
+    if (hostRoomSessionAvailable) {
+      signal.startSharing(shareGeneration, qualitySettingsRef.current, shareRoutePolicy(), false,
+        shareStartFailureAvailable ? publicationCaptureMode() : undefined);
+    }
+    signal.start();
+  }
+
   async function createReplacementRoom(activeRoom: HostRoomState, generation: number, shareGeneration: string): Promise<void> {
     try {
       const response = await createRoom(
@@ -3473,9 +3510,7 @@ export function HostPage({
       }
       roomRef.current = replacement;
       setRoom(replacement);
-      const signal = connectRoomSignal(replacement, shareGeneration, false);
-      if (hostRoomSessionAvailable) signal.startSharing(shareGeneration, qualitySettingsRef.current, shareRoutePolicy());
-      signal.start();
+      publishShare(replacement, shareGeneration, false);
     } catch (error) {
       if (!isCurrentShare(generation, shareGeneration)) return;
       endSharing({ key: "host.roomInvalid" }, false, "room-not-found", "bad", false);
@@ -3520,6 +3555,7 @@ export function HostPage({
     setDirectRelayHint(false);
     setPhase("starting");
 
+    const captureMode = selection.kind === "native" ? "app" : "browser";
     let captured: MediaStream | null = null;
     let nativeStarted = false;
     try {
@@ -3541,6 +3577,7 @@ export function HostPage({
       }
       activeGenerationRef.current = null;
       shareGenerationRef.current = null;
+      reportShareStartFailure(shareStartFailureCategory(error), captureMode);
       setCaptureError(error, selection.kind === "browser" ? selection.source : undefined, "capture");
       setPhase(isCapturePermissionFailure(error, "capture") ? "idle" : "error");
       return;
@@ -3567,7 +3604,10 @@ export function HostPage({
           audio.sourceStream.getTracks().forEach(track => track.stop()); audio.dispose();
           if (isCurrentShare(generation, shareGeneration)) {
             activeGenerationRef.current = null;
-            disposeResources(false); setCaptureError(error, selection.source, "capture"); setPhase("error");
+            reportShareStartFailure(shareStartFailureCategory(error), captureMode);
+            setCaptureError(error, selection.source, "capture");
+            disposeResources(false);
+            setPhase("error");
           }
           return;
         }
@@ -3634,10 +3674,7 @@ export function HostPage({
         setRoom(createdRoom);
         claimedRoom = true;
       }
-      const signal = connectRoomSignal(createdRoom, shareGeneration);
-      if (hostRoomSessionAvailable) signal.startSharing(shareGeneration, qualitySettingsRef.current, shareRoutePolicy());
-
-      signal.start();
+      publishShare(createdRoom, shareGeneration);
     } catch (error) {
       if (!isCurrentShare(generation, shareGeneration)) {
         captured?.getTracks().forEach((track) => track.stop());
@@ -3648,6 +3685,7 @@ export function HostPage({
         return;
       }
       activeGenerationRef.current = null;
+      reportShareStartFailure("publish-failed", captureMode);
       disposeResources(false);
       if (
         error instanceof ApiError &&

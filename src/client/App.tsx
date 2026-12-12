@@ -406,6 +406,7 @@ function SiteAccessGate({
         roomInteractionsAvailable={capabilities?.roomInteractions === true}
         roomReactionIds={capabilities?.roomReactionIds}
         hostRoomSessionAvailable={capabilities?.hostRoomSession === true}
+        shareStartFailureAvailable={capabilities?.shareStartFailure === true}
         launchedByClient={launchedByClient}
         sfuAvailable={capabilities?.sfu === true}
         sfuAv1Available={capabilities?.sfuAv1 === true}

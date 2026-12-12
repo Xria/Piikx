@@ -41,7 +41,7 @@ func (r *Recorder) runDigest(at time.Duration) {
 				r.logger.Warn("Monitor digest could not flush events")
 			}
 		}
-		message, err := r.store.digest(ctx, next)
+		message, err := r.digest(ctx, next)
 		if err != nil {
 			if ctx.Err() == nil {
 				r.logger.Warn("Monitor could not read the daily digest")
@@ -52,20 +52,24 @@ func (r *Recorder) runDigest(at time.Duration) {
 	}
 }
 
-func (s *store) digest(ctx context.Context, at time.Time) (notification, error) {
+func (r *Recorder) digest(ctx context.Context, at time.Time) (notification, error) {
 	window := Window{StartMS: at.Add(-24 * time.Hour).UnixMilli(), EndMS: at.UnixMilli()}
-	tx, err := s.read.BeginTx(ctx, nil)
-	if err != nil {
-		return notification{}, err
-	}
-	defer tx.Rollback()
-	// Whole hours use the durable counters. Read only the two partial hours
-	// from detail so HH:MM schedules never omit or repeat a boundary event.
 	full := window
 	full.EndMS = hourStart(at)
 	if full.EndMS != window.EndMS {
 		full.StartMS = full.EndMS - (23 * time.Hour).Milliseconds()
 	}
+	tx, err := r.store.read.BeginTx(ctx, nil)
+	if err != nil {
+		return notification{}, err
+	}
+	defer tx.Rollback()
+	health, err := r.healthDigest(ctx, tx, window, full)
+	if err != nil {
+		return notification{}, err
+	}
+	// Whole hours use the durable counters. Read only the two partial hours
+	// from detail so HH:MM schedules never omit or repeat a boundary event.
 	rollups, err := readRollups(ctx, tx, full, 1)
 	if err != nil {
 		return notification{}, err
@@ -99,6 +103,7 @@ WHERE (ts_ms>=? AND ts_ms<?) OR (ts_ms>=? AND ts_ms<?)`, window.StartMS, full.St
 		return notification{}, err
 	}
 	if total == (rollup{}) && failedDeliveries == 0 {
+		message.body += health
 		return message, nil
 	}
 	failures, err := readFailures(ctx, tx, window, 10)
@@ -123,12 +128,12 @@ WHERE (ts_ms>=? AND ts_ms<?) OR (ts_ms>=? AND ts_ms<?)`, window.StartMS, full.St
 	}
 	fmt.Fprintf(&body, "中断：%d 次，已恢复 %d 次，未恢复 %d 次\n丢弃事件：%d 条，投递失败：%d 次",
 		total.Interrupted, total.Recovered, total.Lost, total.dropped, failedDeliveries)
+	if total.hostFailures > 0 {
+		fmt.Fprintf(&body, "\n开播失败：%d 次", total.hostFailures)
+	}
+	body.WriteString(health)
 	for _, failure := range failures {
-		title := "观看失败"
-		if failure.EventType == ViewerWatchLost {
-			title = "观看中断未恢复"
-		}
-		fmt.Fprintf(&body, "\n\n%s\n%s", title, failureText(failure.TimestampMS, failure.Room, failure.ViewerSeq,
+		fmt.Fprintf(&body, "\n\n%s\n%s", failureTitle(failure.EventType), failureText(failure.EventType, failure.TimestampMS, failure.Room, failure.ViewerSeq,
 			failure.RoutePolicy, failure.Reason, failure.AttemptedRoutes, failure.DurationMS))
 	}
 	message.body = body.String()

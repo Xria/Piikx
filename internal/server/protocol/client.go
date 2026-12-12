@@ -20,6 +20,7 @@ type AuthenticateHostMessage struct {
 	Token           string           `json:"token"`
 	ClientID        string           `json:"clientId"`
 	ShareGeneration string           `json:"shareGeneration,omitempty"`
+	CaptureMode     string           `json:"captureMode,omitempty"`
 	SharingPaused   *bool            `json:"sharingPaused,omitempty"`
 	QualitySettings *QualitySettings `json:"qualitySettings,omitempty"`
 	RoutePolicy     RoutePolicy      `json:"routePolicy"`
@@ -192,10 +193,17 @@ type SetRoutePolicyMessage struct {
 	RoutePolicy     RoutePolicy `json:"routePolicy"`
 }
 
+type ShareStartFailureMessage struct {
+	Type        string `json:"type"`
+	Category    string `json:"category"`
+	CaptureMode string `json:"captureMode,omitempty"`
+}
+
 // StartSharingMessage begins a new media publication on an existing Host room session.
 type StartSharingMessage struct {
 	Type            string           `json:"type"`
 	ShareGeneration string           `json:"shareGeneration"`
+	CaptureMode     string           `json:"captureMode,omitempty"`
 	SharingPaused   bool             `json:"sharingPaused,omitempty"`
 	QualitySettings *QualitySettings `json:"qualitySettings,omitempty"`
 	RoutePolicy     RoutePolicy      `json:"routePolicy"`
@@ -230,6 +238,7 @@ func (SetSharingPausedMessage) isClientMessage()            {}
 func (SetRoutePolicyMessage) isClientMessage()              {}
 func (StopSharingMessage) isClientMessage()                 {}
 func (StartSharingMessage) isClientMessage()                {}
+func (ShareStartFailureMessage) isClientMessage()           {}
 func (AbandonRoomMessage) isClientMessage()                 {}
 
 // DecodeClientMessage parses JSON and validates the message schema.
@@ -346,6 +355,20 @@ func DecodeClientMessage(data []byte) (ClientMessage, error) {
 		return decodeStopSharing(data)
 	case "start-sharing":
 		return decodeStartSharing(data)
+	case "share-start-failure":
+		var message ShareStartFailureMessage
+		present, err := decodeObject(data, &message)
+		if err != nil {
+			return nil, err
+		}
+		if present.has("captureMode") && !ValidCaptureMode(message.CaptureMode) {
+			return nil, errors.New("invalid capture mode")
+		}
+		if !enumOf(message.Category, "capture-denied", "capture-timeout", "app-missing",
+			"app-incompatible", "app-refused", "publish-failed", "other") {
+			return nil, errors.New("invalid share start failure category")
+		}
+		return message, nil
 	case "abandon-room":
 		return decodeEmptyClientMessage(data, AbandonRoomMessage{Type: messageType})
 	}
@@ -400,6 +423,9 @@ func decodeAuthenticate(data []byte) (ClientMessage, error) {
 		}
 		if present.has("shareGeneration") && !ValidOpaqueID(message.ShareGeneration) {
 			return nil, errors.New("shareGeneration is not an opaque id")
+		}
+		if present.has("captureMode") && !ValidCaptureMode(message.CaptureMode) {
+			return nil, errors.New("invalid capture mode")
 		}
 		if present.has("roomOnly") && !message.RoomOnly {
 			return nil, errors.New("roomOnly must be true when present")
@@ -845,6 +871,10 @@ func decodeSetRoutePolicy(data []byte) (ClientMessage, error) {
 	return message, nil
 }
 
+func ValidCaptureMode(mode string) bool {
+	return mode == "browser" || mode == "app"
+}
+
 func decodeStartSharing(data []byte) (ClientMessage, error) {
 	var message StartSharingMessage
 	present, err := decodeObject(data, &message)
@@ -856,6 +886,9 @@ func decodeStartSharing(data []byte) (ClientMessage, error) {
 	}
 	if err := present.optional("sharingPaused", "qualitySettings"); err != nil {
 		return nil, err
+	}
+	if present.has("captureMode") && !ValidCaptureMode(message.CaptureMode) {
+		return nil, errors.New("invalid capture mode")
 	}
 	if !ValidOpaqueID(message.ShareGeneration) {
 		return nil, errors.New("shareGeneration is not an opaque id")

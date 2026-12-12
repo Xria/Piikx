@@ -3,6 +3,7 @@ import {
   SIGNAL_CLOSE_CODES,
   SIGNALING_PROTOCOL,
   type ClientMessage,
+  type CaptureMode,
   type DisplayName,
   type QualitySettings,
   type RoutePolicy,
@@ -375,6 +376,7 @@ export class SignalingClient {
     qualitySettings: QualitySettings,
     routePolicy: RoutePolicy,
     sharingPaused = false,
+    captureMode?: CaptureMode,
   ): boolean {
     if (this.identity.role !== "host" || this.stopped || !shareGeneration) {
       return false;
@@ -382,6 +384,7 @@ export class SignalingClient {
     this.identity.roomOnly = undefined;
     if (this.identity.shareGeneration !== shareGeneration) this.coPlayGrants = [];
     this.identity.shareGeneration = shareGeneration;
+    this.identity.captureMode = captureMode;
     this.identity.sharingPaused = sharingPaused;
     this.identity.qualitySettings = { ...qualitySettings };
     this.identity.routePolicy = { ...routePolicy };
@@ -398,6 +401,7 @@ export class SignalingClient {
     }
     const sent = this.send({ type: "stop-sharing", shareGeneration });
     this.identity.shareGeneration = undefined;
+    this.identity.captureMode = undefined;
     this.identity.sharingPaused = false;
     this.identity.roomOnly = true;
     this.pendingShareGeneration = null;
@@ -603,6 +607,7 @@ export class SignalingClient {
       if (message.type === "sharing-start-failed" && this.identity.role === "host" &&
         this.identity.shareGeneration === message.shareGeneration) {
         this.identity.shareGeneration = undefined;
+        this.identity.captureMode = undefined;
         this.identity.sharingPaused = false;
         this.identity.roomOnly = true;
         this.hostQualityIntent = null;
@@ -745,6 +750,7 @@ export class SignalingClient {
       if (!this.send({
         type: "start-sharing",
         shareGeneration,
+        captureMode: this.identity.captureMode,
         sharingPaused: this.identity.sharingPaused,
         qualitySettings: this.identity.qualitySettings,
         routePolicy: this.identity.routePolicy,

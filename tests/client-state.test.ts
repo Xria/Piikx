@@ -1238,7 +1238,7 @@ describe("client signaling recovery policy", () => {
       sockets[0]!.dispatchEvent(event);
     };
     const generation = "share_generation_12345678";
-    signal.startSharing(generation, DEFAULT_QUALITY_SETTINGS, DEFAULT_ROUTE_POLICY);
+    signal.startSharing(generation, DEFAULT_QUALITY_SETTINGS, DEFAULT_ROUTE_POLICY, false, "app");
     signal.start();
     sockets[0]!.dispatchEvent(new Event("open"));
     receive({
@@ -1262,6 +1262,7 @@ describe("client signaling recovery policy", () => {
     expect(JSON.parse(String(sockets[0]!.send.mock.calls[0]![0]))).toMatchObject({
       type: "authenticate",
       shareGeneration: generation,
+      captureMode: "app",
       roomSession: true,
     });
     signal.stop();
@@ -1311,7 +1312,7 @@ describe("client signaling recovery policy", () => {
     signal.start();
     sockets[0]!.dispatchEvent(new Event("open"));
     expect(signal.stopSharing(first)).toBe(false);
-    expect(signal.startSharing(next, DEFAULT_QUALITY_SETTINGS, DEFAULT_ROUTE_POLICY)).toBe(true);
+    expect(signal.startSharing(next, DEFAULT_QUALITY_SETTINGS, DEFAULT_ROUTE_POLICY, false, "browser")).toBe(true);
     receive({
       type: "authenticated",
       protocol: SIGNALING_PROTOCOL,
@@ -1331,7 +1332,7 @@ describe("client signaling recovery policy", () => {
     expect(messages).toEqual([
       expect.objectContaining({ type: "authenticate", shareGeneration: first }),
       { type: "stop-sharing", shareGeneration: first },
-      expect.objectContaining({ type: "start-sharing", shareGeneration: next }),
+      expect.objectContaining({ type: "start-sharing", shareGeneration: next, captureMode: "browser" }),
     ]);
     if (rejected) {
       receive({ type: "sharing-start-failed", shareGeneration: first, code: "FORBIDDEN" });

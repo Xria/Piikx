@@ -1,5 +1,5 @@
-import type { ServerMessage } from "../../shared/protocol";
-import { NativeRequestError } from "../native/client";
+import type { ServerMessage, ShareStartFailure } from "../../shared/protocol";
+import { NativeCompatibilityError, NativeRequestError } from "../native/client";
 import { NativeMediaBridgeError, NativeMediaBridgeInitializationError } from "../native/media-bridge";
 import { currentLang, joinSentences, say, type CopyKey } from "../ui/copy";
 
@@ -41,6 +41,22 @@ const HOST_SERVER_ERROR_NOTICE: Record<ServerErrorCode, CopyKey> = {
 export function isCapturePermissionFailure(error: unknown, action: HostAction): boolean {
   return (action === "capture" || action === "source") &&
     error instanceof DOMException && error.name === "NotAllowedError";
+}
+
+export function shareStartFailureCategory(error: unknown): ShareStartFailure {
+  if (isCapturePermissionFailure(error, "capture")) return "capture-denied";
+  if (error instanceof DOMException && error.name === "TimeoutError") return "capture-timeout";
+  if (error instanceof NativeCompatibilityError) return "app-incompatible";
+  if (error instanceof NativeRequestError) {
+    switch (error.reason) {
+      case "unavailable":
+      case "disconnected":
+      case "send-failed": return "app-missing";
+      case "rejected": return "app-refused";
+      case "timeout": return error.operation === "start-share" ? "capture-timeout" : "other";
+    }
+  }
+  return "other";
 }
 
 export function hostActionErrorKey(

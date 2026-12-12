@@ -34,6 +34,9 @@ func TestUnavailableMonitorLeavesServerReady(t *testing.T) {
 	if server.monitor.Load() != nil {
 		t.Fatal("monitor enabled with an unusable database path")
 	}
+	if strings.Contains(server.do(http.MethodGet, "/api/capabilities").expectStatus(http.StatusOK).body, "shareStartFailure") {
+		t.Fatal("advertised failure reports without a recorder")
+	}
 	if err := server.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -82,13 +85,21 @@ func TestAppClosesMonitorAndPersistsQueuedEvents(t *testing.T) {
 	if server.monitor.Load() == nil {
 		t.Fatal("monitor not enabled")
 	}
+	response := server.do(http.MethodGet, "/api/capabilities").expectStatus(http.StatusOK)
+	var capabilities protocol.RuntimeCapabilities
+	if err := json.Unmarshal([]byte(response.body), &capabilities); err != nil || !capabilities.ShareStartFailure {
+		t.Fatal("missing share start failure capability")
+	}
 	created, _ := createViewerReportRoom(t, server)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	openViewerReportSocket(t, ctx, server, protocol.AuthenticateHostMessage{
+	host := openViewerReportSocket(t, ctx, server, protocol.AuthenticateHostMessage{
 		Type: "authenticate", Protocol: protocol.SignalingProtocol, Role: protocol.RoleHost,
-		RoomID: created.RoomID, ClientID: "monitor-host", Token: created.HostToken,
+		RoomID: created.RoomID, ClientID: "monitor-host", Token: created.HostToken, RoomOnly: true, RoomSession: true,
 	})
+	host.write(protocol.ShareStartFailureMessage{Type: "share-start-failure", Category: "capture-denied", CaptureMode: "browser"})
+	host.write(protocol.StartSharingMessage{Type: "start-sharing", ShareGeneration: "monitor_test_share", CaptureMode: "app", RoutePolicy: protocol.DefaultRoutePolicy})
+	host.read("sharing-started")
 	if err := server.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -97,9 +108,16 @@ func TestAppClosesMonitorAndPersistsQueuedEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	var count int
-	if err := db.QueryRow("SELECT host_starts FROM monitor_hourly_stats").Scan(&count); err != nil || count != 1 {
-		t.Fatalf("persisted host starts = %d, %v", count, err)
+	var starts, failures int
+	if err := db.QueryRow("SELECT sum(host_starts), sum(host_failures) FROM monitor_hourly_stats").Scan(&starts, &failures); err != nil || starts != 1 || failures != 1 {
+		t.Fatalf("persisted host starts = %d, failures = %d, %v", starts, failures, err)
+	}
+	var mode, reason string
+	if err := db.QueryRow("SELECT capture_mode, reason FROM monitor_events WHERE event_type='host_share_failed'").Scan(&mode, &reason); err != nil || mode != "browser" || reason != "capture-denied" {
+		t.Fatalf("host failure = %q, %q, %v", mode, reason, err)
+	}
+	if err := db.QueryRow("SELECT capture_mode FROM monitor_events WHERE event_type='host_share_started'").Scan(&mode); err != nil || mode != "app" {
+		t.Fatalf("host capture mode = %q, %v", mode, err)
 	}
 }
 

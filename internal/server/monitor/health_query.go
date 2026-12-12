@@ -149,6 +149,13 @@ WHERE start_ms < ? AND end_ms > ? ORDER BY start_ms DESC, probe`, window.EndMS, 
 	return view, gaps.Err()
 }
 
+func (probe Probe) availabilityCheck() string {
+	if probe == ExternalProbe {
+		return "https"
+	}
+	return "server"
+}
+
 func (view *HealthOverview) readHours(ctx context.Context, tx *sql.Tx) error {
 	rows, err := tx.QueryContext(ctx, `SELECT hour_ts_ms, probe, check_name, ok, warn, fail,
 1.0 * duration_sum_ms / NULLIF(duration_count, 0), value_min, value_max
@@ -166,7 +173,7 @@ ORDER BY hour_ts_ms, probe, check_name`, view.StartMS, view.EndMS)
 			return err
 		}
 		view.Hourly = append(view.Hourly, h)
-		if (h.Probe == HostProbe && h.Check == "server") || (h.Probe == ExternalProbe && h.Check == "https") {
+		if h.Check == h.Probe.availabilityCheck() {
 			available[h.Probe] += h.OK + h.Warn
 			total[h.Probe] += h.OK + h.Warn + h.Fail
 		}

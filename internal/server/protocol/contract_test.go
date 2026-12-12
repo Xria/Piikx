@@ -15,6 +15,7 @@ func TestRuntimeCapabilities(t *testing.T) {
 		want RuntimeCapabilities
 	}{
 		{`{}`, RuntimeCapabilities{}},
+		{`{"shareStartFailure":true}`, RuntimeCapabilities{ShareStartFailure: true}},
 		{`{"relayVolunteer":true,"roomRelayCapacity":true}`, RuntimeCapabilities{RelayVolunteer: true, RoomRelayCapacity: true}},
 		{`{"sfu":true,"extra":{"enabled":true}}`, RuntimeCapabilities{Sfu: true}},
 		{`{"sfu":true,"sfuOnly":true}`, RuntimeCapabilities{Sfu: true, SfuOnly: true}},
@@ -34,6 +35,7 @@ func TestRuntimeCapabilities(t *testing.T) {
 	for _, data := range []string{
 		`null`, `[]`, `true`, `{"sfu":null}`, `{"sfu":"true"}`, `{"sfuOnly":null}`, `{"sfuOnly":"true"}`,
 		`{"natPrediction":null}`, `{"natPrediction":1}`,
+		`{"shareStartFailure":null}`, `{"shareStartFailure":"true"}`,
 		`{"roomRelayCapacity":null}`, `{"roomRelayCapacity":"true"}`,
 		`{"roomReactionIds":null}`, `{"roomReactionIds":"heart"}`, `{"roomReactionIds":["bad id"]}`,
 		`{"roomReactionIds":[true]}`, `{"roomReactionIds":[""]}`,
@@ -952,6 +954,30 @@ func TestAuthenticateAcceptsPersistentRoomSessionOptIn(t *testing.T) {
 	}
 }
 
+func TestShareStartFailureCategoryAndCaptureMode(t *testing.T) {
+	for _, category := range []string{"capture-denied", "capture-timeout", "app-missing", "app-incompatible", "app-refused", "publish-failed", "other"} {
+		for _, mode := range []string{"", "browser", "app"} {
+			want := ShareStartFailureMessage{Type: "share-start-failure", Category: category, CaptureMode: mode}
+			data, _ := json.Marshal(want)
+			if got, err := DecodeClientMessage(data); err != nil || got != want {
+				t.Errorf("%+v decoded as %#v, %v", want, got, err)
+			}
+		}
+	}
+	for _, raw := range []string{
+		`{"type":"share-start-failure"}`, `{"type":"share-start-failure","category":null}`,
+		`{"type":"share-start-failure","category":"unknown"}`,
+		`{"type":"share-start-failure","category":"other","roomId":"5678"}`,
+		`{"type":"share-start-failure","category":"other","captureMode":"native"}`,
+		`{"type":"share-start-failure","category":"other","captureMode":""}`,
+		`{"type":"share-start-failure","category":"other","captureMode":null}`,
+	} {
+		if _, err := DecodeClientMessage([]byte(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}
+
 func TestStartSharingRequiresAnOpaqueGenerationAndRoutePolicy(t *testing.T) {
 	message, err := DecodeClientMessage([]byte(
 		`{"type":"start-sharing","shareGeneration":"share_12345678",` +
@@ -965,6 +991,7 @@ func TestStartSharingRequiresAnOpaqueGenerationAndRoutePolicy(t *testing.T) {
 	for _, raw := range []string{
 		`{"type":"start-sharing","shareGeneration":"short","routePolicy":{"peerOnly":true,"topologyOptimization":false,"natPrediction":false}}`,
 		`{"type":"start-sharing","shareGeneration":"share_12345678"}`,
+		`{"type":"start-sharing","shareGeneration":"share_12345678","captureMode":"native","routePolicy":{"peerOnly":true,"topologyOptimization":false,"natPrediction":false}}`,
 	} {
 		if _, err := DecodeClientMessage([]byte(raw)); err == nil {
 			t.Errorf("accepted invalid start-sharing message %s", raw)

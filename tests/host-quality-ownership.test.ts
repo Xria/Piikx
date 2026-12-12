@@ -21,7 +21,7 @@ import { InputRoute } from "../src/client/remote-control/input-route";
 import { reconcileBoundedMediaChildren } from "../src/client/webrtc/media-assignment";
 import { debugError, debugEvent, debugOperation } from "../src/client/lib/debug";
 import { ApiError } from "../src/client/lib/api";
-import { hostActionErrorKey, hostServerErrorKey, hostFailureCode, isCapturePermissionFailure } from "../src/client/pages/host-page-notices";
+import { hostActionErrorKey, hostServerErrorKey, hostFailureCode, isCapturePermissionFailure, shareStartFailureCategory } from "../src/client/pages/host-page-notices";
 import { say, setCopy } from "../src/client/ui/copy";
 import { DirectRelayHintTracker } from "../src/client/media/direct-relay-hint";
 import { nativeRelayCapacity } from "../src/client/native/wire";
@@ -37,7 +37,7 @@ const owners = new Set(["changeQuality", "commitQuality", "rememberQuality", "lo
   "acquireNativeClient", "requestSharing", "nativeAv1Blocker", "nativeAv1Available", "nativeCaptureCodec", "startNativeShare", "startBrowserNativeIngress",
   "createNativePreview", "failNativePreview", "reconnectNativePreview", "reportHostChildFailure", "hostChildIsAssigned", "prepareHostChild",
   "connectNativeClient", "handleNativeClientClosed", "releaseUnusedNativeClient", "closeCaptureSourcePicker",
-  "openCaptureSourcePicker", "startBrowserShareFromPicker", "startNativeShareFromPicker",
+  "openCaptureSourcePicker", "startBrowserShareFromPicker", "startNativeShareFromPicker", "reportShareStartFailure", "publicationCaptureMode", "publishShare",
   "changeShareVolume", "startSharing", "connectRoomSignal", "shareRoutePolicy", "changeRoutePolicy", "applyRoutePolicy", "createReplacementRoom", "beginRoomMutation", "finishRoomMutation", "setCaptureError", "toggleSharingPause",
   "startPeer", "reconcileHostChildren", "setNotice", "setNoticeKey", "setStatusNotice", "setNoticeError", "setNoticeErrorKey", "endSharing", "disposeResources", "hostTerminationKey", "copyRoomLink", "isCurrentRoomAuthority",
   "handleRoomAccessFailure", "replaceCurrentRoom", "forgetRoom", "endRoomSession", "endNativeSharing", "readableError", "confirmNativePermission", "updateHostRelayCapacity"]);
@@ -97,6 +97,7 @@ function fixture(launchedByClient = true, nativeConnected = true) {
   const state = {
     debugError, debugEvent, debugOperation, NativeCompatibilityError, NativeRequestError, NativeMediaBridgeError, isCapturePermissionFailure, hostFailureCode, hostActionErrorKey, hostServerErrorKey, DOMException, AbortController,
     launchedByClient, isClientActivated: vi.fn(() => launchedByClient), hostRoomSessionAvailable: false,
+    shareStartFailureAvailable: false, shareStartFailureCategory,
     NativeClient: { connect: vi.fn(async (_options?: { signal: AbortSignal }): Promise<typeof client | null> => null) },
     setJoiningRoom: vi.fn(), startSharing: vi.fn(), openCaptureSourcePicker: vi.fn(),
     videoCodecRef: ref({ primary: "h264" }),
@@ -941,6 +942,7 @@ describe("Host room ownership", () => {
     const signals: Signal[] = [];
     class Signal {
       interactions = {};
+      send = vi.fn();
       stop = vi.fn();
       stopSharing = vi.fn();
       setAudioAvailable = vi.fn();
@@ -982,6 +984,18 @@ describe("Host room ownership", () => {
     expect(signal.identity.shareGeneration).toBeUndefined();
     expect(current.connect()).toBe(signal);
     expect(current.signals).toHaveLength(1);
+  });
+
+  it.each([false, true])("sends capture mode only to an opted-in server (enabled=%s)", enabled => {
+    const current = roomFixture();
+    const startSharing = vi.fn();
+    current.context.shareStartFailureAvailable = enabled;
+    current.context.connectRoomSignal = () => ({ startSharing, start: vi.fn() });
+    for (const native of [true, false]) {
+      current.nativeModeRef.current = native;
+      current.context.publishShare(current.room, "share");
+      expect(startSharing.mock.lastCall?.[4]).toBe(enabled ? native ? "app" : "browser" : undefined);
+    }
   });
 
   it("shows one AV1 warning per confirmed share across presence updates and viewers", () => {
@@ -1215,12 +1229,18 @@ describe("Host room ownership", () => {
     expect(next.identity.roomId).toBe("5678");
   });
 
-  it("retires only the matching rejected publication without sending an invalid stop", () => {
+  it.each(["app", "browser", undefined])("reports and retires only the matching rejected publication (mode=%s)", captureMode => {
     const current = roomFixture();
+    current.context.shareStartFailureAvailable = true;
+    current.nativeModeRef.current = captureMode === "app";
+    if (!captureMode) current.streamRef.current = null;
     const signal = current.connect();
     signal.events.onMessage({ type: "sharing-start-failed", shareGeneration: "obsolete", code: "SERVER_ERROR" });
     expect(current.disposeResources).not.toHaveBeenCalled();
     signal.events.onMessage({ type: "sharing-start-failed", shareGeneration: "share", code: "SERVER_ERROR" });
+    expect(signal.send).toHaveBeenCalledExactlyOnceWith({
+      type: "share-start-failure", category: "publish-failed", ...(captureMode && { captureMode }),
+    });
     expect(current.disposeResources).toHaveBeenCalledExactlyOnceWith(false, true);
     expect(current.activeGenerationRef.current).toBeNull();
     expect(signal.stop).not.toHaveBeenCalled();
@@ -1569,6 +1589,7 @@ describe("Host quality ownership", () => {
 
   it.each(["browser", "app-browser", "native"])("keeps %s capture cancellation in the television status", async (entry) => {
     const current = fixture(entry !== "browser");
+    current.context.shareStartFailureAvailable = true;
     const denied = new DOMException("private capture detail", "NotAllowedError");
     const setNoticeValue = vi.fn();
     Object.assign(current.context, {
@@ -1579,6 +1600,9 @@ describe("Host quality ownership", () => {
     current.nativeShareGenerationRef.current = null;
     current.client.startShare.mockRejectedValue(denied);
     await (entry === "native" ? current.start() : current.startBrowser());
+    expect(current.signalRef.current.send).toHaveBeenCalledExactlyOnceWith({
+      type: "share-start-failure", category: "capture-denied", captureMode: entry === "native" ? "app" : "browser",
+    });
     expect(setNoticeValue).toHaveBeenLastCalledWith({
       kind: "key", key: "host.capture.cancelled",
       target: "television", comic: "hint-capture-browser", tone: "warn",
@@ -1589,9 +1613,37 @@ describe("Host quality ownership", () => {
     expect(current.roomMutationRef.current).toBeNull();
   });
 
+  it.each([
+    [new DOMException("private", "NotAllowedError"), "capture-denied", "browser"],
+    [new DOMException("private", "TimeoutError"), "capture-timeout", "browser"],
+    [new NativeRequestError("timeout", "start-share"), "capture-timeout", "app"],
+    [new NativeRequestError("rejected", "start-share"), "app-refused", "app"],
+    [new NativeRequestError("unavailable", "start-share"), "app-missing", "app"],
+    [new NativeCompatibilityError(1), "app-incompatible", "app"],
+    [new Error("private"), "other", "browser"],
+  ] as const)("reports the capture category for %s only when enabled", async (error, category, captureMode) => {
+    for (const enabled of [false, true]) {
+      const current = fixture();
+      current.context.phase = "idle";
+      current.context.shareStartFailureAvailable = enabled;
+      current.activeGenerationRef.current = null;
+      current.nativeShareGenerationRef.current = null;
+      current.client.startShare.mockRejectedValue(error);
+      current.context.captureBrowserSource = vi.fn().mockRejectedValue(error);
+      await (captureMode === "app" ? current.start() : current.startBrowser());
+      if (enabled) {
+        expect(current.signalRef.current.send).toHaveBeenCalledExactlyOnceWith({ type: "share-start-failure", category, captureMode });
+      } else {
+        expect(current.signalRef.current.send).not.toHaveBeenCalled();
+      }
+    }
+  });
+
   it.each(["camera", "browser"])("keeps a rejected %s source change out of healthy media status", (source) => {
     const current = fixture();
+    current.context.shareStartFailureAvailable = true;
     current.context.setCaptureError(new DOMException("denied", "NotAllowedError"), source, "source");
+    expect(current.signalRef.current.send).not.toHaveBeenCalled();
     expect(current.setNoticeValue).toHaveBeenLastCalledWith(expect.objectContaining({ target: "operation", tone: "warn" }));
     expect(current.setPhase).not.toHaveBeenCalled();
     expect(current.track.stop).not.toHaveBeenCalled();
@@ -1755,11 +1807,16 @@ describe("Host quality ownership", () => {
   ])("retains the known %s failure when retiring native sharing", async (kind, key, failureCode, comic) => {
     const current = fixture();
     current.generationRef.current = 1;
+    current.context.shareStartFailureAvailable = true;
+    current.serverShareGenerationRef.current = null;
     await current.startNative();
     if (kind === "control") current.client.onClose.mock.calls[0]![0]();
     else current.client.onEvent.mock.calls[0]![0]({ type: "share-ended", shareId: "share", failed: true });
     expect(current.setNoticeValue).toHaveBeenLastCalledWith({
       kind: "key", key, vars: undefined, failureCode, target: "television", comic, tone: "bad",
+    });
+    expect(current.signalRef.current.send).toHaveBeenCalledExactlyOnceWith({
+      type: "share-start-failure", category: kind === "control" ? "app-missing" : "other", captureMode: "app",
     });
     expect(current.disposeResources).toHaveBeenCalledExactlyOnceWith(true, false);
     expect(current.activeGenerationRef.current).toBeNull();
@@ -1981,11 +2038,13 @@ describe("Host quality ownership", () => {
   it("shows App incompatibility in the picker and clears it on a successful refresh", async () => {
     const current = fixture();
     current.context.phase = "idle";
+    current.context.shareStartFailureAvailable = true;
     current.nativeConnection.release();
     current.nativeShareGenerationRef.current = null;
     current.NativeClient.connect.mockRejectedValueOnce(new NativeCompatibilityError(8));
     await current.openPicker();
     expect(current.setNativeSources).toHaveBeenLastCalledWith({ kind: "incompatible" });
+    expect(current.signalRef.current.send).toHaveBeenCalledExactlyOnceWith({ type: "share-start-failure", category: "app-incompatible", captureMode: "app" });
     expect(current.nativeConnection.current).toBeNull();
     expect(current.client.sources).not.toHaveBeenCalled();
     current.NativeClient.connect.mockResolvedValue(current.client);
@@ -2095,9 +2154,12 @@ describe("Host quality ownership", () => {
   it("distinguishes absent App, missing capture capability, incompatible codec and an empty source list", async () => {
     const absent = fixture();
     absent.context.phase = "idle";
+    absent.context.shareStartFailureAvailable = true;
     absent.nativeConnection.release();
     await absent.openPicker();
     expect(absent.setNativeSources).toHaveBeenLastCalledWith({ kind: "unavailable" });
+    await absent.openPicker();
+    expect(absent.signalRef.current.send).toHaveBeenCalledExactlyOnceWith({ type: "share-start-failure", category: "app-missing", captureMode: "app" });
 
     const unsupported = fixture();
     unsupported.context.phase = "idle";

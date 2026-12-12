@@ -59,7 +59,21 @@ func monitoredRoutePolicy(policy protocol.RoutePolicy) string {
 	return code
 }
 
-func (s *Server) monitorShareStarted(roomID string) {
+func (s *Server) monitorShareFailure(sess *session, message protocol.ShareStartFailureMessage) {
+	if s.monitor == nil || sess.shareFailureCount >= 20 {
+		return
+	}
+	now := s.now()
+	if now < sess.nextShareFailureAtMs {
+		return
+	}
+	sess.nextShareFailureAtMs = now + (10 * time.Second).Milliseconds()
+	sess.shareFailureCount++
+	s.monitor(monitor.Event{Type: monitor.HostShareFailed, TSMS: now, RoomID: sess.authenticated.roomID,
+		Reason: message.Category, CaptureMode: message.CaptureMode})
+}
+
+func (s *Server) monitorShareStarted(roomID, captureMode string) {
 	if s.monitor == nil {
 		return
 	}
@@ -76,7 +90,7 @@ func (s *Server) monitorShareStarted(roomID string) {
 	share.monitorShare = &shareObservation{startedAtMs: now, viewers: make(map[string]*watchObservation)}
 	s.shares[roomID] = share
 	s.monitor(monitor.Event{Type: monitor.HostShareStarted, TSMS: now, RoomID: roomID,
-		ShareSeq: share.monitorSeq, RoutePolicy: monitoredRoutePolicy(s.routePolicyOf(roomID))})
+		ShareSeq: share.monitorSeq, CaptureMode: captureMode, RoutePolicy: monitoredRoutePolicy(s.routePolicyOf(roomID))})
 }
 
 // An interrupted signaling connection can resume the same publication.

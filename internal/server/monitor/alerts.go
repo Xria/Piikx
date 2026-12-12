@@ -135,7 +135,7 @@ func NotifyUnavailable(options Options) func() {
 // requests, waits and delivery results run outside the event writer.
 func (a *alertService) observe(event Event) {
 	switch event.Type {
-	case ViewerWatchFailed, ViewerWatchLost:
+	case HostShareFailed, ViewerWatchFailed, ViewerWatchLost:
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.ctx.Err() != nil {
@@ -237,10 +237,8 @@ func (r *Recorder) TestAlert(ctx context.Context) ([]Delivery, error) {
 func eventNotification(event Event, extra int) notification {
 	message := notification{kind: string(event.Type), level: "timeSensitive", relayType: "failure"}
 	switch event.Type {
-	case ViewerWatchFailed:
-		message.title = "观看失败"
-	case ViewerWatchLost:
-		message.title = "观看中断未恢复"
+	case HostShareFailed, ViewerWatchFailed, ViewerWatchLost:
+		message.title = failureTitle(event.Type)
 	case AgoraQuotaLow:
 		message.title, message.relayType = "声网额度不足", "warning"
 	case AgoraQuotaExhausted:
@@ -250,7 +248,7 @@ func eventNotification(event Event, extra int) notification {
 	if event.BudgetSeconds > 0 {
 		message.body += fmt.Sprintf("\n本月已用 %.2f / %.2f 标准分钟（%.1f%%）", event.UsedSeconds/60, event.BudgetSeconds/60, 100*event.UsedSeconds/event.BudgetSeconds)
 	} else if event.RoomID != "" {
-		message.body = failureText(event.TSMS, event.RoomID, event.ViewerSeq, event.RoutePolicy, event.Reason,
+		message.body = failureText(event.Type, event.TSMS, event.RoomID, event.ViewerSeq, event.RoutePolicy, event.Reason,
 			strings.Split(event.AttemptedRoutes, ","), event.DurationMS)
 	}
 	if extra > 0 {
@@ -264,9 +262,32 @@ func beijingTime(ms int64) string {
 	return time.UnixMilli(ms).In(diagnostics.UTC8()).Format("2006-01-02 15:04:05（UTC+8）")
 }
 
-func failureText(ts int64, room string, viewer int64, policy, reason string, routes []string, duration int64) string {
+func failureTitle(kind EventType) string {
+	switch kind {
+	case HostShareFailed:
+		return "房主开播失败"
+	case ViewerWatchLost:
+		return "观看中断未恢复"
+	default:
+		return "观看失败"
+	}
+}
+
+func failureText(kind EventType, ts int64, room string, viewer int64, policy, reason string, routes []string, duration int64) string {
 	var body strings.Builder
-	fmt.Fprintf(&body, "时间：%s\n房间 %s · 第 %d 位观众", beijingTime(ts), room, viewer)
+	fmt.Fprintf(&body, "时间：%s\n房间 %s", beijingTime(ts), room)
+	if kind == HostShareFailed {
+		label := map[string]string{
+			"capture-denied": "获取画面被拒", "capture-timeout": "获取画面超时",
+			"app-missing": "未连接到 App", "app-incompatible": "App 与页面不兼容",
+			"app-refused": "App 拒绝了请求", "publish-failed": "发布失败",
+		}[reason]
+		if label == "" {
+			label = "其他原因"
+		}
+		return body.String() + " · " + label
+	}
+	fmt.Fprintf(&body, " · 第 %d 位观众", viewer)
 	if policy != "" {
 		fmt.Fprintf(&body, " · 转发：%s", policy)
 	}

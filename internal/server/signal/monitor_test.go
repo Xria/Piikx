@@ -45,6 +45,81 @@ func failMonitorRoute(viewer *testClient, phase string, revision int64, connecti
 		"revision": revision, "connectionId": connectionID})
 }
 
+func TestShareStartFailureRequiresHostAndLimitsEachSession(t *testing.T) {
+	h, clock, events := monitorHarness(t, harnessOptions{})
+	report := map[string]any{"type": "share-start-failure", "category": "capture-denied", "captureMode": "app"}
+	guest := openClient(t, h)
+	guest.sendJSON(report)
+	expectMatch(t, guest.next("error").raw, `{"code":"AUTH_REQUIRED"}`)
+	viewer := openClient(t, h)
+	authenticate(t, viewer, h.room, protocol.RoleViewer, "monitor-viewer", 0, "", presenceOptions{})
+	viewer.sendJSON(report)
+	expectMatch(t, viewer.next("error").raw, `{"code":"FORBIDDEN"}`)
+	assertMonitorEvents(t, events(), nil)
+
+	connect := func() *testClient {
+		host := openClient(t, h)
+		authenticate(t, host, h.room, protocol.RoleHost, "monitor-host", 1, "", presenceOptions{roomSession: true, roomOnly: true})
+		return host
+	}
+	host := connect()
+	failure := func() monitor.Event {
+		return monitor.Event{Type: monitor.HostShareFailed, RoomID: h.room.RoomID, TSMS: clock.now(),
+			Reason: "capture-denied", CaptureMode: "app"}
+	}
+	var want []monitor.Event
+	for i := range 21 {
+		host.sendJSON(report)
+		host.sendJSON(map[string]any{"type": "share-start-failure", "category": "publish-failed"})
+		host.sendJSON(map[string]any{"type": "signaling-challenge", "sequence": i + 1})
+		host.next("signaling-challenge-response")
+		if i < 20 {
+			want = append(want, failure())
+		}
+		if i == 0 {
+			clock.advance(9_999)
+			host.sendJSON(report)
+			host.sendJSON(map[string]any{"type": "subscribe-room-interactions"})
+			host.next("room-interactions-ready")
+			clock.advance(1)
+		} else {
+			clock.advance(10_000)
+		}
+	}
+	if _, ok := host.tryNext("error", 0); ok {
+		t.Fatal("rate-limited reports should be silent")
+	}
+	assertMonitorEvents(t, events(), want)
+	h.closeClient(host)
+	host = connect()
+	host.sendJSON(report)
+	host.sendJSON(map[string]any{"type": "signaling-challenge", "sequence": 1})
+	host.next("signaling-challenge-response")
+	assertMonitorEvents(t, events(), append(want, failure()))
+}
+
+func TestMonitorCaptureModeOnAuthenticationAndRejectedStart(t *testing.T) {
+	h, _, events := monitorHarness(t, harnessOptions{})
+	host := openClient(t, h)
+	host.sendJSON(map[string]any{
+		"type": "authenticate", "protocol": protocol.SignalingProtocol, "role": "host",
+		"roomId": h.room.RoomID, "token": h.room.HostToken, "clientId": "monitor-host",
+		"roomSession": true, "shareGeneration": testShareGeneration, "captureMode": "browser",
+	})
+	host.next("authenticated")
+	host.sendJSON(map[string]any{"type": "start-sharing", "shareGeneration": testShareGeneration,
+		"routePolicy": protocol.DefaultRoutePolicy, "captureMode": "app"})
+	host.next("sharing-start-failed")
+	host.sendJSON(map[string]any{"type": "share-start-failure", "category": "publish-failed"})
+	host.sendJSON(map[string]any{"type": "signaling-challenge", "sequence": 1})
+	host.next("signaling-challenge-response")
+	got := events()
+	if len(got) != 2 || got[0].Type != monitor.HostShareStarted || got[0].CaptureMode != "browser" ||
+		got[1].Type != monitor.HostShareFailed || got[1].Reason != "publish-failed" || got[1].CaptureMode != "" {
+		t.Fatalf("unexpected capture events %+v", got)
+	}
+}
+
 func TestShareMonitorLifecycle(t *testing.T) {
 	h, clock, events := monitorHarness(t, harnessOptions{})
 	const first = "private_share_generation_first"
@@ -320,7 +395,7 @@ func TestMonitorIgnoresBackgroundConvergence(t *testing.T) {
 		monitor: func(event monitor.Event) { events = append(events, event) }}
 	h.router.hooks.videoObserver = func(roomID string, rm *roomRuntime) route.VideoObserver {
 		s.shares[roomID] = roomShare{routePolicy: qualityPolicy}
-		s.monitorShareStarted(roomID)
+		s.monitorShareStarted(roomID, "")
 		return shareRouteObserver{server: s, roomID: roomID, runtime: rm}
 	}
 	h.router.hooks.videoRouteFailed = s.monitorRouteFailure

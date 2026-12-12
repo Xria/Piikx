@@ -302,12 +302,24 @@ func TestAlertsCoalesceAcceptedFailures(t *testing.T) {
 	r.Record(invalid)
 	event.Type = ViewerWatchLost // Independent cooldown key.
 	r.Record(event)
-	var initial, lost, summary bool
-	for range 3 {
+	host := Event{TSMS: event.TSMS, Type: HostShareFailed, RoomID: event.RoomID, Reason: "capture-denied"}
+	r.Record(host)
+	r.Record(host)
+	var initial, lost, summary, hostInitial, hostSummary bool
+	for range 5 {
 		select {
 		case request := <-requests:
 			body := request["body"]
 			switch {
+			case request["title"] == "房主开播失败":
+				if !strings.Contains(body, "房间 1234 · 获取画面被拒") || strings.Contains(body, "观众") || strings.Contains(body, "耗时") {
+					t.Fatalf("unexpected host failure text %q", body)
+				}
+				if strings.Contains(body, "另有 1 次") {
+					hostSummary = request["level"] == "active"
+				} else {
+					hostInitial = request["level"] == "timeSensitive"
+				}
 			case strings.Contains(body, "另有 2 次"):
 				summary = request["level"] == "active" && strings.Contains(body, "第 3 位观众")
 			case request["title"] == "观看中断未恢复":
@@ -319,10 +331,10 @@ func TestAlertsCoalesceAcceptedFailures(t *testing.T) {
 			t.Fatal("missing immediate or coalesced delivery")
 		}
 	}
-	if !initial || !lost || !summary {
-		t.Fatalf("initial=%t, lost=%t, summary=%t", initial, lost, summary)
+	if !initial || !lost || !summary || !hostInitial || !hostSummary {
+		t.Fatalf("initial=%t, lost=%t, summary=%t, host=%t, host summary=%t", initial, lost, summary, hostInitial, hostSummary)
 	}
-	waitForDeliveries(t, readDatabase(t, path), 3)
+	waitForDeliveries(t, readDatabase(t, path), 5)
 }
 
 func TestCloseCancelsInFlightAlertWithoutBlockingEventWrites(t *testing.T) {

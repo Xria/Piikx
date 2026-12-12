@@ -774,6 +774,7 @@ type authRequest struct {
 	viewerPassword  string
 	routePreference *protocol.ViewerRoutePreference
 	shareGeneration string
+	captureMode     string
 	sharingPaused   bool
 	qualitySettings *protocol.QualitySettings
 	routePolicy     protocol.RoutePolicy
@@ -793,6 +794,7 @@ func authRequestOf(message protocol.ClientMessage) (authRequest, bool) {
 			clientID:        m.ClientID,
 			token:           m.Token,
 			shareGeneration: m.ShareGeneration,
+			captureMode:     m.CaptureMode,
 			sharingPaused:   m.SharingPaused != nil && *m.SharingPaused,
 			qualitySettings: m.QualitySettings,
 			routePolicy:     m.RoutePolicy,
@@ -1003,7 +1005,7 @@ func (s *Server) completeAuthentication(sess *session, request authRequest, part
 	}
 	if mediaActive && s.monitor != nil {
 		if participant.Role == protocol.RoleHost {
-			s.monitorShareStarted(roomID)
+			s.monitorShareStarted(roomID, request.captureMode)
 			s.monitorWaitingViewers(roomID)
 		} else {
 			s.monitorViewerDemand(roomID, participant.PeerID, s.now())
@@ -1595,6 +1597,12 @@ func (s *Server) handleAuthenticatedMessage(sess *session, authenticated *authen
 		s.handleSetRoutePolicy(sess, authenticated, m)
 	case protocol.StartSharingMessage:
 		s.startSharing(sess, authenticated, m)
+	case protocol.ShareStartFailureMessage:
+		if authenticated.role != protocol.RoleHost {
+			s.sendError(sess, "FORBIDDEN", "Only the host may report a share start failure")
+			return
+		}
+		s.monitorShareFailure(sess, m)
 	case protocol.StopSharingMessage:
 		if authenticated.role != protocol.RoleHost {
 			s.sendError(sess, "FORBIDDEN", "只有当前房主可以停止分享")
@@ -1721,7 +1729,7 @@ func (s *Server) startSharing(sess *session, authenticated *authenticatedSession
 		return
 	}
 
-	s.monitorShareStarted(authenticated.roomID)
+	s.monitorShareStarted(authenticated.roomID, message.CaptureMode)
 	s.monitorWaitingViewers(authenticated.roomID)
 	share = s.shares[authenticated.roomID]
 	qualitySettings := protocol.DefaultQualitySettings

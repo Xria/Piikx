@@ -154,6 +154,7 @@ func (s *Server) route(
 			CoPlayPresence:             true,
 			DebugScreenshot:            true,
 			HostRoomSession:            true,
+			ShareStartFailure:          s.monitor.Load() != nil,
 		})
 		return
 	}
