@@ -24,6 +24,11 @@
   `origin` (upstream), open remote PRs, or enable automatic publication. These
   user instructions override upstream contribution instructions about pushing
   or opening PRs.
+- If the `pre-push` hook flags sensitive data during a push, stop immediately,
+  even if the finding looks like a false positive. Report the type and location
+  without revealing the matched value. Ask the user how to proceed and wait for
+  explicit instructions before taking any further action, including editing
+  files, rewriting history, changing or bypassing the hook, or retrying the push.
 - Private **打包** builds both the Linux amd64 Server image and the complete
   Windows amd64 App from one committed revision through
   `scripts/package-private-release.ps1`. Advance the local `release` branch only
