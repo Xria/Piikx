@@ -511,6 +511,7 @@ export const en: Record<CopyKey, string> = {
   "monitor.unknown": "Unknown reason",
   "monitor.notEnabled": "Not enabled",
   "monitor.stale": "Not reporting",
+  "monitor.probeStale": "{probe} not reporting",
   "monitor.healthOff": "No site health probe is enabled",
   "monitor.lastReport": "Last report {time}",
   "monitor.historyThrough": "Backfilling, history up to {time}",

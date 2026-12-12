@@ -68,10 +68,13 @@ function Dashboard({ data, quota }: { data: Snapshot; quota: QuotaAction }) {
     history.replaceState(history.state, "", url);
     setTab(value);
   }
+  const overall = overallStatus(data.health, data.overview.selfCheck);
+  const causes = overall.causes.map(cause => typeof cause === "string" ? t(cause)
+    : t("monitor.probeStale", { probe: t(`monitor.${cause.stale}`) }));
   return <>
     <div className="mon-row mon-panel mon-overall" role="status">
       {t("monitor.overall")}
-      <Status state={overallStatus(data.health, data.overview.selfCheck)} />
+      <span><Status state={overall.state} />{causes.length > 0 && ` · ${causes.join(" · ")}`}</span>
     </div>
     <div className="lr-toggle mon-tabs" role="tablist" aria-label={t("monitor.title")} onKeyDown={navigateTabs}>
       {tabs.map(value => <button type="button" key={value} role="tab" id={value + "-tab"}

@@ -24,7 +24,7 @@
   padding: clamp(14px, 1.6vw, 22px);
 }
 .mon-overall { font-weight: 600; }
-.mon-overall .mon-status { font-size: 17px; }
+.mon-overall > span { font-size: 17px; }
 .mon-status { display: inline-flex; gap: 5px; font-weight: 600; color: var(--muted); }
 .mon-status[data-state="ok"] { color: var(--live-ink); }
 .mon-status[data-state="warn"] { color: var(--ink); }

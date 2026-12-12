@@ -92,18 +92,47 @@ describe("monitor page", () => {
       .toEqual([]);
   });
 
-  it("derives the overall status from health and the self-check", () => {
-    const ok = { name: "server" as const, waiting: false, status: "ok" as const };
-    expect(overallStatus(health({ probes: { external: probe({ checks: [ok] }), host: probe({ checks: [ok] }) } }), quiet)).toBe("ok");
-    expect(overallStatus(health({ probes: { external: probe({ stale: true }), host: probe() } }), quiet)).toBe("fail");
-    expect(overallStatus(health({ probes: { external: probe(), host: probe({ checks: [{ ...ok, status: "fail" }] }) } }), quiet))
-      .toBe("fail");
-    expect(overallStatus(health({ incidents: [{ id: 1, probe: "host", check: "disk", level: "fail", reason: "full", startMs: T0, endMs: null }] }), quiet))
-      .toBe("fail");
-    expect(overallStatus(health({ probes: { external: probe(), host: probe({ checks: [{ name: "disk", waiting: true }] }) } }), quiet))
-      .toBe("warn");
-    expect(overallStatus(health(), { ...quiet, eventsDropped: 2 })).toBe("warn");
-    expect(overallStatus(health({ probes: { external: probe({ enabled: false, stale: true }), host: probe() } }), quiet)).toBe("ok");
+  it("warns on a single failed sample and follows open incidents until they close", () => {
+    const disk = { name: "disk", waiting: false, status: "fail" } as const;
+    const incident = { id: 1, probe: "host", check: "disk", level: "fail", reason: "full", startMs: T0, endMs: null } as const;
+    const probes = { external: probe(), host: probe({ checks: [disk] }) };
+    const warning = { state: "warn", causes: ["monitor.check.disk"] };
+    expect(overallStatus(health({ probes }), quiet)).toEqual(warning);
+    expect(overallStatus(health({ incidents: [{ ...incident, level: "warn" }] }), quiet)).toEqual(warning);
+    expect(overallStatus(health({ probes, incidents: [{ ...incident, level: "warn" }] }), quiet)).toEqual(warning);
+    probes.host = probe({ checks: [{ ...disk, status: "ok" }] });
+    expect(overallStatus(health({ probes, incidents: [incident] }), quiet))
+      .toEqual({ state: "fail", causes: ["monitor.check.disk"] });
+    expect(overallStatus(health({ probes, incidents: [{ ...incident, endMs: T0 + 60_000 }] }), quiet))
+      .toEqual({ state: "ok", causes: [] });
+  });
+
+  it("lists only faults, with stale probes first, and ignores disabled probes", () => {
+    const external = probe({ stale: true, checks: [{ name: "https", waiting: true }] });
+    const probes = { external, host: probe() };
+    expect(overallStatus(health({ probes }), quiet)).toEqual({ state: "fail", causes: [{ stale: "external" }] });
+    const incident = { id: 1, probe: "external", check: "stun_public", level: "fail", reason: "timeout", startMs: T0, endMs: null } as const;
+    expect(overallStatus(health({ probes: { ...probes, external: { ...external, enabled: false } }, incidents: [incident] }), quiet))
+      .toEqual({ state: "ok", causes: [] });
+    const data = health({
+      probes: { external, host: probe({ stale: true }) },
+      incidents: [{ ...incident, id: 2, probe: "host", check: "server" }, incident],
+    });
+    expect(overallStatus(data, { ...quiet, eventsDropped: 1 })).toEqual({
+      state: "fail", causes: [{ stale: "external" }, { stale: "host" }, "monitor.check.stun_public", "monitor.check.server"],
+    });
+  });
+
+  it("lists check warnings in dashboard order before self-check warnings", () => {
+    const external = probe({ checks: [{ name: "stun_public", waiting: false, status: "fail" }] });
+    const host = probe({ checks: [{ name: "disk", waiting: true }, { name: "server", waiting: false, status: "warn" }] });
+    const dropped = { ...quiet, eventsDropped: 2 };
+    expect(overallStatus(health(), dropped)).toEqual({ state: "warn", causes: ["monitor.dropped"] });
+    const target = { target: "test", lastDelivery: { target: "test", status: "failed", timestampMs: T0, latencyMs: 10 } } as const;
+    expect(overallStatus(health({ probes: { external, host } }), { ...dropped, targets: [target] })).toEqual({
+      state: "warn",
+      causes: ["monitor.check.stun_public", "monitor.check.server", "monitor.check.disk", "monitor.dropped", "monitor.failed"],
+    });
   });
 
   it("reports backfill progress, gaps and availability samples", () => {

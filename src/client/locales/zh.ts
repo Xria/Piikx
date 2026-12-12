@@ -511,6 +511,7 @@ export const zh = {
   "monitor.unknown": "未知原因",
   "monitor.notEnabled": "未启用",
   "monitor.stale": "停止上报",
+  "monitor.probeStale": "{probe}停止上报",
   "monitor.healthOff": "站点健康探测都未启用",
   "monitor.lastReport": "最近上报 {time}",
   "monitor.historyThrough": "补录中，历史数据截至 {time}",
