@@ -569,7 +569,7 @@ async function removeGateProfile(profile: string): Promise<boolean> {
     }
   }
   return runBounded(
-    "powershell.exe",
+    "pwsh.exe",
     ["-NoProfile", "-NonInteractive", "-Command", profileCleanupScript],
     10_000,
     { ...process.env, PIIK_GATE_PROFILE_TO_REMOVE: profile },

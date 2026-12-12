@@ -23,7 +23,7 @@ export function createZip(source, archive) {
   if (process.platform === "win32") {
     // The writer can read its own incompatible ZIPs. Check Explorer separately,
     // including nested helpers and hidden files, before publishing the archive.
-    execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+    execFileSync("pwsh.exe", ["-NoProfile", "-NonInteractive", "-Command", `
 $ErrorActionPreference = 'Stop'
 $shell = New-Object -ComObject Shell.Application
 function Check-Folder($folder, [string]$source) {
