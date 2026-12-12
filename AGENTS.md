@@ -2,11 +2,13 @@
 
 ## Private Customization Workflow
 
-- Do all private Piik development and local commits on the `piikx` branch in
-  `D:\Code\Piik-custom`. Merge a newer upstream release into it, or merge on a
-  new branch from its tip and fold it back after acceptance. Check the active
-  branch before editing or committing. This branch rule takes precedence over
-  the upstream integration workflow.
+- This worktree (`D:\Code\Piik-custom`, branch `piikx`) owns private 2.x
+  development and local commits. Use `git worktree list` to locate the
+  separate `piikx-3` worktree for 3.x. Verify the worktree and branch before
+  editing or committing. Merge upstream 2.x releases directly into `piikx`.
+  Port individual features between majors and verify each on its target.
+  Never merge the two private branches into one another. These private rules
+  take precedence over the upstream integration and publication workflow.
 - This private customization branch starts at upstream v2.5.3, revision
   `f2f9d27db66565f9234c16d46ddd10f4d143cc16`, and has merged upstream v2.9.0,
   revision `87b06f2f2d2b706ad214c1645eb4a72f425de768`.
@@ -19,16 +21,16 @@
   create a local commit describing the actual changes. Use a clear Conventional
   Commit subject and include useful implementation and validation details in
   the body.
-- Push branches, push tags or publish Releases only when the user explicitly
-  asks, and only to the user's own GitHub fork (remote `fork`). Never push to
-  `origin` (upstream), open remote PRs, or enable automatic publication. These
-  user instructions override upstream contribution instructions about pushing
-  or opening PRs.
+- Keep Git delivery local. Do not run `git push` to any remote, publish
+  releases, open remote PRs or enable automatic publication.
 - If the `pre-push` hook flags sensitive data during a push, stop immediately,
   even if the finding looks like a false positive. Report the type and location
   without revealing the matched value. Ask the user how to proceed and wait for
   explicit instructions before taking any further action, including editing
   files, rewriting history, changing or bypassing the hook, or retrying the push.
+- Unqualified **打包** and **更新** always target 2.x. Explicit 3.x requests
+  belong to `piikx-3` and its own `release-3` workflow. See
+  `D:\Code\PIIK-project\AGENTS.md` for the workspace mapping.
 - Private **打包** builds both the Linux amd64 Server image and the complete
   Windows amd64 App from one committed revision through
   `scripts/package-private-release.ps1`. Advance the local `release` branch only
