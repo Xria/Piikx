@@ -5,7 +5,7 @@ import { authenticate, loadMonitor, MonitorError, type Health, type Series } fro
 import { span, stamp } from "../src/client/pages/monitor/format";
 import { availabilitySamples, gapMinutes, healthCharts, historyThrough } from "../src/client/pages/monitor/health";
 import { niceCeil } from "../src/client/pages/monitor/plot";
-import { shareCharts } from "../src/client/pages/monitor/sharing";
+import { parseRemainingMinutes, shareCharts } from "../src/client/pages/monitor/sharing";
 import { overallStatus } from "../src/client/pages/monitor/status";
 
 const HOUR = 3_600_000;
@@ -35,6 +35,15 @@ function bucket(startMs: number, watchSuccess: number, watchFail: number): Serie
 afterEach(() => vi.unstubAllGlobals());
 
 describe("monitor page", () => {
+  it("accepts whole console minutes including grouped digits without treating an empty field as exhaustion", () => {
+    expect(parseRemainingMinutes(" 8,123 ", 10000)).toBe(8123);
+    expect(parseRemainingMinutes("10000", 10000)).toBe(10000);
+    expect(parseRemainingMinutes("0", 10000)).toBe(0);
+    for (const value of ["", " ", "-2", "1.2", "1,2", "5e3", "10,001"]) {
+      expect(parseRemainingMinutes(value, 10000)).toBeNull();
+    }
+  });
+
   it("has its own route", () => {
     expect(parseAppRoute("/monitor")).toEqual({ kind: "monitor" });
     expect(parseAppRoute("/monitor/")).toEqual({ kind: "monitor" });

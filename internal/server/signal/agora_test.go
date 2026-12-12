@@ -991,6 +991,17 @@ func TestAgoraUsageIsHostOnlyAndTracksTheShare(t *testing.T) {
 	if usage.ShareSeconds != wantSeconds || usage.UsedSeconds != wantSeconds {
 		t.Fatalf("share usage = %+v; want %d seconds", usage, wantSeconds)
 	}
+	if _, err := relay.CorrectRemaining(usage.Month, 65); err != nil {
+		t.Fatal(err)
+	}
+	h.locked(func() { h.server.pushRelayUsage() })
+	usage = decodeRelayUsage(t, host.next("relay-usage"))
+	if usage.UsedSeconds != 35*60 || usage.ShareSeconds != wantSeconds {
+		t.Fatalf("corrected host snapshot = %+v", usage)
+	}
+	if _, ok := viewer.tryNext("relay-usage", 150*time.Millisecond); ok {
+		t.Fatal("a Viewer received the corrected quota")
+	}
 	// Stopping forces the final snapshot even when the numbers did not change.
 	h.locked(func() { h.server.stopSharing(h.room.RoomID) })
 	final := decodeRelayUsage(t, host.next("relay-usage"))

@@ -144,6 +144,75 @@ func TestAgoraUsageReportsShareAndMonth(t *testing.T) {
 	}
 }
 
+func TestCorrectRemainingSettlesLiveChargesAndPersistsOnlyTheMonth(t *testing.T) {
+	relay, advance := testRelay(t, 100, nil)
+	if _, err := relay.Host(testPublication, "host", LevelEconomy); err != nil {
+		t.Fatal(err)
+	}
+	advance(90 * time.Second)
+	usage, err := relay.CorrectRemaining("2026-12", 80)
+	if err != nil || usage.UsedSeconds != 1200 || usage.Exhausted || usage.BudgetSeconds != 6000 {
+		t.Fatalf("correction = %+v, %v", usage, err)
+	}
+	if restored := newMeter(relay.options.UsagePath, 100, relay.options.Now()); restored.used != 1200 {
+		t.Fatalf("restored usage = %v", restored.used)
+	}
+	advance(20 * time.Second)
+	if got := relay.Usage(testPublication.ShareGeneration); got.UsedSeconds != 1220 || got.ShareSeconds != 110 {
+		t.Fatalf("usage after correction = %+v", got)
+	}
+	advance(31 * 24 * time.Hour)
+	if _, err := relay.CorrectRemaining("2026-12", 0); !errors.Is(err, ErrInvalidQuota) {
+		t.Fatalf("stale correction = %v", err)
+	}
+	if got := relay.Usage(""); got.Month != "2027-01" || got.UsedSeconds != 0 || got.Exhausted {
+		t.Fatalf("usage in new month = %+v", got)
+	}
+}
+
+func TestCorrectRemainingAppliesQuotaAndRestoresAdmission(t *testing.T) {
+	exhausted := make(chan struct{}, 1)
+	relay, _ := testRelay(t, 100, func() { exhausted <- struct{}{} })
+	var observed atomic.Pointer[Snapshot]
+	relay.SetUsageObserver(func(usage Snapshot, _ time.Time) { observed.Store(&usage) })
+	usage, err := relay.CorrectRemaining("2026-12", 0)
+	if err != nil || !usage.Exhausted || usage.UsedSeconds != 6000 || observed.Load() == nil || *observed.Load() != usage {
+		t.Fatalf("exhaustion = %+v, %v", usage, err)
+	}
+	select {
+	case <-exhausted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("did not notify signaling")
+	}
+	if _, err := relay.Host(testPublication, "host", LevelEconomy); !errors.Is(err, ErrExhausted) {
+		t.Fatalf("admission at zero = %v", err)
+	}
+	usage, err = relay.CorrectRemaining("2026-12", 100)
+	if err != nil || usage.Exhausted || usage.UsedSeconds != 0 || *observed.Load() != usage {
+		t.Fatalf("restored quota = %+v, %v", usage, err)
+	}
+	if _, err := relay.Host(testPublication, "host", LevelEconomy); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCorrectRemainingDoesNotPublishFailedWrites(t *testing.T) {
+	relay, _ := testRelay(t, 100, nil)
+	path := relay.options.UsagePath
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := relay.CorrectRemaining("2026-12", 0); err == nil {
+		t.Fatal("correction succeeded with unwritable destination")
+	}
+	if got := relay.Usage(""); got.UsedSeconds != 0 || got.Exhausted {
+		t.Fatalf("failed correction changed usage: %+v", got)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAgoraShareUsageSurvivesAChargeResume(t *testing.T) {
 	relay, advance := testRelay(t, 100, nil)
 	if _, err := relay.Host(testPublication, "host", LevelEconomy); err != nil {
@@ -352,6 +421,9 @@ func TestAgoraMeterPreservesUnreadableUsageUntilRollover(t *testing.T) {
 			m := newMeter(path, 1, now)
 			if m.loadFailed == nil || !m.exhausted || m.save(now) != nil {
 				t.Fatal("unreadable usage must lock out issuance and skip saving")
+			}
+			if _, err := m.correctRemaining(now, m.month, 1); err == nil || !m.exhausted {
+				t.Fatal("correction overwrote unreadable usage")
 			}
 			if tt.name == "unreadable" {
 				if info, err := os.Stat(path); err != nil || !info.IsDir() {

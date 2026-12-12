@@ -24,7 +24,7 @@ func TestDisabledMonitorRoutesReturnPrivateNotFound(t *testing.T) {
 	for _, route := range []struct{ method, path string }{
 		{http.MethodPost, monitorAuthPath}, {http.MethodDelete, monitorAuthPath}, {http.MethodGet, monitorOverviewPath},
 		{http.MethodGet, monitorSeriesPath}, {http.MethodGet, monitorFailuresPath}, {http.MethodPost, monitorTestAlertPath},
-		{http.MethodPost, monitorHealthPath}, {http.MethodGet, monitorHealthOverviewPath},
+		{http.MethodPost, monitorHealthPath}, {http.MethodGet, monitorHealthOverviewPath}, {http.MethodPost, monitorAgoraQuotaPath},
 	} {
 		h.do(route.method, "/piik"+route.path).expectStatus(http.StatusNotFound).
 			expectHeader("Cache-Control", "no-store").expectHeader("X-Content-Type-Options", "nosniff")
@@ -52,6 +52,7 @@ func TestMonitorAuthUsesIndependentSecureCookieAndGlobalLimit(t *testing.T) {
 	}
 	h.do(http.MethodPost, monitorTestAlertPath, withOrigin(allowedOrigin)).expectStatus(http.StatusUnauthorized)
 	site := h.cookie()
+	h.do(http.MethodPost, monitorAgoraQuotaPath, withCookie(site), withOrigin(allowedOrigin)).expectStatus(http.StatusUnauthorized)
 	h.do(http.MethodGet, monitorOverviewPath, withCookie(site)).expectStatus(http.StatusUnauthorized)
 	h.do(http.MethodPost, monitorAuthPath, withOrigin("https://foreign.test"), withJSON(string(password))).expectStatus(http.StatusForbidden)
 	h.do(http.MethodDelete, monitorAuthPath).expectStatus(http.StatusForbidden)
@@ -73,6 +74,7 @@ func TestMonitorAuthUsesIndependentSecureCookieAndGlobalLimit(t *testing.T) {
 		t.Fatalf("unexpected monitor cookie attributes: %q", cookie)
 	}
 	monitorCookie := cookiePair(t, cookie)
+	h.do(http.MethodPost, monitorAgoraQuotaPath, withCookie(monitorCookie), withOrigin(allowedOrigin)).expectStatus(http.StatusServiceUnavailable)
 	h.do(http.MethodGet, "/api/site-access", withCookie(monitorCookie)).expect(http.StatusOK, `{"required":true,"authenticated":false}`)
 	// Replacing the cookie's name still cannot authenticate with the other gate's signature.
 	renamed := strings.Replace(site, "piik-site-access", "piik-monitor-access", 1)
@@ -85,7 +87,7 @@ func TestMonitorAuthUsesIndependentSecureCookieAndGlobalLimit(t *testing.T) {
 		expectHeader("Set-Cookie", "__Host-piik-monitor-access=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure")
 }
 
-func TestMonitorOverviewIncludesConfiguredAgoraUsage(t *testing.T) {
+func TestMonitorAgoraQuotaCorrectionAndOverview(t *testing.T) {
 	configuration := testConfig(t)
 	configuration.SFU = &config.SFUConfig{ListenHost: "127.0.0.1"}
 	configuration.Agora = &config.AgoraConfig{
@@ -97,12 +99,36 @@ func TestMonitorOverviewIncludesConfiguredAgoraUsage(t *testing.T) {
 	}
 	h := start(t, Options{Config: configuration})
 	login := h.do(http.MethodPost, monitorAuthPath, withOrigin(allowedOrigin), withJSON(`{"password":"monitor-password"}`)).expectStatus(http.StatusOK)
-	response := h.do(http.MethodGet, monitorOverviewPath, withCookie(cookiePair(t, login.header.Get("Set-Cookie")))).expectStatus(http.StatusOK)
+	cookie := withCookie(cookiePair(t, login.header.Get("Set-Cookie")))
+	response := h.do(http.MethodGet, monitorOverviewPath, cookie).expectStatus(http.StatusOK)
 	usage := h.agora.Usage("")
 	var overview monitorOverviewBody
 	if err := json.Unmarshal([]byte(response.body), &overview); err != nil || overview.Agora == nil ||
 		overview.Agora.Month != usage.Month || overview.Agora.BudgetSeconds != 6000 || overview.Agora.UsedSeconds != 0 {
 		t.Fatalf("Agora usage response = %s, %v", response.body, err)
+	}
+	h.do(http.MethodGet, monitorAgoraQuotaPath, cookie).expectStatus(http.StatusMethodNotAllowed)
+	h.do(http.MethodPost, monitorAgoraQuotaPath, cookie, withOrigin("https://foreign.test")).expectStatus(http.StatusForbidden)
+	h.do(http.MethodPost, monitorAgoraQuotaPath, cookie).expectStatus(http.StatusForbidden)
+	correct := func(body string) reply {
+		return h.do(http.MethodPost, monitorAgoraQuotaPath, cookie, withOrigin(allowedOrigin), withJSON(body))
+	}
+	for _, value := range []string{"null", "-1", "101", "1.5", `"23"`} {
+		correct(fmt.Sprintf(`{"month":%q,"remainingMinutes":%s}`, usage.Month, value)).expectStatus(http.StatusBadRequest)
+	}
+	correct(fmt.Sprintf(`{"month":%q}`, usage.Month)).expectStatus(http.StatusBadRequest)
+	correct(`{"month":"2000-01","remainingMinutes":0}`).expectStatus(http.StatusBadRequest)
+	if got := h.agora.Usage(""); got != usage {
+		t.Fatalf("invalid correction changed the meter: %+v", got)
+	}
+	saved := correct(fmt.Sprintf(`{"month":%q,"remainingMinutes":82}`, usage.Month)).expectStatus(http.StatusOK)
+	var updated monitorAgoraUsage
+	if err := json.Unmarshal([]byte(saved.body), &updated); err != nil || updated.UsedSeconds != 1080 || updated.BudgetSeconds != 6000 {
+		t.Fatalf("corrected usage = %s, %v", saved.body, err)
+	}
+	response = h.do(http.MethodGet, monitorOverviewPath, cookie).expectStatus(http.StatusOK)
+	if err := json.Unmarshal([]byte(response.body), &overview); err != nil || overview.Agora == nil || *overview.Agora != updated {
+		t.Fatalf("overview after correction = %s, %v", response.body, err)
 	}
 }
 

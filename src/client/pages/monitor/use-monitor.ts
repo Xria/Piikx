@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { authenticate, loadMonitor, MonitorError, testAlert, type Delivery, type Range, type Snapshot } from "./api";
+import { authenticate, correctQuota, loadMonitor, MonitorError, testAlert, type Delivery, type Range, type Snapshot } from "./api";
 
 type Access = "active" | "login" | "disabled";
-type Action = "login" | "logout" | "test";
+type Action = ["login", password: string] | ["logout" | "test"] | ["quota", month: string, minutes: number];
+export type QuotaAction = ReturnType<typeof useMonitor>["quota"];
 
 export function useMonitor() {
   const [access, setAccess] = useState<Access>("active");
@@ -10,7 +11,7 @@ export function useMonitor() {
   const [data, setData] = useState<Snapshot>();
   const [failed, setFailed] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [pending, setPending] = useState<Action>();
+  const [pending, setPending] = useState<Action[0]>();
   const [error, setError] = useState<MonitorError>();
   const [results, setResults] = useState<Delivery[]>();
   const action = useRef<AbortController | null>(null);
@@ -38,8 +39,9 @@ export function useMonitor() {
 
   useEffect(() => () => action.current?.abort(), []);
 
+  const polling = access === "active" && pending !== "logout" && pending !== "quota";
   useEffect(() => {
-    if (access !== "active" || pending === "logout") return;
+    if (!polling) return;
     let request: AbortController | undefined;
     let timer: number | undefined;
     function stop() {
@@ -74,9 +76,9 @@ export function useMonitor() {
       stop();
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [access, range, revision, pending === "logout"]);
+  }, [polling, range, revision]);
 
-  async function run(kind: Action, password = "") {
+  async function run(...[kind, value, minutes]: Action) {
     action.current?.abort();
     const controller = new AbortController();
     action.current = controller;
@@ -85,19 +87,26 @@ export function useMonitor() {
     setError(undefined);
     if (kind === "test") setResults(undefined);
     try {
-      if (kind === "test") {
+      if (kind === "quota") {
+        const agora = await correctQuota(value, minutes, signal);
+        if (signal.aborted) return false;
+        setData(current => current && { ...current, overview: { ...current.overview, agora } });
+      } else if (kind === "test") {
         const response = await testAlert(signal);
-        if (signal.aborted) return;
+        if (signal.aborted) return false;
         setResults(response.results);
         refresh();
       } else {
-        const response = await authenticate(kind === "login" ? password : null, signal);
-        if (!signal.aborted) changeAccess(response.authenticated ? "active" : "login");
+        const response = await authenticate(kind === "login" ? value : null, signal);
+        if (signal.aborted) return false;
+        changeAccess(response.authenticated ? "active" : "login");
       }
+      return true;
     } catch (error) {
-      if (!signal.aborted && !accessLost(error)) {
+      if (!signal.aborted && !accessLost(error) && kind !== "quota") {
         setError(error instanceof MonitorError ? error : new MonitorError("unavailable"));
       }
+      return false;
     } finally {
       if (!signal.aborted) {
         action.current = null;
@@ -107,6 +116,7 @@ export function useMonitor() {
   }
 
   return { access, range, data, failed, error, pending, results, run, refresh,
+    quota: { pending, save: (month: string, minutes: number) => run("quota", month, minutes) },
     selectRange(next: Range) {
       setData(undefined);
       setFailed(false);

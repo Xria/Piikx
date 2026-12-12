@@ -2,6 +2,14 @@ import type { CopyKey } from "../../ui/copy";
 import type { Series } from "./api";
 import type { ChartData } from "./plot";
 
+// The console formats whole minutes with thousands separators.
+export function parseRemainingMinutes(input: string, budget: number) {
+  const text = input.trim();
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(text)) return null;
+  const minutes = Number(text.replaceAll(",", ""));
+  return minutes <= budget ? minutes : null;
+}
+
 export function shareCharts({ buckets }: Series): ChartData[] {
   return [
     {

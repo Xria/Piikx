@@ -88,8 +88,8 @@ func (entry *charge) end() time.Time {
 	return end
 }
 
-// meter only over-counts: every participant accrues from credential issue,
-// the Host bills as audio, and unknown sizes bill as Full HD.
+// The meter estimates conservatively from the last monthly correction:
+// charges start at credential issue, Hosts bill as audio, unknown sizes as Full HD.
 type meter struct {
 	path       string
 	budget     float64 // standard seconds
@@ -242,13 +242,36 @@ func (m *meter) snapshotLocked(share string) Snapshot {
 	}
 }
 
+// Settle live charges through the correction, keeping per-share usage intact.
+// Publish the new monthly total only after the atomic replacement succeeds.
+func (m *meter) correctRemaining(now time.Time, month string, minutes int) (spent bool, err error) {
+	if month != monthOf(now) || minutes < 0 || float64(minutes) > m.budget/60 {
+		return false, ErrInvalidQuota
+	}
+	wasExhausted := m.month == month && m.exhausted
+	spent = m.accrue(now)
+	if m.loadFailed != nil {
+		return spent, m.loadFailed
+	}
+	used := m.budget - float64(minutes)*60
+	if err := m.writeUsage(now, used); err != nil {
+		return spent, err
+	}
+	m.used, m.exhausted = used, minutes == 0
+	return !wasExhausted && m.exhausted, nil
+}
+
 // save writes the month atomically. A failed write leaves the previous record.
 func (m *meter) save(now time.Time) error {
 	if m.loadFailed != nil {
 		m.persisted = now
 		return nil
 	}
-	data, err := json.Marshal(usageFile{Month: m.month, StandardSeconds: m.used})
+	return m.writeUsage(now, m.used)
+}
+
+func (m *meter) writeUsage(now time.Time, used float64) error {
+	data, err := json.Marshal(usageFile{Month: m.month, StandardSeconds: used})
 	if err != nil {
 		return err
 	}

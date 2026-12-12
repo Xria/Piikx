@@ -18,10 +18,14 @@ const counts = z.object({
     p50Ms: measurement, p90Ms: measurement, p50AboveMax: z.boolean().optional(), p90AboveMax: z.boolean().optional(),
   }),
 });
+const agoraUsage = z.object({
+  month: z.string(), usedSeconds: number, budgetSeconds: number, exhausted: z.boolean(), unavailable: z.boolean(),
+});
+export type AgoraUsage = z.infer<typeof agoraUsage>;
 const overview = counts.extend({
   endMs: number, successRate: measurement, successSamples: number, directShare: measurement,
   online: z.object({ shares: number, viewers: number }),
-  agora: z.object({ usedSeconds: number, budgetSeconds: number, exhausted: z.boolean(), unavailable: z.boolean() }).optional(),
+  agora: agoraUsage.optional(),
   selfCheck: z.object({
     eventsDropped: number, lastWriteMs: measurement,
     targets: z.array(z.object({ target: z.string(), lastDelivery: delivery.nullable() })),
@@ -94,6 +98,13 @@ export function authenticate(password: string | null, signal: AbortSignal) {
 
 export function testAlert(signal: AbortSignal) {
   return request("test-alert", z.object({ results: z.array(delivery) }), { method: "POST", signal });
+}
+
+export function correctQuota(month: string, remainingMinutes: number, signal: AbortSignal) {
+  return request("agora-quota", agoraUsage, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ month, remainingMinutes }), signal,
+  });
 }
 
 export async function loadMonitor(range: Range, signal: AbortSignal) {

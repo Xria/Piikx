@@ -38,6 +38,13 @@
 .mon-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 16px; }
 .mon-metric dt, .mon-meta { color: var(--muted); font-size: 13px; }
 .mon-metric dd:first-of-type { font-size: clamp(18px, 2vw, 25px); font-weight: 650; letter-spacing: -.02em; }
+.mon-quota { border-top: 1px solid var(--line); padding-top: 16px; }
+.mon-quota > .mon-row > .lr-btn { margin-inline-start: auto; }
+.mon-quota .lr-input { max-width: 100%; height: 40px; }
+.mon-quota input { width: 9ch; text-align: end; }
+.mon-quota a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.mon-quota form { gap: 12px; }
+.mon-quota [role="status"]:empty { display: none; }
 .mon-bar { margin-top: 6px; border-radius: 6px; background: var(--wall-2); }
 .mon-bar div { height: 6px; border-radius: inherit; background: var(--pawn-1); }
 .mon-list b { margin-inline-start: auto; }

@@ -7,7 +7,7 @@ import { useCopy } from "../ui/copy";
 import { Glyph } from "../ui/icons";
 import { navigateTabs } from "../ui/tab-navigation";
 import { ranges, type MonitorError, type Snapshot } from "./monitor/api";
-import { useMonitor } from "./monitor/use-monitor";
+import { useMonitor, type QuotaAction } from "./monitor/use-monitor";
 import { overallStatus } from "./monitor/status";
 import { Deliveries, Status } from "./monitor/StatusMark";
 import { stamp } from "./monitor/format";
@@ -59,7 +59,7 @@ function Login({ error, pending, onSubmit }: {
 const tabs = ["share", "health"] as const;
 type Tab = typeof tabs[number];
 
-function Dashboard({ data }: { data: Snapshot }) {
+function Dashboard({ data, quota }: { data: Snapshot; quota: QuotaAction }) {
   const { t } = useCopy();
   const [tab, setTab] = useState<Tab>(() => new URLSearchParams(location.search).get("tab") === "health" ? "health" : "share");
   function select(value: Tab) {
@@ -81,7 +81,7 @@ function Dashboard({ data }: { data: Snapshot }) {
       </button>)}
     </div>
     <section id="share" role="tabpanel" aria-labelledby="share-tab" tabIndex={0} hidden={tab !== "share"}>
-      {tab === "share" && <ShareTab {...data} />}
+      {tab === "share" && <ShareTab {...data} quota={quota} />}
     </section>
     <section id="health" role="tabpanel" aria-labelledby="health-tab" tabIndex={0} hidden={tab !== "health"}>
       {tab === "health" && <HealthTab health={data.health} series={data.series} />}
@@ -91,7 +91,7 @@ function Dashboard({ data }: { data: Snapshot }) {
 
 export function MonitorPage() {
   const { t } = useCopy();
-  const { access, range, data, failed, error, pending, results, run, selectRange, refresh } = useMonitor();
+  const { access, range, data, failed, error, pending, results, run, selectRange, refresh, quota } = useMonitor();
   return <div className="lr-app">
     <title>{t("monitor.title")} · Piik</title>
     <AppHeader />
@@ -113,7 +113,7 @@ export function MonitorPage() {
             <Btn icon="send" size="compact" title="monitor.test" cap="monitor.test"
               busy={pending === "test"} disabled={!!pending || !data} onClick={() => void run("test")} />
             <Btn icon="door" size="compact" quiet title="monitor.logout" cap="monitor.logout"
-              busy={pending === "logout"} disabled={pending === "logout"} onClick={() => void run("logout")} />
+              busy={pending === "logout"} disabled={pending === "logout" || pending === "quota"} onClick={() => void run("logout")} />
           </div>
         </div>
         {error && <div role="alert"><Status state="fail" label={t("monitor.requestFailed")} /></div>}
@@ -125,7 +125,7 @@ export function MonitorPage() {
           <Status state="warn" label={t("monitor.unavailable")} />
           <Btn icon="refresh" size="dense" title="common.retry" cap="common.retry" onClick={refresh} />
         </div>}
-        {data ? <Dashboard data={data} /> : !failed && <LoadingStatus label="common.loading" />}
+        {data ? <Dashboard data={data} quota={quota} /> : !failed && <LoadingStatus label="common.loading" />}
       </main>}
   </div>;
 }

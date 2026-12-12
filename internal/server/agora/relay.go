@@ -37,6 +37,9 @@ const (
 // ErrExhausted refuses new or renewed credentials once the month's budget is spent.
 var ErrExhausted = errors.New("Agora relay budget is spent for this month")
 
+// ErrInvalidQuota rejects a stale month or remaining minutes outside the site budget.
+var ErrInvalidQuota = errors.New("invalid Agora month or remaining minutes")
+
 // ErrPictureTooLarge rejects Agora publications that exceed the 1080p billing tier.
 var ErrPictureTooLarge = errors.New("Agora publication exceeds 1080p pixel ceiling")
 
@@ -167,14 +170,20 @@ func (r *Relay) tick() {
 
 func (r *Relay) accrueLocked(now time.Time) bool {
 	spent := r.meter.accrue(now)
+	if spent {
+		r.saveLocked(now)
+	}
+	r.observeLocked(now, spent)
+	return spent
+}
+
+func (r *Relay) observeLocked(now time.Time, spent bool) {
 	if r.observeUsage != nil {
 		r.observeUsage(r.meter.snapshotLocked(""), now)
 	}
 	if spent {
-		r.saveLocked(now)
 		r.logger.Warn("Agora relay budget is spent; Agora shares switch to P2P", "standardMinutes", int(r.meter.used/60))
 	}
-	return spent
 }
 
 // SetUsageObserver attaches an optional observer to existing metering updates.
@@ -227,6 +236,18 @@ func (r *Relay) Usage(shareGeneration string) Snapshot {
 	usage := r.meter.snapshotLocked(shareGeneration)
 	r.finishAccrual(spent)
 	return usage
+}
+
+// CorrectRemaining sets a new monthly baseline at the instant of correction.
+func (r *Relay) CorrectRemaining(month string, minutes int) (Snapshot, error) {
+	r.mu.Lock()
+	now := r.options.Now()
+	spent, err := r.meter.correctRemaining(now, month, minutes)
+	defer r.finishAccrual(spent)
+	if err == nil || spent {
+		r.observeLocked(now, spent)
+	}
+	return r.meter.snapshotLocked(""), err
 }
 
 // Host returns the Host's join description for a picture facet, carrying the

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TNTcraftHIM/Piik/internal/server/agora"
 	"github.com/TNTcraftHIM/Piik/internal/server/monitor"
 	"github.com/TNTcraftHIM/Piik/internal/server/signal"
 )
@@ -15,6 +17,7 @@ import (
 const (
 	monitorAuthPath           = "/api/monitor/auth"
 	monitorOverviewPath       = "/api/monitor/overview"
+	monitorAgoraQuotaPath     = "/api/monitor/agora-quota"
 	monitorSeriesPath         = "/api/monitor/series"
 	monitorFailuresPath       = "/api/monitor/failures"
 	monitorTestAlertPath      = "/api/monitor/test-alert"
@@ -27,7 +30,7 @@ const (
 func isMonitorPath(path string) bool {
 	switch path {
 	case monitorAuthPath, monitorOverviewPath, monitorSeriesPath, monitorFailuresPath, monitorTestAlertPath,
-		monitorHealthPath, monitorHealthOverviewPath:
+		monitorAgoraQuotaPath, monitorHealthPath, monitorHealthOverviewPath:
 		return true
 	default:
 		return false
@@ -175,6 +178,36 @@ type monitorAgoraUsage struct {
 	Unavailable   bool    `json:"unavailable"`
 }
 
+func monitorUsage(usage agora.Snapshot) *monitorAgoraUsage {
+	return &monitorAgoraUsage{usage.Month, usage.UsedSeconds, usage.BudgetSeconds, usage.Exhausted, usage.Unavailable}
+}
+
+func (s *Server) handleMonitorAgoraQuota(writer http.ResponseWriter, request *http.Request) {
+	fallback := s.signalOptions.SfuFallback
+	if fallback == nil || fallback.Agora == nil {
+		sendJSON(writer, http.StatusServiceUnavailable, errorBody{"Agora metering unavailable"})
+		return
+	}
+	var input struct {
+		Month            string `json:"month"`
+		RemainingMinutes *int   `json:"remainingMinutes"`
+	}
+	body, err := readJSONBody(request)
+	if err != nil || json.Unmarshal(body, &input) != nil || input.RemainingMinutes == nil {
+		sendJSON(writer, http.StatusBadRequest, errorBody{"Invalid quota correction"})
+		return
+	}
+	usage, err := fallback.Agora.CorrectRemaining(input.Month, *input.RemainingMinutes)
+	switch {
+	case errors.Is(err, agora.ErrInvalidQuota):
+		sendJSON(writer, http.StatusBadRequest, errorBody{err.Error()})
+	case err != nil:
+		sendJSON(writer, http.StatusServiceUnavailable, errorBody{"Could not save Agora quota"})
+	default:
+		sendJSON(writer, http.StatusOK, monitorUsage(usage))
+	}
+}
+
 type monitorOverviewBody struct {
 	monitor.Overview
 	Online signal.OnlineSnapshot `json:"online"`
@@ -202,7 +235,7 @@ func (s *Server) handleMonitor(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	method := http.MethodGet
-	if path == monitorTestAlertPath {
+	if path == monitorTestAlertPath || path == monitorAgoraQuotaPath {
 		method = http.MethodPost
 	}
 	if !allowMethod(writer, request, method) {
@@ -213,9 +246,13 @@ func (s *Server) handleMonitor(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	ctx := request.Context()
-	if path == monitorTestAlertPath {
+	if method == http.MethodPost {
 		if !s.allowedRequestOrigin(request) {
 			sendJSON(writer, http.StatusForbidden, errorBody{"Origin not allowed"})
+			return
+		}
+		if path == monitorAgoraQuotaPath {
+			s.handleMonitorAgoraQuota(writer, request)
 			return
 		}
 		results, err := recorder.TestAlert(ctx)
@@ -244,8 +281,7 @@ func (s *Server) handleMonitor(writer http.ResponseWriter, request *http.Request
 		if err == nil {
 			response := monitorOverviewBody{Overview: overview, Online: s.signaling.Load().OnlineSnapshot()}
 			if fallback := s.signalOptions.SfuFallback; fallback != nil && fallback.Agora != nil {
-				usage := fallback.Agora.Usage("")
-				response.Agora = &monitorAgoraUsage{usage.Month, usage.UsedSeconds, usage.BudgetSeconds, usage.Exhausted, usage.Unavailable}
+				response.Agora = monitorUsage(fallback.Agora.Usage(""))
 			}
 			body = response
 		}
