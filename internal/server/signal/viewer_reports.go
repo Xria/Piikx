@@ -3,6 +3,7 @@ package signal
 import (
 	"crypto/subtle"
 
+	"github.com/TNTcraftHIM/Piik/internal/server/monitor"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 )
 
@@ -39,6 +40,7 @@ type DebugReportGrant struct {
 	HostSessionID string
 	PeerID        string
 	DisplayName   protocol.DisplayName
+	ReportFor     monitor.FailureRef
 }
 
 // issueLegacyViewerReportToken answers the pre-classification Viewer message.
@@ -168,7 +170,7 @@ func (s *Server) requestViewerReports(sess *session, actor *authenticatedSession
 
 // collectFailedViewerReport requests a diagnostic for a monitored watch failure.
 // The caller holds the signaling lock.
-func (s *Server) collectFailedViewerReport(roomID, peerID string) {
+func (s *Server) collectFailedViewerReport(roomID, peerID string, ref monitor.FailureRef) {
 	now := s.now()
 	if !s.reportUpload || now < 0 {
 		return
@@ -188,6 +190,7 @@ func (s *Server) collectFailedViewerReport(roomID, peerID string) {
 		return
 	}
 	sess.reportFailureNonce = opaqueID()
+	sess.reportFailureRef = ref
 	sess.reportFailureExpiresAtMs = now + reportTokenTTLMs
 	sess.nextReportFailureAtMs = now + reportFailureCooldownMs
 	s.send(sess, protocol.ViewerReportRequestMessage{
@@ -295,10 +298,12 @@ func (s *Server) debugReportGrant(token string, consume bool) (DebugReportGrant,
 	}
 	if now < sess.reportFailureExpiresAtMs &&
 		subtle.ConstantTimeCompare([]byte(nonce), []byte(sess.reportFailureNonce)) == 1 {
+		ref := sess.reportFailureRef
 		if consume {
 			sess.reportFailureNonce = ""
+			sess.reportFailureRef = monitor.FailureRef{}
 		}
-		return DebugReportGrant{RoomID: roomID, Role: string(role)}, true
+		return DebugReportGrant{RoomID: roomID, Role: string(role), ReportFor: ref}, true
 	}
 	// Legacy host-requested Viewer upload: the round owns the token and the
 	// host receives the saved/failed message after the write.

@@ -9,6 +9,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/TNTcraftHIM/Piik/internal/server/monitor"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
 )
 
@@ -74,6 +75,7 @@ type session struct {
 	reportManualExpiresAtMs    int64
 	nextReportManualAtMs       int64
 	reportFailureNonce         string
+	reportFailureRef           monitor.FailureRef
 	reportFailureExpiresAtMs   int64
 	nextReportFailureAtMs      int64
 	viewerReportStatus         string

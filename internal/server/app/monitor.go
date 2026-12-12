@@ -18,11 +18,11 @@ func observeAgoraQuota(record func(monitor.Event)) func(agora.Snapshot, time.Tim
 		}
 		observed := months[usage.Month]
 		if !observed.low && usage.UsedSeconds > 0.9*usage.BudgetSeconds {
-			record(monitor.Event{Type: monitor.AgoraQuotaLow, TSMS: now.UnixMilli()})
+			record(monitor.Event{Type: monitor.AgoraQuotaLow, TSMS: now.UnixMilli(), UsedSeconds: usage.UsedSeconds, BudgetSeconds: usage.BudgetSeconds})
 			observed.low = true
 		}
 		if !observed.exhausted && usage.Exhausted {
-			record(monitor.Event{Type: monitor.AgoraQuotaExhausted, TSMS: now.UnixMilli()})
+			record(monitor.Event{Type: monitor.AgoraQuotaExhausted, TSMS: now.UnixMilli(), UsedSeconds: usage.UsedSeconds, BudgetSeconds: usage.BudgetSeconds})
 			observed.exhausted = true
 		}
 		if observed.low || observed.exhausted {

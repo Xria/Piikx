@@ -94,6 +94,7 @@ type Server struct {
 	monitor                atomic.Pointer[monitor.Recorder]
 	monitorAccess          *siteAccessGate
 	monitorAuthFailures    monitorAuthFailures
+	stopMonitorNotice      func()
 	mediaMux               ice.UDPMux
 	sfuPublicIP            atomic.Pointer[string]
 	stopSFUDNS             func()
@@ -425,6 +426,10 @@ func (s *Server) stopServing(ctx context.Context) error {
 		err = errors.Join(err, s.mediaMux.Close())
 		s.mediaMux = nil
 	}
+	if s.stopMonitorNotice != nil {
+		s.stopMonitorNotice()
+		s.stopMonitorNotice = nil
+	}
 	if recorder := s.monitor.Swap(nil); recorder != nil {
 		if err := recorder.Close(ctx); err != nil {
 			s.logger.Error("Monitor shutdown did not complete", diagnostics.Error(err))
@@ -439,7 +444,7 @@ func (s *Server) reconcile(ctx context.Context) error {
 		return err
 	}
 	if configuration := s.config.Monitor; configuration != nil {
-		recorder, err := monitor.Open(ctx, monitor.Options{
+		options := monitor.Options{
 			DatabasePath:    configuration.DatabasePath,
 			RetentionDays:   configuration.RetentionDays,
 			AlertTargets:    configuration.AlertTargets,
@@ -448,9 +453,13 @@ func (s *Server) reconcile(ctx context.Context) error {
 			DigestTime:      configuration.DigestTime,
 			Now:             s.signalOptions.Now,
 			Logger:          s.logger,
-		})
+		}
+		recorder, err := monitor.Open(ctx, options)
 		if err != nil {
 			s.logger.Error("Disabled site share monitoring after database open failure", diagnostics.Error(err))
+			if len(options.AlertTargets) > 0 {
+				s.stopMonitorNotice = monitor.NotifyUnavailable(options)
+			}
 		} else {
 			s.monitor.Store(recorder)
 			if s.agora != nil {

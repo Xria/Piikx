@@ -2,6 +2,7 @@ package signal
 
 import (
 	"strings"
+	"time"
 
 	"github.com/TNTcraftHIM/Piik/internal/server/monitor"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
@@ -11,6 +12,7 @@ import (
 // The share record owns this observation for one publication generation.
 // Viewer identifiers stay in memory under Server.mu.
 type shareObservation struct {
+	hostGrace     *graceTimer
 	startedAtMs   int64
 	nextViewerSeq int64
 	viewers       map[string]*watchObservation
@@ -63,6 +65,10 @@ func (s *Server) monitorShareStarted(roomID string) {
 	}
 	share := s.shares[roomID]
 	if share.monitorShare != nil {
+		if timer := share.monitorShare.hostGrace; timer != nil {
+			timer.stop()
+			share.monitorShare.hostGrace = nil
+		}
 		return
 	}
 	now := s.now()
@@ -73,17 +79,39 @@ func (s *Server) monitorShareStarted(roomID string) {
 		ShareSeq: share.monitorSeq, RoutePolicy: monitoredRoutePolicy(s.routePolicyOf(roomID))})
 }
 
+// An interrupted signaling connection can resume the same publication.
+// Expiry closes only the observation, never the room or its media.
+func (s *Server) monitorHostDisconnected(roomID string) {
+	observation := s.shares[roomID].monitorShare
+	if observation == nil {
+		return
+	}
+	timer := &graceTimer{disconnectedAtMs: s.now()}
+	observation.hostGrace = timer
+	timer.stop = s.afterFunc(defaultViewerDisconnectGraceMs*time.Millisecond, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if current := s.shares[roomID].monitorShare; current == observation && current.hostGrace == timer {
+			s.monitorShareStopped(roomID)
+		}
+	})
+}
+
 func (s *Server) monitorShareStopped(roomID string) {
 	share := s.shares[roomID]
 	if share.monitorShare == nil {
 		return
 	}
 	now := s.now()
+	if timer := share.monitorShare.hostGrace; timer != nil {
+		timer.stop()
+		now = timer.disconnectedAtMs
+	}
 	for peerID, watch := range share.monitorShare.viewers {
 		if watch.state == watchWaiting {
 			leftAt := now
 			if timer := s.viewerGraceTimers[viewerKey(roomID, peerID)]; timer != nil {
-				leftAt = timer.disconnectedAtMs
+				leftAt = min(leftAt, timer.disconnectedAtMs)
 			}
 			s.recordWatch(roomID, watch, monitor.ViewerAbandoned, leftAt, "", "")
 		}
@@ -99,6 +127,9 @@ func (s *Server) monitorViewerLeft(roomID, peerID string, now int64) {
 	if observation == nil {
 		return
 	}
+	if timer := observation.hostGrace; timer != nil {
+		now = min(now, timer.disconnectedAtMs)
+	}
 	if watch := observation.viewers[peerID]; watch != nil && watch.state == watchWaiting {
 		s.recordWatch(roomID, watch, monitor.ViewerAbandoned, now, "", "")
 	}
@@ -106,12 +137,10 @@ func (s *Server) monitorViewerLeft(roomID, peerID string, now int64) {
 }
 
 func (s *Server) monitorRouteFailure(roomID, peerID, reason string) {
-	if observation := s.shares[roomID].monitorShare; observation != nil {
+	if observation := s.shares[roomID].monitorShare; observation != nil && observation.hostGrace == nil {
 		if watch := observation.viewers[peerID]; watch != nil && watch.state == watchInterrupted {
-			s.recordWatch(roomID, watch, monitor.ViewerWatchLost, s.now(), "", reason)
 			watch.state = watchLost
-			watch.attempts = nil
-			s.collectFailedViewerReport(roomID, peerID)
+			s.recordWatchFailure(roomID, peerID, watch, monitor.ViewerWatchLost, reason)
 			return
 		}
 	}
@@ -119,11 +148,10 @@ func (s *Server) monitorRouteFailure(roomID, peerID, reason string) {
 }
 
 func (s *Server) monitorFirstWatchFailure(roomID, peerID, reason string) {
-	if observation := s.shares[roomID].monitorShare; observation != nil {
+	if observation := s.shares[roomID].monitorShare; observation != nil && observation.hostGrace == nil {
 		if watch := observation.viewers[peerID]; watch != nil && watch.state == watchWaiting {
-			s.recordWatch(roomID, watch, monitor.ViewerWatchFailed, s.now(), "", reason)
 			watch.state = watchFailed
-			s.collectFailedViewerReport(roomID, peerID)
+			s.recordWatchFailure(roomID, peerID, watch, monitor.ViewerWatchFailed, reason)
 		}
 	}
 }
@@ -135,13 +163,18 @@ func (s *Server) recordWatch(roomID string, watch *watchObservation, eventType m
 		event.DurationMS = max(0, now-watch.startedAtMs)
 	}
 	switch eventType {
-	case monitor.ViewerWatchSucceeded:
+	case monitor.ViewerWatchSucceeded, monitor.ViewerWatchFailed, monitor.ViewerWatchLost:
 		event.RoutePolicy = monitoredRoutePolicy(s.routePolicyOf(roomID))
-		event.AttemptedRoutes = strings.Join(watch.attempts, ",")
-	case monitor.ViewerWatchFailed, monitor.ViewerWatchLost:
 		event.AttemptedRoutes = strings.Join(watch.attempts, ",")
 	}
 	s.monitor(event)
+}
+
+func (s *Server) recordWatchFailure(roomID, peerID string, watch *watchObservation, eventType monitor.EventType, reason string) {
+	now := s.now()
+	s.recordWatch(roomID, watch, eventType, now, "", reason)
+	watch.attempts = nil
+	s.collectFailedViewerReport(roomID, peerID, monitor.FailureRef{TSMS: now, Type: eventType, ShareSeq: s.shares[roomID].monitorSeq, ViewerSeq: watch.seq})
 }
 
 type shareRouteObserver struct {
@@ -150,23 +183,51 @@ type shareRouteObserver struct {
 	runtime *roomRuntime
 }
 
-func (o shareRouteObserver) VideoDemand(peerID string, reason route.DemandReason, usable bool, nowMs int64) {
-	share := o.server.shares[o.roomID]
+// Start waiting at admission or publication, before the serial route pump
+// can spend time on other Viewers. Paused and voice-only rooms have no demand.
+func (s *Server) monitorWaitingViewers(roomID string) {
+	if s.shares[roomID].monitorShare == nil {
+		return
+	}
+	now := s.now()
+	for _, v := range s.store.GetConnectedViewers(roomID) {
+		s.monitorViewerDemand(roomID, v.PeerID, now)
+	}
+}
+
+func (s *Server) monitorViewerDemand(roomID, peerID string, nowMs int64) *watchObservation {
+	share := s.shares[roomID]
 	observation := share.monitorShare
-	if observation == nil {
-		return
+	if observation == nil || observation.hostGrace != nil || share.pausedGeneration != "" {
+		return nil
 	}
-	watch := observation.viewers[peerID]
-	if watch == nil {
-		observation.nextViewerSeq++
-		watch := &watchObservation{seq: observation.nextViewerSeq, startedAtMs: nowMs}
-		observation.viewers[peerID] = watch
-		if failure := share.receiveFailures[peerID]; failure != "" {
-			o.server.monitorFirstWatchFailure(o.roomID, peerID, string(failure))
+	if watch := observation.viewers[peerID]; watch != nil {
+		return watch
+	}
+	observation.nextViewerSeq++
+	watch := &watchObservation{seq: observation.nextViewerSeq, startedAtMs: nowMs}
+	observation.viewers[peerID] = watch
+	// A Host can reauthenticate after the observation expired without
+	// replacing the underlying publication. Already proven pictures need
+	// neither a synthetic first frame nor a new wait for one.
+	if rm, _ := s.router.rooms.Get(roomID); rm != nil && rm.controller != nil && rm.controller.SourceVideoReady(peerID) {
+		snapshot := rm.controller.Snapshot()
+		if edge, ok := snapshot.UpstreamByViewer.Get(peerID); ok && (!snapshot.RoomMedia || snapshot.VideoGeneration == share.generation) {
+			watch.state = watchPlaying
+			observer := shareRouteObserver{server: s, roomID: roomID, runtime: rm}
+			watch.routeKind = observer.routeKind(route.CandidateTuple{Kind: edge.Kind, ParentPeerID: edge.ParentPeerID})
+			return watch
 		}
-		return
 	}
-	if watch.state != watchPlaying || usable {
+	if failure := share.receiveFailures[peerID]; failure != "" {
+		s.monitorFirstWatchFailure(roomID, peerID, string(failure))
+	}
+	return watch
+}
+
+func (o shareRouteObserver) VideoDemand(peerID string, reason route.DemandReason, usable bool, nowMs int64) {
+	watch := o.server.monitorViewerDemand(o.roomID, peerID, nowMs)
+	if watch == nil || watch.state != watchPlaying || usable {
 		return
 	}
 	switch reason {
@@ -178,9 +239,9 @@ func (o shareRouteObserver) VideoDemand(peerID string, reason route.DemandReason
 }
 
 func (o shareRouteObserver) VideoAttempt(peerID string, tuple route.CandidateTuple) {
-	if observation := o.server.shares[o.roomID].monitorShare; observation != nil {
+	if observation := o.server.shares[o.roomID].monitorShare; observation != nil && observation.hostGrace == nil {
 		watch := observation.viewers[peerID]
-		if watch == nil || watch.state == watchPlaying || watch.state == watchLost {
+		if watch == nil || (watch.state != watchWaiting && watch.state != watchInterrupted) {
 			return
 		}
 		kind := o.routeKind(tuple)
@@ -193,7 +254,7 @@ func (o shareRouteObserver) VideoAttempt(peerID string, tuple route.CandidateTup
 
 func (o shareRouteObserver) VideoCommit(peerID string, reason route.DemandReason, tuple route.CandidateTuple, nowMs int64) {
 	observation := o.server.shares[o.roomID].monitorShare
-	if observation == nil {
+	if observation == nil || observation.hostGrace != nil {
 		return
 	}
 	watch := observation.viewers[peerID]
@@ -206,8 +267,9 @@ func (o shareRouteObserver) VideoCommit(peerID string, reason route.DemandReason
 		// Track the current route kind for a later interruption.
 		return
 	}
+	// A later retry after watchFailed starts playback without changing the first outcome.
 	switch watch.state {
-	case watchWaiting, watchFailed:
+	case watchWaiting:
 		o.server.recordWatch(o.roomID, watch, monitor.ViewerWatchSucceeded, nowMs, watch.routeKind, "")
 	case watchInterrupted:
 		o.server.recordWatch(o.roomID, watch, monitor.ViewerWatchRecovered, nowMs, watch.routeKind, "")

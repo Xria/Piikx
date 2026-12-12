@@ -70,7 +70,7 @@ func TestStoreSchemaAndVersion(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"monitor_alert_deliveries", "monitor_events", "monitor_first_frame_buckets", "monitor_hourly_stats", "monitor_write_state"}
+	want := []string{"monitor_alert_deliveries", "monitor_events", "monitor_first_frame_buckets", "monitor_hourly_stats", "monitor_quota_state", "monitor_write_state"}
 	if !reflect.DeepEqual(tables, want) {
 		t.Fatalf("monitor tables = %v, want %v", tables, want)
 	}
@@ -119,14 +119,14 @@ func TestStoreAggregates(t *testing.T) {
 	extra := base
 	extra.Type, extra.TSMS = HostShareStarted, hour-1
 	batch = append(batch, extra)
-	if err := s.write(batch, 5, hour+10); err != nil {
+	if _, err := s.write(batch, 5, hour+10); err != nil {
 		t.Fatal(err)
 	}
 	// A second transaction adds to the same counters and buckets.
-	if err := s.write(batch[11:12], 2, hour+10); err != nil {
+	if _, err := s.write(batch[11:12], 2, hour+10); err != nil {
 		t.Fatal(err)
 	}
-	if got := dbInt(t, s.db, "SELECT count(*) FROM monitor_events"); got != int64(len(batch)+1) {
+	if got := dbInt(t, s.db, "SELECT count(*) FROM monitor_events"); got != int64(len(batch)+3) {
 		t.Fatalf("detail rows = %d", got)
 	}
 	query := `SELECT host_starts, host_failures, watch_success, watch_fail, watch_abandoned,
@@ -157,6 +157,43 @@ func TestStoreAggregates(t *testing.T) {
 	}
 }
 
+func TestFailureReportsPreferTriggeredUploadAcrossShares(t *testing.T) {
+	s := testStore(t, filepath.Join(t.TempDir(), "monitor.sqlite"))
+	r := Recorder{store: s}
+	at := time.Now()
+	ts := at.UnixMilli() - 1000
+	failure := Event{Type: ViewerWatchFailed, TSMS: ts, RoomID: "1234", ShareSeq: 1, ViewerSeq: 1}
+	other := failure
+	other.ViewerSeq = 2
+	previous := failure
+	previous.ShareSeq = 2
+	lost := failure
+	lost.Type = ViewerWatchLost
+	host := Event{Type: DebugReportSaved, TSMS: ts + 20, RoomID: "1234", Reason: "host-manual", ReportFilename: "host-manual-20261212T220000.123456789+0800-r1234-123456789.json.gz"}
+	viewer := Event{Type: DebugReportSaved, TSMS: ts + 500, RoomID: "1234", Reason: "viewer-auto", ReportFilename: "viewer-auto-20261212T220000.123456789+0800-r1234-123456789.json.gz",
+		ReportFor: FailureRef{TSMS: ts, Type: ViewerWatchFailed, ShareSeq: 1, ViewerSeq: 1}}
+	if _, err := s.write([]Event{failure, other, previous, lost, host}, 0, ts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.write([]Event{viewer}, 0, ts+500); err != nil {
+		t.Fatal(err)
+	}
+	window, _ := ParseRange("24h", at)
+	results, err := r.Failures(t.Context(), window, 10)
+	if err != nil || len(results.Recent) != 4 {
+		t.Fatalf("failures=%+v err=%v", results, err)
+	}
+	for i, f := range results.Recent {
+		if i == 3 {
+			if f.ReportFilename != viewer.ReportFilename || f.NearbyReportFilename != "" {
+				t.Fatalf("missing exact report %+v", f)
+			}
+		} else if f.ReportFilename != "" || f.NearbyReportFilename != host.ReportFilename {
+			t.Fatalf("unrelated report marked exact %+v", f)
+		}
+	}
+}
+
 func TestStorePrunesByAgeAndKeepsNewestRows(t *testing.T) {
 	s := testStore(t, filepath.Join(t.TempDir(), "monitor.sqlite"))
 	const day = 86_400_000
@@ -166,7 +203,7 @@ func TestStorePrunesByAgeAndKeepsNewestRows(t *testing.T) {
 	withinStatsRetention.TSMS = now - 366*day
 	expiredStats := event
 	expiredStats.TSMS = now - 367*day
-	if err := s.write([]Event{event, withinStatsRetention, expiredStats}, 0, now); err != nil {
+	if _, err := s.write([]Event{event, withinStatsRetention, expiredStats}, 0, now); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.prune(now, 90); err != nil {

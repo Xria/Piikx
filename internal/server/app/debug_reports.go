@@ -163,7 +163,8 @@ func (s *Server) handleDebugReport(writer http.ResponseWriter, request *http.Req
 	}
 	if recorder := s.monitor.Load(); recorder != nil {
 		recorder.Record(monitor.Event{Type: monitor.DebugReportSaved, TSMS: time.Now().UnixMilli(),
-			RoomID: grant.RoomID, ReportFilename: filename, Reason: archive.role + "-" + archive.mode})
+			RoomID: grant.RoomID, ReportFilename: filename, Reason: archive.role + "-" + archive.mode, ReportFor: grant.ReportFor,
+			ShareSeq: grant.ReportFor.ShareSeq, ViewerSeq: grant.ReportFor.ViewerSeq})
 	}
 	if grant.RequestID != "" {
 		// Host-requested Viewer uploads still answer through the room control

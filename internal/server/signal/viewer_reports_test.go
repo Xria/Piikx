@@ -71,8 +71,10 @@ func TestFirstWatchFailureRequestsViewerReport(t *testing.T) {
 		t.Fatalf("failure token authorization = %q, %v", role, ok)
 	}
 	wantAuto := DebugReportGrant{RoomID: h.room.RoomID, Role: "viewer"}
-	if grant, ok := h.server.ConsumeDebugReportToken(first.UploadToken); !ok || grant != wantAuto {
-		t.Fatalf("failure token grant = %+v, %v, want %+v", grant, ok, wantAuto)
+	wantFailure := wantAuto
+	wantFailure.ReportFor = monitor.FailureRef{TSMS: issuedAt, Type: monitor.ViewerWatchFailed, ShareSeq: 1, ViewerSeq: 1}
+	if grant, ok := h.server.ConsumeDebugReportToken(first.UploadToken); !ok || grant != wantFailure {
+		t.Fatalf("failure token grant = %+v, %v, want %+v", grant, ok, wantFailure)
 	}
 	if _, ok := h.server.ConsumeDebugReportToken(first.UploadToken); ok || authorizeReportUpload(h.server, first.UploadToken) {
 		t.Fatal("failure token was reusable")

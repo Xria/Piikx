@@ -30,7 +30,10 @@ CREATE TABLE monitor_events (
   attempted_routes TEXT NOT NULL DEFAULT '',
   reason TEXT NOT NULL DEFAULT '',
   duration_ms INTEGER NOT NULL DEFAULT 0,
-  report_filename TEXT NOT NULL DEFAULT ''
+  report_filename TEXT NOT NULL DEFAULT '',
+  used_seconds REAL NOT NULL DEFAULT 0,
+  budget_seconds REAL NOT NULL DEFAULT 0,
+  dropped_count INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE INDEX monitor_events_time ON monitor_events (ts_ms);
 CREATE INDEX monitor_events_type_time ON monitor_events (event_type, ts_ms);
@@ -72,6 +75,11 @@ CREATE TABLE monitor_alert_deliveries (
 ) STRICT;
 CREATE INDEX monitor_alert_deliveries_time ON monitor_alert_deliveries (ts_ms);
 CREATE INDEX monitor_alert_deliveries_target_time ON monitor_alert_deliveries (target, ts_ms);
+
+CREATE TABLE monitor_quota_state (
+  event_type TEXT PRIMARY KEY,
+  billing_month TEXT NOT NULL
+) STRICT;
 
 CREATE TABLE monitor_write_state (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -129,10 +137,10 @@ func openStore(ctx context.Context, path string) (_ *store, err error) {
 		// rather than serve monitoring with missing tables.
 		var tables int
 		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN
-('monitor_events', 'monitor_hourly_stats', 'monitor_first_frame_buckets', 'monitor_alert_deliveries', 'monitor_write_state')`).Scan(&tables); err != nil {
+('monitor_events', 'monitor_hourly_stats', 'monitor_first_frame_buckets', 'monitor_alert_deliveries', 'monitor_write_state', 'monitor_quota_state')`).Scan(&tables); err != nil {
 			return nil, err
 		}
-		if tables != 5 {
+		if tables != 6 {
 			return nil, fmt.Errorf("incomplete monitor database schema version %d", version)
 		}
 	}
@@ -146,8 +154,8 @@ func openStore(ctx context.Context, path string) (_ *store, err error) {
 
 const insertEvent = `INSERT INTO monitor_events (
   ts_ms, event_type, room_id, share_seq, viewer_seq, capture_mode,
-  route_policy, route_kind, attempted_routes, reason, duration_ms, report_filename
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  route_policy, route_kind, attempted_routes, reason, duration_ms, report_filename, used_seconds, budget_seconds
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 const upsertHour = `INSERT INTO monitor_hourly_stats (
   hour_ts_ms, host_starts, host_failures, watch_success, watch_fail, watch_abandoned,
@@ -174,45 +182,36 @@ VALUES (?, ?, ?) ON CONFLICT(hour_ts_ms, upper_ms) DO UPDATE SET count = count +
 // The last slot holds samples above every upper bound and is stored as 0.
 var firstFrameBounds = [...]int64{500, 1000, 2000, 3000, 5000, 8000, 13000, 20000, 30000, 60000}
 
-type hourlyStats struct {
-	hostStarts, hostFailures                int
-	watchSuccess, watchFail, watchAbandoned int
-	interrupted, recovered, lost            int
-	direct, relay, sfu, agora               int
-	dropped                                 int64
-	buckets                                 [len(firstFrameBounds) + 1]int
-}
-
-func (h *hourlyStats) add(event Event) bool {
+func (h *rollup) add(event Event) bool {
 	switch event.Type {
 	case HostShareStarted:
-		h.hostStarts++
+		h.starts++
 	case HostShareFailed:
 		h.hostFailures++
 	case ViewerWatchSucceeded:
-		h.watchSuccess++
+		h.WatchSuccess++
 		switch event.RouteKind {
 		case "direct":
-			h.direct++
+			h.Routes.Direct++
 		case "relay":
-			h.relay++
+			h.Routes.Relay++
 		case "sfu":
-			h.sfu++
+			h.Routes.SFU++
 		case "agora":
-			h.agora++
+			h.Routes.Agora++
 		}
 		bucket := sort.Search(len(firstFrameBounds), func(i int) bool { return event.DurationMS <= firstFrameBounds[i] })
 		h.buckets[bucket]++
 	case ViewerWatchFailed:
-		h.watchFail++
+		h.WatchFail++
 	case ViewerAbandoned:
-		h.watchAbandoned++
+		h.WatchAbandoned++
 	case ViewerWatchInterrupted:
-		h.interrupted++
+		h.Interrupted++
 	case ViewerWatchRecovered:
-		h.recovered++
+		h.Recovered++
 	case ViewerWatchLost:
-		h.lost++
+		h.Lost++
 	default:
 		return false
 	}
@@ -224,18 +223,45 @@ func hourStart(t time.Time) int64 {
 	return time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), 0, 0, 0, local.Location()).UnixMilli()
 }
 
-func (s *store) write(events []Event, dropped, nowMS int64) error {
+// Return only newly committed quota crossings. The two watermarks survive
+// pruning of details, including when retention is shorter than a month.
+func (s *store) write(events []Event, dropped, nowMS int64) ([]Event, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
-	hours := make(map[int64]hourlyStats)
+	var alerts []Event
+	hours := make(map[int64]rollup)
 	for _, event := range events {
+		if event.Type == AgoraQuotaLow || event.Type == AgoraQuotaExhausted {
+			month := time.UnixMilli(event.TSMS).In(diagnostics.UTC8()).Format("2006-01")
+			res, err := tx.Exec(`INSERT INTO monitor_quota_state VALUES (?,?)
+ON CONFLICT(event_type) DO UPDATE SET billing_month=excluded.billing_month
+WHERE billing_month < excluded.billing_month`, event.Type, month)
+			if err != nil {
+				return nil, err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return nil, err
+			}
+			if n == 0 {
+				continue
+			}
+			alerts = append(alerts, event)
+		}
 		if _, err := tx.Exec(insertEvent, event.TSMS, event.Type, event.RoomID, event.ShareSeq, event.ViewerSeq,
 			event.CaptureMode, event.RoutePolicy, event.RouteKind, event.AttemptedRoutes, event.Reason,
-			event.DurationMS, event.ReportFilename); err != nil {
-			return err
+			event.DurationMS, event.ReportFilename, event.UsedSeconds, event.BudgetSeconds); err != nil {
+			return nil, err
+		}
+		if ref := event.ReportFor; ref.Type != "" {
+			if _, err := tx.Exec(`UPDATE monitor_events SET report_filename=?
+WHERE room_id=? AND ts_ms=? AND event_type=? AND share_seq=? AND viewer_seq=?`,
+				event.ReportFilename, event.RoomID, ref.TSMS, ref.Type, ref.ShareSeq, ref.ViewerSeq); err != nil {
+				return nil, err
+			}
 		}
 		hour := hourStart(time.UnixMilli(event.TSMS))
 		stats := hours[hour]
@@ -244,15 +270,20 @@ func (s *store) write(events []Event, dropped, nowMS int64) error {
 		}
 	}
 	if dropped > 0 {
+		// Keep the commit time for digests scheduled between whole hours.
+		if _, err := tx.Exec(`INSERT INTO monitor_events(ts_ms,event_type,room_id,dropped_count)
+VALUES (?, 'events_dropped','',?)`, nowMS, dropped); err != nil {
+			return nil, err
+		}
 		hour := hourStart(time.UnixMilli(nowMS))
 		stats := hours[hour]
 		stats.dropped = dropped
 		hours[hour] = stats
 	}
 	for hour, h := range hours {
-		if _, err := tx.Exec(upsertHour, hour, h.hostStarts, h.hostFailures, h.watchSuccess, h.watchFail, h.watchAbandoned,
-			h.interrupted, h.recovered, h.lost, h.direct, h.relay, h.sfu, h.agora, h.dropped); err != nil {
-			return err
+		if _, err := tx.Exec(upsertHour, hour, h.starts, h.hostFailures, h.WatchSuccess, h.WatchFail, h.WatchAbandoned,
+			h.Interrupted, h.Recovered, h.Lost, h.Routes.Direct, h.Routes.Relay, h.Routes.SFU, h.Routes.Agora, h.dropped); err != nil {
+			return nil, err
 		}
 		for i, count := range h.buckets {
 			if count == 0 {
@@ -263,11 +294,14 @@ func (s *store) write(events []Event, dropped, nowMS int64) error {
 				upper = firstFrameBounds[i]
 			}
 			if _, err := tx.Exec(upsertBucket, hour, upper, count); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	return commitMonitorWrite(tx, nowMS)
+	if err := commitMonitorWrite(tx, nowMS); err != nil {
+		return nil, err
+	}
+	return alerts, nil
 }
 
 func (s *store) writeDelivery(result Delivery, nowMS int64) error {

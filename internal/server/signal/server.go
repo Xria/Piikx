@@ -961,7 +961,6 @@ func (s *Server) completeAuthentication(sess *session, request authRequest, part
 		s.disconnectViewerReport(roomID, participant.Role, participant.ReplacedSessionID)
 	}
 	shareGeneration := ""
-	previousGeneration := s.shares[roomID].generation
 	if participant.Role == protocol.RoleHost && request.role == protocol.RoleHost {
 		shareGeneration = s.settleHostShare(roomID, sess.sessionID, request)
 	}
@@ -1002,8 +1001,13 @@ func (s *Server) completeAuthentication(sess *session, request authRequest, part
 			return
 		}
 	}
-	if participant.Role == protocol.RoleHost && mediaActive && shareGeneration != previousGeneration {
-		s.monitorShareStarted(roomID)
+	if mediaActive && s.monitor != nil {
+		if participant.Role == protocol.RoleHost {
+			s.monitorShareStarted(roomID)
+			s.monitorWaitingViewers(roomID)
+		} else {
+			s.monitorViewerDemand(roomID, participant.PeerID, s.now())
+		}
 	}
 	// The viewer's media identity is derived from the committed edge, never
 	// stored beside it; connectParticipant has just settled the graph.
@@ -1582,6 +1586,9 @@ func (s *Server) handleAuthenticatedMessage(sess *session, authenticated *authen
 			share.pausedGeneration = authenticated.shareGeneration
 		}
 		s.shares[authenticated.roomID] = share
+		if !m.Paused {
+			s.monitorWaitingViewers(authenticated.roomID)
+		}
 		s.router.setPaused(authenticated.roomID, m.Paused)
 		s.broadcastHostStatus(authenticated.roomID, true, m.Paused)
 	case protocol.SetRoutePolicyMessage:
@@ -1715,6 +1722,7 @@ func (s *Server) startSharing(sess *session, authenticated *authenticatedSession
 	}
 
 	s.monitorShareStarted(authenticated.roomID)
+	s.monitorWaitingViewers(authenticated.roomID)
 	share = s.shares[authenticated.roomID]
 	qualitySettings := protocol.DefaultQualitySettings
 	if share.qualitySettings != nil {

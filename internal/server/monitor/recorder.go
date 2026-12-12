@@ -112,6 +112,7 @@ func (r *Recorder) run(now func() int64, retentionDays int) {
 	}
 	prune()
 	batch := make([]Event, 0, batchSize)
+	writeFailed := false
 	flush := func() error {
 		if invalid := r.invalid.Swap(0); invalid > 0 {
 			r.logger.Warn("Monitor rejected invalid events", "count", invalid)
@@ -120,13 +121,22 @@ func (r *Recorder) run(now func() int64, retentionDays int) {
 		if len(batch) == 0 && dropped == 0 {
 			return nil
 		}
-		err := store.write(batch, dropped, now())
+		at := now()
+		quota, err := store.write(batch, dropped, at)
+		if err != nil {
+			r.dropped.Add(dropped + int64(len(batch)))
+			r.logger.Warn("Monitor could not write events", diagnostics.Error(err))
+			if !writeFailed && r.alerts != nil {
+				r.alerts.send(unavailableNotification(at))
+			}
+		} else if r.alerts != nil {
+			for _, e := range quota {
+				r.alerts.send(eventNotification(e, 0))
+			}
+		}
+		writeFailed = err != nil
 		clear(batch)
 		batch = batch[:0]
-		if err != nil {
-			r.dropped.Add(dropped)
-			r.logger.Warn("Monitor could not write events", diagnostics.Error(err))
-		}
 		return err
 	}
 	accept := func(event Event) {

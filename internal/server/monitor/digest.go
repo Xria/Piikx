@@ -53,24 +53,44 @@ func (r *Recorder) runDigest(at time.Duration) {
 }
 
 func (s *store) digest(ctx context.Context, at time.Time) (notification, error) {
-	window := Window{StartMS: midnight(at).UnixMilli(), EndMS: at.UnixMilli()}
+	window := Window{StartMS: at.Add(-24 * time.Hour).UnixMilli(), EndMS: at.UnixMilli()}
 	tx, err := s.read.BeginTx(ctx, nil)
 	if err != nil {
 		return notification{}, err
 	}
 	defer tx.Rollback()
-	rollups, err := readRollups(ctx, tx, window, 1)
+	// Whole hours use the durable counters. Read only the two partial hours
+	// from detail so HH:MM schedules never omit or repeat a boundary event.
+	full := window
+	full.EndMS = hourStart(at)
+	if full.EndMS != window.EndMS {
+		full.StartMS = full.EndMS - (23 * time.Hour).Milliseconds()
+	}
+	rollups, err := readRollups(ctx, tx, full, 1)
 	if err != nil {
 		return notification{}, err
 	}
-	message := notification{kind: "digest", title: "分享日报", body: "今天没有分享", level: "active", relayType: "info"}
+	message := notification{kind: "digest", title: "分享日报", body: "过去 24 小时没有分享", level: "active", relayType: "info"}
 	total := rollups[0]
-	if total.starts == 0 {
-		return message, nil
-	}
-	failures, err := readFailures(ctx, tx, window, 10)
-	if err != nil {
-		return notification{}, err
+	if full.EndMS != window.EndMS {
+		rows, err := tx.QueryContext(ctx, `SELECT event_type,duration_ms,route_kind,dropped_count FROM monitor_events
+WHERE (ts_ms>=? AND ts_ms<?) OR (ts_ms>=? AND ts_ms<?)`, window.StartMS, full.StartMS, full.EndMS, window.EndMS)
+		if err != nil {
+			return notification{}, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var e Event
+			var lost int64
+			if err := rows.Scan(&e.Type, &e.DurationMS, &e.RouteKind, &lost); err != nil {
+				return notification{}, err
+			}
+			total.add(e)
+			total.dropped += lost
+		}
+		if err := rows.Err(); err != nil {
+			return notification{}, err
+		}
 	}
 	var failedDeliveries int64
 	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM monitor_alert_deliveries WHERE status = 'failed' AND ts_ms >= ? AND ts_ms < ?`,
@@ -78,9 +98,16 @@ func (s *store) digest(ctx context.Context, at time.Time) (notification, error) 
 	if err != nil {
 		return notification{}, err
 	}
+	if total == (rollup{}) && failedDeliveries == 0 {
+		return message, nil
+	}
+	failures, err := readFailures(ctx, tx, window, 10)
+	if err != nil {
+		return notification{}, err
+	}
 	var body strings.Builder
-	fmt.Fprintf(&body, "时间：%s\n分享场次：%d\n首次观看：成功 %d 次，失败 %d 次，放弃 %d 次\n",
-		beijingTime(window.EndMS), total.starts, total.WatchSuccess, total.WatchFail, total.WatchAbandoned)
+	fmt.Fprintf(&body, "统计时段：%s 至 %s\n新开分享场次：%d\n首次观看：成功 %d 次，失败 %d 次，放弃 %d 次\n",
+		beijingTime(window.StartMS), beijingTime(window.EndMS), total.starts, total.WatchSuccess, total.WatchFail, total.WatchAbandoned)
 	samples := total.WatchSuccess + total.WatchFail
 	if rate := ratio(total.WatchSuccess, samples); rate != nil {
 		fmt.Fprintf(&body, "成功率：%.1f%%（%d 个样本）\n", *rate*100, samples)

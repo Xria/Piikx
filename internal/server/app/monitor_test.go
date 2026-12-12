@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -37,6 +39,36 @@ func TestUnavailableMonitorLeavesServerReady(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "level=ERROR msg=\"Disabled site share monitoring") {
 		t.Fatalf("missing monitor startup error: %s", logs.String())
+	}
+}
+
+func TestUnavailableMonitorNotifiesWithoutBlockingServer(t *testing.T) {
+	requests := make(chan map[string]string, 1)
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var message map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&message); err != nil {
+			t.Error(err)
+		}
+		requests <- message
+		<-r.Context().Done()
+	}))
+	t.Cleanup(target.Close)
+	configuration := testConfig(t)
+	configuration.Monitor = &config.MonitorConfig{DatabasePath: t.TempDir(), AccessPassword: "test-only", RetentionDays: 90,
+		AlertTargets: []config.MonitorAlertTarget{{Format: "bark", URL: target.URL + "/private-key"}}}
+	server := start(t, Options{Config: configuration})
+	select {
+	case msg := <-requests:
+		if msg["title"] != "监控不可用" || msg["level"] != "timeSensitive" || strings.Contains(msg["body"], "private-key") || strings.Contains(msg["body"], configuration.Monitor.DatabasePath) {
+			t.Fatalf("unexpected notice %v", msg)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing notification")
+	}
+	server.do(http.MethodGet, "/healthz").expect(http.StatusOK, `{"status":"ok"}`)
+	server.do(http.MethodGet, monitorOverviewPath).expectStatus(http.StatusNotFound)
+	if err := server.Close(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -120,10 +152,10 @@ func TestMonitorAgoraQuotaUsesExistingMeterUpdates(t *testing.T) {
 	sample(secondLow)
 	sample(secondSpent)
 	want := []monitor.Event{
-		{Type: monitor.AgoraQuotaLow, TSMS: firstLow.UnixMilli()},
-		{Type: monitor.AgoraQuotaExhausted, TSMS: firstSpent.UnixMilli()},
-		{Type: monitor.AgoraQuotaLow, TSMS: secondLow.UnixMilli()},
-		{Type: monitor.AgoraQuotaExhausted, TSMS: secondSpent.UnixMilli()},
+		{Type: monitor.AgoraQuotaLow, TSMS: firstLow.UnixMilli(), UsedSeconds: 55, BudgetSeconds: 60},
+		{Type: monitor.AgoraQuotaExhausted, TSMS: firstSpent.UnixMilli(), UsedSeconds: 60, BudgetSeconds: 60},
+		{Type: monitor.AgoraQuotaLow, TSMS: secondLow.UnixMilli(), UsedSeconds: 55, BudgetSeconds: 60},
+		{Type: monitor.AgoraQuotaExhausted, TSMS: secondSpent.UnixMilli(), UsedSeconds: 60, BudgetSeconds: 60},
 	}
 	mu.Lock()
 	defer mu.Unlock()

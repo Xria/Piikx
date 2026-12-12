@@ -182,6 +182,100 @@ func waitForDeliveries(t *testing.T, db *sql.DB, want int64) {
 	}
 }
 
+func TestWriteFailureNotifiesOnceUntilRecovery(t *testing.T) {
+	var count atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var msg map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+			t.Error(err)
+		}
+		if msg["title"] != "监控不可用" {
+			t.Errorf("unexpected notice %v", msg)
+		}
+		count.Add(1)
+		_, _ = w.Write([]byte(`{"code":200}`))
+	}))
+	t.Cleanup(target.Close)
+	path := filepath.Join(t.TempDir(), "monitor.sqlite")
+	r := testRecorder(t, Options{DatabasePath: path, RetentionDays: 90, AlertTargets: []config.MonitorAlertTarget{{Format: "bark", URL: target.URL}}})
+	db := readDatabase(t, path)
+	dbExec(t, db, `CREATE TRIGGER reject_start BEFORE INSERT ON monitor_events
+WHEN NEW.event_type='host_share_started' BEGIN SELECT RAISE(ABORT,'injected write failure'); END`)
+	batch := func(kind EventType) {
+		for range batchSize {
+			r.Record(Event{Type: kind, RoomID: "1234", TSMS: time.Now().UnixMilli()})
+		}
+	}
+	batch(HostShareStarted)
+	batch(HostShareStarted)
+	batch(HostShareStopped)
+	waitForEvents(t, db, batchSize+1, 4*time.Second)
+	waitForDeliveries(t, db, 1)
+	batch(HostShareStarted)
+	waitForDeliveries(t, db, 2)
+	if err := r.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if count.Load() != 2 || dbInt(t, db, "SELECT sum(events_dropped) FROM monitor_hourly_stats") != 3*batchSize {
+		t.Fatal("expected one notification per outage and all lost events accounted for")
+	}
+}
+
+func TestQuotaNotificationsSurviveRestartAndPruning(t *testing.T) {
+	var count atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var msg map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+			t.Error(err)
+		}
+		if !strings.Contains(msg["body"], "本月已用 100.00 / 100.00 标准分钟") || msg["level"] != "timeSensitive" {
+			t.Errorf("quota message: %v", msg)
+		}
+		count.Add(1)
+		_, _ = w.Write([]byte(`{"code":200}`))
+	}))
+	t.Cleanup(target.Close)
+	path := filepath.Join(t.TempDir(), "monitor.sqlite")
+	// Delivery timestamps use the real clock. Keep them within their retention
+	// window even when the simulated meter advances across a month boundary.
+	now := midnight(time.Now())
+	next := now.AddDate(0, 0, 1-now.Day())
+	begin := next.AddDate(0, -1, 0)
+	for i, at := range []time.Time{begin, begin.Add(10 * 24 * time.Hour), next} {
+		r := testRecorder(t, Options{DatabasePath: path, RetentionDays: 7, Now: at.UnixMilli,
+			AlertTargets: []config.MonitorAlertTarget{{Format: "bark", URL: target.URL}}})
+		for _, kind := range []EventType{AgoraQuotaLow, AgoraQuotaExhausted} {
+			r.Record(Event{Type: kind, TSMS: at.UnixMilli(), UsedSeconds: 6000, BudgetSeconds: 6000})
+		}
+		for range batchSize - 2 {
+			r.Record(Event{Type: HostShareStarted, RoomID: "1234", TSMS: at.UnixMilli()})
+		}
+		db := readDatabase(t, path)
+		if i == 1 {
+			// Earlier events have already aged out. A replay must not reinsert them.
+			waitForEvents(t, db, batchSize-2, 4*time.Second)
+		} else {
+			want := int64(2)
+			if i == 2 {
+				want = 4
+			}
+			waitForDeliveries(t, db, want)
+			if got := dbInt(t, db, "SELECT count(*) FROM monitor_events WHERE used_seconds=6000 AND budget_seconds=6000"); got != 2 {
+				t.Fatalf("stored quota records=%d", got)
+			}
+		}
+		if err := r.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := count.Load(); got != 4 {
+		t.Fatalf("quota notifications=%d", got)
+	}
+}
+
 func TestAlertsCoalesceAcceptedFailures(t *testing.T) {
 	requests := make(chan map[string]string, 8)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

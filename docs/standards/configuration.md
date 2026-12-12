@@ -130,7 +130,12 @@ parent directory. The container path is `/home/nonroot/monitor.sqlite`.
 | `MONITOR_ALERT_TARGETS` | Space-separated `format:address` entries. Supported formats are `bark` for a Bark device HTTPS URL and `relay` for an Apprise relay HTTPS URL. Leave unset or blank to disable push delivery. Inject target addresses through the deployment's secret environment. |
 | `MONITOR_ALERT_RELAY_TOKEN` | Bearer token required when any `relay` target is set. Inject it through the deployment's secret environment. |
 | `MONITOR_ALERT_COOLDOWN_SECONDS` | Cooldown for the same room, event type and reason, integer `30..3600`, default `300`. |
-| `MONITOR_DIGEST_TIME` | Daily digest time in UTC+8, in `HH:MM` format, default `23:00`. Set to `off` to disable the digest. |
+| `MONITOR_DIGEST_TIME` | Daily digest time in UTC+8, in `HH:MM` format, default `23:00`. Covers the previous 24 hours up to but excluding the scheduled time. Set to `off` to disable the digest. |
+
+If the database cannot open, sharing continues with monitoring disabled.
+Configured targets receive an asynchronous warning on open failure and on
+the first failed event batch of each write outage. A subsequent successful
+write records how many events were lost. The count is volatile until then.
 
 Private ADR-P0006 in the private notes owns the monitoring design.
 
@@ -311,7 +316,9 @@ that does not recover, the Server immediately asks that Viewer for one report,
 at most once per 60 seconds per connection and not while a Host collection is
 pending for it. Only Viewers in Browser Debug mode answer. The report continues
 the automatic incremental cursor, is archived under `viewer/auto`, and does not
-change the automatic timer or either manual cooldown.
+change the automatic timer or either manual cooldown. A successful upload is
+linked to the triggering failure. Other reports near that time in the same
+room are marked as nearby and may belong to someone else.
 
 Server Debug is controlled by its startup environment or CLI. Browser `?debug=1`
 enables full Browser collection and, for supported Hosted Viewers, the automatic

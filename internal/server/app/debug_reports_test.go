@@ -287,6 +287,11 @@ func TestWatchFailureReportUploadUsesViewerAutoArchive(t *testing.T) {
 	if err != nil || roomID != created.RoomID || reason != "viewer-auto" || filename != files[0] {
 		t.Fatalf("saved report event = %q, %q, %q, error %v", roomID, reason, filename, err)
 	}
+	err = db.QueryRow(`SELECT report_filename FROM monitor_events WHERE event_type='viewer_watch_failed'
+		AND share_seq=1 AND viewer_seq=1`).Scan(&filename)
+	if err != nil || filename != files[0] {
+		t.Fatalf("linked failure report = %q, %v", filename, err)
+	}
 }
 
 // A classification test: each role/mode token writes only its own archive and

@@ -2,6 +2,7 @@
 package monitor
 
 import (
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -26,22 +27,32 @@ const (
 	DebugReportSaved       EventType = "debug_report_saved"
 )
 
+// FailureRef ties a one-use diagnostic grant to the exact failure that
+// requested it. Publication ordinals alone can repeat across Server runs.
+type FailureRef struct {
+	TSMS                int64
+	Type                EventType
+	ShareSeq, ViewerSeq int64
+}
+
 // Event is a sanitized observation. TSMS is Unix milliseconds. ShareSeq and
 // ViewerSeq are local ordinals. AttemptedRoutes is a comma-separated list.
 // RoutePolicy and Reason are optional short codes supplied by the producer.
 type Event struct {
-	TSMS            int64
-	Type            EventType
-	RoomID          string
-	ShareSeq        int64
-	ViewerSeq       int64
-	CaptureMode     string
-	RoutePolicy     string
-	RouteKind       string
-	AttemptedRoutes string
-	Reason          string
-	DurationMS      int64
-	ReportFilename  string
+	TSMS                       int64
+	Type                       EventType
+	RoomID                     string
+	ShareSeq                   int64
+	ViewerSeq                  int64
+	CaptureMode                string
+	RoutePolicy                string
+	RouteKind                  string
+	AttemptedRoutes            string
+	Reason                     string
+	DurationMS                 int64
+	ReportFilename             string
+	ReportFor                  FailureRef
+	UsedSeconds, BudgetSeconds float64
 }
 
 const (
@@ -73,6 +84,13 @@ func (e Event) valid() bool {
 		(!protocol.ValidRoomCode(e.RoomID) && !(roomOptional && e.RoomID == "")) ||
 		(e.RouteKind != "" && !validRouteKind(e.RouteKind)) ||
 		!shortCode.MatchString(e.Reason) || !shortCode.MatchString(e.RoutePolicy) {
+		return false
+	}
+	if e.UsedSeconds < 0 || e.BudgetSeconds < 0 || math.IsNaN(e.UsedSeconds) || math.IsNaN(e.BudgetSeconds) || math.IsInf(e.UsedSeconds, 0) || math.IsInf(e.BudgetSeconds, 0) {
+		return false
+	}
+	if ref := e.ReportFor; ref != (FailureRef{}) && (e.Type != DebugReportSaved || e.ReportFilename == "" || e.Reason != "viewer-auto" || ref.ViewerSeq <= 0 || ref.ShareSeq <= 0 ||
+		(ref.Type != ViewerWatchFailed && ref.Type != ViewerWatchLost)) {
 		return false
 	}
 	if e.ReportFilename != "" && (len(e.ReportFilename) > 128 ||

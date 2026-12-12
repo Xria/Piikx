@@ -108,12 +108,33 @@ func (a *alertService) stop() {
 	}()
 }
 
+func unavailableNotification(at int64) notification {
+	return notification{"monitor_unavailable", "监控不可用", "分享监控数据库不可用，事件可能丢失。\n时间：" + beijingTime(at), "timeSensitive", "failure"}
+}
+
+// NotifyUnavailable sends without the recorder when the database cannot open.
+// The app owns cancellation. Neither SQLite nor a delivery consumer is assumed.
+func NotifyUnavailable(options Options) func() {
+	a := newAlertService(options)
+	message := unavailableNotification(time.Now().UnixMilli())
+	for _, target := range a.targets {
+		a.workers.Go(func() {
+			result := a.deliver(a.ctx, target, message)
+			if result.ErrorClass != "" && a.ctx.Err() == nil && options.Logger != nil {
+				options.Logger.Warn("Monitor unavailable notification failed", "target", target.name, "error_class", result.ErrorClass)
+			}
+		})
+	}
+	return func() {
+		a.cancel()
+		a.workers.Wait()
+	}
+}
+
 // observe receives only events accepted into the recorder queue. All network
 // requests, waits and delivery results run outside the event writer.
 func (a *alertService) observe(event Event) {
 	switch event.Type {
-	case AgoraQuotaLow, AgoraQuotaExhausted:
-		a.send(eventNotification(event, 0))
 	case ViewerWatchFailed, ViewerWatchLost:
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -226,7 +247,9 @@ func eventNotification(event Event, extra int) notification {
 		message.title = "声网额度已用尽"
 	}
 	message.body = "时间：" + beijingTime(event.TSMS)
-	if event.RoomID != "" {
+	if event.BudgetSeconds > 0 {
+		message.body += fmt.Sprintf("\n本月已用 %.2f / %.2f 标准分钟（%.1f%%）", event.UsedSeconds/60, event.BudgetSeconds/60, 100*event.UsedSeconds/event.BudgetSeconds)
+	} else if event.RoomID != "" {
 		message.body = failureText(event.TSMS, event.RoomID, event.ViewerSeq, event.RoutePolicy, event.Reason,
 			strings.Split(event.AttemptedRoutes, ","), event.DurationMS)
 	}

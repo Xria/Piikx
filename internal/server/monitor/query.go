@@ -70,8 +70,8 @@ type FirstFrame struct {
 
 type rollup struct {
 	Counts
-	starts, dropped int64
-	buckets         [len(firstFrameBounds) + 1]int64
+	starts, hostFailures, dropped int64
+	buckets                       [len(firstFrameBounds) + 1]int64
 }
 
 func ratio(count, total int64) *float64 {
@@ -114,7 +114,7 @@ func readRollups(ctx context.Context, tx *sql.Tx, window Window, slots int) ([]r
 		}
 		return &result[(hour-window.StartMS)/window.step.Milliseconds()]
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT hour_ts_ms, host_starts, watch_success, watch_fail, watch_abandoned,
+	rows, err := tx.QueryContext(ctx, `SELECT hour_ts_ms, host_starts, host_failures, watch_success, watch_fail, watch_abandoned,
 interrupted, recovered, lost, route_direct, route_relay, route_sfu, route_agora, events_dropped
 FROM monitor_hourly_stats WHERE hour_ts_ms >= ? AND hour_ts_ms < ?`, window.StartMS, window.EndMS)
 	if err != nil {
@@ -124,12 +124,13 @@ FROM monitor_hourly_stats WHERE hour_ts_ms >= ? AND hour_ts_ms < ?`, window.Star
 	for rows.Next() {
 		var hour int64
 		var h rollup
-		if err := rows.Scan(&hour, &h.starts, &h.WatchSuccess, &h.WatchFail, &h.WatchAbandoned, &h.Interrupted,
+		if err := rows.Scan(&hour, &h.starts, &h.hostFailures, &h.WatchSuccess, &h.WatchFail, &h.WatchAbandoned, &h.Interrupted,
 			&h.Recovered, &h.Lost, &h.Routes.Direct, &h.Routes.Relay, &h.Routes.SFU, &h.Routes.Agora, &h.dropped); err != nil {
 			return nil, err
 		}
 		r := forHour(hour)
 		r.starts += h.starts
+		r.hostFailures += h.hostFailures
 		r.WatchSuccess += h.WatchSuccess
 		r.WatchFail += h.WatchFail
 		r.WatchAbandoned += h.WatchAbandoned
@@ -254,15 +255,16 @@ func (r *Recorder) Series(ctx context.Context, window Window) (Series, error) {
 }
 
 type Failure struct {
-	TimestampMS     int64     `json:"timestampMs"`
-	EventType       EventType `json:"eventType"`
-	Room            string    `json:"room"`
-	ViewerSeq       int64     `json:"viewerSeq"`
-	RoutePolicy     string    `json:"routePolicy"`
-	Reason          string    `json:"reason"`
-	AttemptedRoutes []string  `json:"attemptedRoutes"`
-	DurationMS      int64     `json:"durationMs"`
-	ReportFilename  string    `json:"reportFilename,omitempty"`
+	TimestampMS          int64     `json:"timestampMs"`
+	EventType            EventType `json:"eventType"`
+	Room                 string    `json:"room"`
+	ViewerSeq            int64     `json:"viewerSeq"`
+	RoutePolicy          string    `json:"routePolicy"`
+	Reason               string    `json:"reason"`
+	AttemptedRoutes      []string  `json:"attemptedRoutes"`
+	DurationMS           int64     `json:"durationMs"`
+	ReportFilename       string    `json:"reportFilename,omitempty"`
+	NearbyReportFilename string    `json:"nearbyReportFilename,omitempty"`
 }
 
 type FailureReason struct {
@@ -307,14 +309,14 @@ func (r *Recorder) Failures(ctx context.Context, window Window, limit int) (Fail
 
 func readFailures(ctx context.Context, tx *sql.Tx, window Window, limit int) ([]Failure, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT e.ts_ms, e.event_type, e.room_id, e.viewer_seq,
-e.route_policy, e.reason, e.attempted_routes, e.duration_ms, COALESCE((
+e.route_policy, e.reason, e.attempted_routes, e.duration_ms, e.report_filename, CASE WHEN e.report_filename = '' THEN COALESCE((
   SELECT nearby.report_filename FROM (
     SELECT d.report_filename, abs(d.ts_ms - e.ts_ms) AS distance
     FROM monitor_events d WHERE d.room_id = e.room_id
       AND d.event_type = 'debug_report_saved' AND d.report_filename <> ''
       AND d.ts_ms BETWEEN e.ts_ms - 600000 AND e.ts_ms + 600000
     ORDER BY distance, d.ts_ms DESC, d.id DESC LIMIT 1
-  ) nearby), '')
+  ) nearby), '') ELSE '' END
 FROM monitor_events e WHERE `+failureFilter+` ORDER BY e.ts_ms DESC, e.id DESC LIMIT ?`, window.StartMS, window.EndMS, limit)
 	if err != nil {
 		return nil, err
@@ -325,7 +327,7 @@ FROM monitor_events e WHERE `+failureFilter+` ORDER BY e.ts_ms DESC, e.id DESC L
 		var failure Failure
 		var routes string
 		if err := rows.Scan(&failure.TimestampMS, &failure.EventType, &failure.Room, &failure.ViewerSeq, &failure.RoutePolicy,
-			&failure.Reason, &routes, &failure.DurationMS, &failure.ReportFilename); err != nil {
+			&failure.Reason, &routes, &failure.DurationMS, &failure.ReportFilename, &failure.NearbyReportFilename); err != nil {
 			return nil, err
 		}
 		failure.AttemptedRoutes = []string{}

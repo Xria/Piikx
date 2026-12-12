@@ -112,7 +112,7 @@ func TestRecorderCountsOverflowInCommitHour(t *testing.T) {
 		r.Record(event)
 	}
 	close(begin)
-	waitForEvents(t, db, queueCapacity, 5*time.Second)
+	waitForEvents(t, db, queueCapacity+1, 5*time.Second)
 	commitHour := commitTime.Truncate(time.Hour).UnixMilli()
 	if got := dbInt(t, db, "SELECT events_dropped FROM monitor_hourly_stats WHERE hour_ts_ms = ?", commitHour); got != 5 {
 		t.Errorf("overflow count = %d, want 5", got)
@@ -140,7 +140,7 @@ func TestRecorderRollsBackFailedBatchAndKeepsWriting(t *testing.T) {
 	for range batchSize {
 		r.Record(Event{Type: HostShareStarted, RoomID: "1234", TSMS: event.TSMS})
 	}
-	waitForEvents(t, db, batchSize, 3*flushInterval)
+	waitForEvents(t, db, batchSize+1, 3*flushInterval)
 	if err := r.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -152,6 +152,9 @@ func TestRecorderRollsBackFailedBatchAndKeepsWriting(t *testing.T) {
 	}
 	if got := dbInt(t, db, "SELECT count(*) FROM monitor_events WHERE event_type = 'viewer_watch_succeeded'"); got != 0 {
 		t.Errorf("rolled-back detail events = %d", got)
+	}
+	if got := dbInt(t, db, "SELECT sum(events_dropped) FROM monitor_hourly_stats"); got != batchSize {
+		t.Fatalf("lost write count=%d", got)
 	}
 	if !strings.Contains(logs.String(), "Monitor could not write events") {
 		t.Fatal("recorder did not log the failed write")

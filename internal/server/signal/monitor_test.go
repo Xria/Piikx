@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TNTcraftHIM/Piik/internal/server/monitor"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
@@ -116,7 +117,7 @@ func TestMonitorFirstWatchOutcomes(t *testing.T) {
 					failMonitorRoute(viewer, "prepare", prepared.Revision, prepared.Candidate.ConnectionID)
 				}
 				expectMatch(t, viewer.next("route-status").raw, `{"state":"failed","reason":"route-exhausted"}`)
-				want.Type, want.Reason = monitor.ViewerWatchFailed, "route-exhausted"
+				want.Type, want.Reason, want.RoutePolicy = monitor.ViewerWatchFailed, "route-exhausted", "p2p-only-opt"
 				expected = []monitor.Event{want}
 			case "decode then ready":
 				for _, failure := range []protocol.VideoReceiveFailure{protocol.AV1Rejected, protocol.VideoRejected} {
@@ -125,13 +126,11 @@ func TestMonitorFirstWatchOutcomes(t *testing.T) {
 				}
 				viewer.sendJSON(map[string]any{"type": "signaling-challenge", "sequence": 1})
 				viewer.next("signaling-challenge-response")
-				want.Type, want.Reason = monitor.ViewerWatchFailed, "AV1_REJECTED"
+				want.Type, want.Reason, want.RoutePolicy = monitor.ViewerWatchFailed, "AV1_REJECTED", "p2p-only-opt"
 				expected = []monitor.Event{want}
 				clock.advance(273)
 				readyMonitorRoute(t, viewer, prepared)
-				want.Type, want.TSMS, want.DurationMS = monitor.ViewerWatchSucceeded, 10_684, 684
-				want.RouteKind, want.RoutePolicy, want.Reason = "direct", "p2p-only-opt", ""
-				expected = append(expected, want)
+				// Late playback must not add another first-view sample.
 			case "disconnect":
 				h.closeClient(viewer)
 				clock.advance(100)
@@ -162,6 +161,109 @@ func TestMonitorFirstWatchOutcomes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMonitorQueuedWatch(t *testing.T) {
+	for _, outcome := range []string{"ready", "left", "stop"} {
+		t.Run(outcome, func(t *testing.T) {
+			timers := &timerQueue{}
+			h, clock, events := monitorHarness(t, harnessOptions{afterFunc: timers.afterFunc})
+			host := openClient(t, h)
+			authenticate(t, host, h.room, protocol.RoleHost, "queue-host", 2, testShareGeneration, presenceOptions{roomSession: true})
+			first := openClient(t, h)
+			authenticate(t, first, h.room, protocol.RoleViewer, "queue-first", 0, "", presenceOptions{})
+			prepared := nextPreparedRoute(t, first)
+			second := openClient(t, h)
+			authenticate(t, second, h.room, protocol.RoleViewer, "queue-second", 0, "", presenceOptions{})
+			clock.advance(4000)
+			want, elapsed := monitor.ViewerAbandoned, int64(4000)
+			switch outcome {
+			case "ready":
+				readyMonitorRoute(t, first, prepared)
+				next := nextPreparedRoute(t, second)
+				clock.advance(200)
+				readyMonitorRoute(t, second, next)
+				want, elapsed = monitor.ViewerWatchSucceeded, 4200
+			case "left":
+				h.closeClient(second)
+				clock.advance(100)
+				timers.fire(50 * time.Millisecond)
+			case "stop":
+				host.sendJSON(map[string]any{"type": "stop-sharing", "shareGeneration": testShareGeneration})
+				second.next("sharing-stopped")
+			}
+			count := 0
+			for _, e := range events() {
+				if e.ViewerSeq == 2 {
+					count++
+					if e.Type != want || e.DurationMS != elapsed {
+						t.Fatalf("queued watch = %+v", e)
+					}
+				}
+			}
+			if count != 1 {
+				t.Fatalf("queued Viewer outcomes: %+v", events())
+			}
+		})
+	}
+}
+
+func TestMonitorHostDisconnect(t *testing.T) {
+	timers := &timerQueue{}
+	h, clock, events := monitorHarness(t, harnessOptions{afterFunc: timers.afterFunc})
+	join := func() *testClient {
+		host := openClient(t, h)
+		authenticate(t, host, h.room, protocol.RoleHost, "host-resume", 2, testShareGeneration, presenceOptions{roomSession: true})
+		return host
+	}
+	host := join()
+	clock.advance(100)
+	h.closeClient(host)
+	clock.advance(100)
+	host = join()
+	timers.fire(defaultViewerDisconnectGraceMs * time.Millisecond)
+	if len(events()) != 1 {
+		t.Fatalf("split reconnect: %+v", events())
+	}
+	viewer := openClient(t, h)
+	authenticate(t, viewer, h.room, protocol.RoleViewer, "watch-resume", 0, "", presenceOptions{})
+	nextPreparedRoute(t, viewer)
+	clock.advance(200)
+	h.closeClient(host)
+	clock.advance(3600000)
+	timers.fire(defaultViewerDisconnectGraceMs * time.Millisecond)
+	assertMonitorEvents(t, events()[1:], []monitor.Event{
+		{Type: monitor.ViewerAbandoned, RoomID: h.room.RoomID, TSMS: 10400, ShareSeq: 1, ViewerSeq: 1, DurationMS: 200},
+		{Type: monitor.HostShareStopped, RoomID: h.room.RoomID, TSMS: 10400, ShareSeq: 1, DurationMS: 400},
+	})
+	join()
+	if got := events(); len(got) < 4 || got[3].Type != monitor.HostShareStarted || got[3].ShareSeq != 2 {
+		t.Fatalf("missing new observation: %+v", got)
+	}
+}
+
+func TestMonitorRetainedPictureAfterHostGrace(t *testing.T) {
+	timers := &timerQueue{}
+	h, clock, events := monitorHarness(t, harnessOptions{afterFunc: timers.afterFunc})
+	join := func() *testClient {
+		host := openClient(t, h)
+		authenticate(t, host, h.room, protocol.RoleHost, "retained-host", 2, testShareGeneration, presenceOptions{roomSession: true})
+		return host
+	}
+	host := join()
+	viewer := openClient(t, h)
+	authenticate(t, viewer, h.room, protocol.RoleViewer, "retained-viewer", 0, "", presenceOptions{})
+	readyMonitorRoute(t, viewer, nextPreparedRoute(t, viewer))
+	h.closeClient(host)
+	clock.advance(defaultViewerDisconnectGraceMs)
+	timers.fire(defaultViewerDisconnectGraceMs * time.Millisecond)
+	host = join()
+	host.sendJSON(map[string]any{"type": "stop-sharing", "shareGeneration": testShareGeneration})
+	viewer.next("sharing-stopped")
+	got := events()
+	if len(got) != 5 || got[1].Type != monitor.ViewerWatchSucceeded || got[4].Type != monitor.HostShareStopped {
+		t.Fatalf("retained picture created a new watch outcome: %+v", got)
 	}
 }
 
@@ -199,7 +301,7 @@ func TestMonitorWatchRepair(t *testing.T) {
 			} else {
 				failMonitorRoute(viewer, "prepare", recovery.Revision, recovery.Candidate.ConnectionID)
 				expectMatch(t, viewer.next("route-status").raw, `{"state":"failed","reason":"route-exhausted"}`)
-				final.Type, final.Reason, final.AttemptedRoutes = monitor.ViewerWatchLost, "route-exhausted", "sfu"
+				final.Type, final.Reason, final.AttemptedRoutes, final.RoutePolicy = monitor.ViewerWatchLost, "route-exhausted", "sfu", "p2p-sfu-opt"
 			}
 			assertMonitorEvents(t, events()[1:], []monitor.Event{
 				{Type: monitor.ViewerWatchSucceeded, TSMS: 10_120, RoomID: roomID, ShareSeq: 1, ViewerSeq: 1,
@@ -214,7 +316,7 @@ func TestMonitorWatchRepair(t *testing.T) {
 func TestMonitorIgnoresBackgroundConvergence(t *testing.T) {
 	h := newRouterHarness(t, routerHarnessOptions{capacity: 2})
 	var events []monitor.Event
-	s := &Server{now: h.router.now, shares: map[string]roomShare{},
+	s := &Server{now: h.router.now, router: h.router, shares: map[string]roomShare{},
 		monitor: func(event monitor.Event) { events = append(events, event) }}
 	h.router.hooks.videoObserver = func(roomID string, rm *roomRuntime) route.VideoObserver {
 		s.shares[roomID] = roomShare{routePolicy: qualityPolicy}

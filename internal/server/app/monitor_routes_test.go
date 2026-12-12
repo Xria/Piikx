@@ -233,8 +233,8 @@ func TestMonitorQueriesAndTestAlert(t *testing.T) {
 		t.Fatalf("failure contract = %s, %v", response.body, err)
 	}
 	if detail := failures.Recent[1]; detail.Room != "1234" || detail.TimestampMS != ts || detail.ViewerSeq != 2 ||
-		detail.DurationMS != 1234 || detail.ReportFilename != filename || strings.Join(detail.AttemptedRoutes, ",") != "direct,sfu" ||
-		strings.Count(response.body, `"reportFilename"`) != 1 {
+		detail.DurationMS != 1234 || detail.NearbyReportFilename != filename || detail.ReportFilename != "" || strings.Join(detail.AttemptedRoutes, ",") != "direct,sfu" ||
+		strings.Count(response.body, `"nearbyReportFilename"`) != 1 {
 		t.Fatalf("failure detail = %s", response.body)
 	}
 	h.do(http.MethodGet, monitorSeriesPath+"?range=1d", cookie).expectStatus(http.StatusBadRequest)

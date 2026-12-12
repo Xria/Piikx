@@ -172,6 +172,9 @@ func (s *Server) handleDisconnect(sess *session) {
 	if disconnected == nil {
 		return
 	}
+	if disconnected.Role == protocol.RoleHost {
+		s.monitorHostDisconnected(disconnected.RoomID)
+	}
 	s.router.disconnectParticipant(disconnected.RoomID, disconnected.PeerID, sess.sessionID)
 	s.disconnectRoomVoice(disconnected.RoomID, disconnected.PeerID, sess.sessionID)
 	s.refreshRemoteInputMembers(disconnected.RoomID)
