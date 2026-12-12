@@ -292,3 +292,5 @@ On native PowerShell, this equivalent is available:
 ```
 
 The pre-commit hook runs the POSIX repository hygiene check. The PowerShell entry implements the same checks for native Windows use, and CI runs the POSIX entry. Both read the tracked path manifest in `scripts/required-project-paths.txt`; changes to checker behavior must update and verify both in the same pull request.
+
+On `piikx`, the [pre-push hook](./.githooks/pre-push) permits only the HTTPS URL of the `Xria/Piikx` fork. The [local scanner](./scripts/check-push.mjs) checks outgoing commit messages, annotated tags, new filenames and added text for IP addresses and likely secrets. New refs use the local `fork` tracking refs as their baseline. Loopback, wildcard listeners and documentation addresses are allowed. Use example addresses in fixtures and keep credentials outside Git. A later deletion still leaves the original commit in the outgoing history, so remove any findings from the affected commits before retrying.
