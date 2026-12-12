@@ -1,0 +1,59 @@
+.mon-chart { container-type: inline-size; }
+.mon-chart .lr-btn { margin-left: auto; }
+.mon-legend { min-height: 22px; margin-top: 10px; font-size: 13px; }
+.mon-legend span, .mon-ends span { display: flex; gap: 6px; align-items: center; }
+.mon-legend i, .mon-ends i { width: 15px; height: 3px; border-radius: 2px; flex: none; }
+.mon-plot {
+  margin: 20px 0 38px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 1.25;
+}
+.mon-scale, .mon-times { display: flex; justify-content: space-between; color: var(--muted); }
+.mon-scale { flex-direction: column; text-align: end; margin-block: -.625em; }
+.mon-graph, .mon-ends { position: relative; }
+.mon-graph svg, .mon-graph input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; overflow: visible; }
+.mon-graph input { opacity: 0; cursor: crosshair; touch-action: pan-y; }
+.mon-graph:has(:focus-visible) { outline: 2px solid var(--action); outline-offset: 5px; }
+.mon-times { position: absolute; inset: calc(100% + 10px) 0 auto; }
+.mon-ends { display: grid; align-items: start; }
+.mon-ends span { position: relative; grid-area: 1/1; transform: translateY(-50%); }
+.mon-gap { background: repeating-linear-gradient(120deg, var(--wall-2) 0 3px, var(--line) 3px 4px); }
+.mon-legend .mon-gap { height: 12px; }
+.mon-graph .mon-gap { position: absolute; height: 100%; }
+.mon-no-data {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  padding: 5px;
+  color: var(--muted);
+  background: var(--paper);
+  white-space: nowrap;
+}
+.mon-cross-x, .mon-cross-y, .mon-tip { position: absolute; pointer-events: none; }
+.mon-cross-x { height: 100%; border-left: 1px dashed var(--muted); }
+.mon-cross-y { width: 100%; border-top: 1px dashed var(--muted); }
+.mon-tip {
+  top: -12px;
+  z-index: 1;
+  padding: 10px 12px;
+  min-width: 140px;
+  border: 1px solid var(--control-edge);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: var(--panel-shadow);
+  line-height: 1.6;
+  font-size: 13px;
+}
+.mon-tip div { display: flex; justify-content: space-between; gap: 12px; }
+.mon-chart .mon-scroll { margin-top: 14px; max-height: 22rem; }
+.mon-chart :is(td, th):not(:first-child) { text-align: end; }
+@container (width < 360px) {
+  .mon-plot { gap: 7px; }
+  .mon-ends span { gap: 3px; }
+  .mon-ends i { width: 7px; }
+  .mon-times span:nth-child(2) { display: none; }
+  .mon-tip { top: auto; bottom: calc(100% + 4px); }
+}

@@ -1,0 +1,54 @@
+.monitor {
+  width: min(1200px, 100% - 32px);
+  margin: clamp(18px, 3vw, 40px) auto 60px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.monitor :is(h1, h2, h3, p, ul) { margin: 0; }
+.monitor h1 { font-size: 24px; }
+.monitor h2 { font-size: 17px; }
+.monitor time { color: var(--muted); }
+.mon-row, .mon-status { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.mon-toolbar > :first-child { margin-inline-end: auto; }
+.mon-toolbar .lr-choice-field { display: flex; align-items: center; }
+.mon-toolbar .lr-field-cap { position: absolute; clip-path: inset(50%); }
+.mon-panel {
+  min-width: 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: inset 0 1px 0 var(--surface-rim), 0 3px 0 var(--surface-shade);
+  padding: clamp(14px, 1.6vw, 22px);
+}
+.mon-overall { font-weight: 600; }
+.mon-overall .mon-status { font-size: 17px; }
+.mon-status { display: inline-flex; gap: 5px; font-weight: 600; color: var(--muted); }
+.mon-status[data-state="ok"] { color: var(--live-ink); }
+.mon-status[data-state="warn"] { color: var(--ink); }
+.mon-status[data-state="warn"] svg { color: var(--warn); }
+.mon-status[data-state="fail"] { color: var(--danger-ink); }
+.mon-tabs { justify-self: start; max-width: 100%; }
+.mon-tabs > button { padding-inline: 16px; gap: 8px; }
+.mon-list { display: grid; gap: 10px; padding: 0; list-style: none; }
+.mon-stack, .mon-grid { display: grid; gap: 18px; align-content: start; grid-template-columns: minmax(0, 1fr); }
+.mon-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 450px), 1fr)); align-items: start; }
+.mon-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 16px; }
+.mon-metric dt, .mon-meta { color: var(--muted); font-size: 13px; }
+.mon-metric dd:first-of-type { font-size: clamp(18px, 2vw, 25px); font-weight: 650; letter-spacing: -.02em; }
+.mon-bar { margin-top: 6px; border-radius: 6px; background: var(--wall-2); }
+.mon-bar div { height: 6px; border-radius: inherit; background: var(--pawn-1); }
+.mon-list b { margin-inline-start: auto; }
+.mon-scroll { overflow: auto; max-height: 34rem; }
+.monitor table { width: 100%; border-spacing: 0; text-align: start; font-size: 13px; }
+.monitor :is(th, td) { text-align: start; padding: 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.monitor thead th { position: sticky; top: 0; background: var(--wall); font-weight: 600; color: var(--muted); }
+.monitor tbody th { font-weight: 500; }
+.monitor code { font-family: var(--mono); }
+.monitor .mon-wrap { white-space: normal; min-width: 10rem; overflow-wrap: anywhere; }
+.mon-filename { user-select: all; cursor: text; }
+@media (max-width: 760px) {
+  .mon-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

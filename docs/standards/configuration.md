@@ -138,6 +138,9 @@ Inject distinct probe tokens through the secret environment. Each must contain
 at least 32 printable ASCII characters without spaces. Health hourly totals,
 closed incidents and gaps retain 366 days independently of event retention.
 
+The monitor page is `<site>/monitor`. It asks only for the monitoring password,
+not the site access password.
+
 If the database cannot open, sharing continues with monitoring disabled.
 Configured targets receive an asynchronous warning on open failure and on
 the first failed event batch of each write outage. A subsequent successful

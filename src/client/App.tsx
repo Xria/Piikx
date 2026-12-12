@@ -87,6 +87,7 @@ const AppLauncherPage = lazy(async () => ({
     appLauncherPageModule ?? import("./pages/AppLauncherPage")
   )).AppLauncherPage,
 }));
+const MonitorPage = lazy(() => import("./pages/MonitorPage").then(module => ({ default: module.MonitorPage })));
 const SITE_ACCESS_RENEWAL_INTERVAL_MS = 60 * 60 * 1_000;
 
 type AccessState =
@@ -176,6 +177,9 @@ function AppRoute() {
   }
   if (appRoute.kind === "client") {
     return <AppLauncherPage />;
+  }
+  if (appRoute.kind === "monitor") {
+    return <MonitorPage />;
   }
   if (appRoute.kind === "viewer" && viewerRoute) {
     return viewerRoute.viewerGrant ? (

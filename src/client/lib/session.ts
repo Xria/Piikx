@@ -95,6 +95,7 @@ export interface ViewerRoute {
 
 export type AppRoute =
   | { kind: "client" }
+  | { kind: "monitor" }
   | { kind: "host" }
   | { kind: "join" }
   | { kind: "viewer"; roomId: string }
@@ -118,6 +119,9 @@ export function roomRouteForExplicitEntry(value: string): string | null {
 }
 
 export function parseAppRoute(pathname: string): AppRoute {
+  if (/^\/monitor\/?$/.test(pathname)) {
+    return { kind: "monitor" };
+  }
   if (/^\/client\/?$/.test(pathname)) {
     return { kind: "client" };
   }

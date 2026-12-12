@@ -52,6 +52,8 @@ type RouteCounts struct {
 }
 
 type Counts struct {
+	ShareStarts    int64       `json:"shareStarts"`
+	HostFailures   int64       `json:"hostFailures"`
 	WatchSuccess   int64       `json:"watchSuccess"`
 	WatchFail      int64       `json:"watchFail"`
 	WatchAbandoned int64       `json:"watchAbandoned"`
@@ -70,8 +72,8 @@ type FirstFrame struct {
 
 type rollup struct {
 	Counts
-	starts, hostFailures, dropped int64
-	buckets                       [len(firstFrameBounds) + 1]int64
+	dropped int64
+	buckets [len(firstFrameBounds) + 1]int64
 }
 
 func ratio(count, total int64) *float64 {
@@ -124,13 +126,13 @@ FROM monitor_hourly_stats WHERE hour_ts_ms >= ? AND hour_ts_ms < ?`, window.Star
 	for rows.Next() {
 		var hour int64
 		var h rollup
-		if err := rows.Scan(&hour, &h.starts, &h.hostFailures, &h.WatchSuccess, &h.WatchFail, &h.WatchAbandoned, &h.Interrupted,
+		if err := rows.Scan(&hour, &h.ShareStarts, &h.HostFailures, &h.WatchSuccess, &h.WatchFail, &h.WatchAbandoned, &h.Interrupted,
 			&h.Recovered, &h.Lost, &h.Routes.Direct, &h.Routes.Relay, &h.Routes.SFU, &h.Routes.Agora, &h.dropped); err != nil {
 			return nil, err
 		}
 		r := forHour(hour)
-		r.starts += h.starts
-		r.hostFailures += h.hostFailures
+		r.ShareStarts += h.ShareStarts
+		r.HostFailures += h.HostFailures
 		r.WatchSuccess += h.WatchSuccess
 		r.WatchFail += h.WatchFail
 		r.WatchAbandoned += h.WatchAbandoned

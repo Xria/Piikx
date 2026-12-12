@@ -187,9 +187,9 @@ var firstFrameBounds = [...]int64{500, 1000, 2000, 3000, 5000, 8000, 13000, 2000
 func (h *rollup) add(event Event) bool {
 	switch event.Type {
 	case HostShareStarted:
-		h.starts++
+		h.ShareStarts++
 	case HostShareFailed:
-		h.hostFailures++
+		h.HostFailures++
 	case ViewerWatchSucceeded:
 		h.WatchSuccess++
 		switch event.RouteKind {
@@ -283,7 +283,7 @@ VALUES (?, 'events_dropped','',?)`, nowMS, dropped); err != nil {
 		hours[hour] = stats
 	}
 	for hour, h := range hours {
-		if _, err := tx.Exec(upsertHour, hour, h.starts, h.hostFailures, h.WatchSuccess, h.WatchFail, h.WatchAbandoned,
+		if _, err := tx.Exec(upsertHour, hour, h.ShareStarts, h.HostFailures, h.WatchSuccess, h.WatchFail, h.WatchAbandoned,
 			h.Interrupted, h.Recovered, h.Lost, h.Routes.Direct, h.Routes.Relay, h.Routes.SFU, h.Routes.Agora, h.dropped); err != nil {
 			return nil, err
 		}
