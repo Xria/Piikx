@@ -167,6 +167,9 @@ func commitHistory(tx *sql.Tx, probe Probe, p *probeProgress, samples []healthSa
 			}
 		}
 		hour := hourStart(time.UnixMilli(sample.collectedAt))
+		if err := sample.storeLink(tx, hour); err != nil {
+			return err
+		}
 		for _, c := range sample.checks {
 			if _, err := tx.Exec(upsertHealthHour, hour, probe, c.Name, c.Status == "ok", c.Status == "warn", c.Status == "fail",
 				c.DurationMS.ptr, c.DurationMS.ptr != nil, c.Value.ptr, c.Value.ptr); err != nil {
@@ -177,6 +180,16 @@ func commitHistory(tx *sql.Tx, probe Probe, p *probeProgress, samples []healthSa
 			name := definition.name
 			check := sample.checks[name]
 			before := states[name]
+			// Retire a pre-upgrade aggregate without fabricating a port recovery.
+			if name == "stun_public" && sample.hasPorts() {
+				if before.incidentID != 0 {
+					if _, err := tx.Exec("UPDATE monitor_health_incidents SET end_ms=? WHERE id=?", minute, before.incidentID); err != nil {
+						return err
+					}
+				}
+				states[name] = checkState{}
+				continue
+			}
 			after := before.advance(probe, check.Status, sample.collectedAt, minute == next)
 			if after.level != before.level {
 				if err := recordIncident(tx, probe, check, before, &after); err != nil {

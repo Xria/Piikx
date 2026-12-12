@@ -11,6 +11,7 @@ type HealthOverview struct {
 	Probes    map[Probe]*ProbeOverview `json:"probes"`
 	Hourly    []HealthHour             `json:"hourly"`
 	Incidents []HealthIncident         `json:"incidents"`
+	Link      []LinkCounters           `json:"link"`
 	Gaps      []HealthGap              `json:"gaps"`
 }
 
@@ -89,6 +90,9 @@ func (r *Recorder) readProbes(tx *sql.Tx, now int64) (map[Probe]*ProbeOverview, 
 		for _, definition := range definitions {
 			name := definition.name
 			check, found := latest.checks[name]
+			if probe == ExternalProbe && !found && (name == "stun_public" || attemptLimit(name) == 5 || name == "link") {
+				continue
+			}
 			current := LatestCheck{Name: name, Waiting: !found || view.Stale || now-latest.collectedAt > 2*minuteMS}
 			if !current.Waiting {
 				current.Status = check.Status
@@ -112,6 +116,10 @@ func (r *Recorder) HealthOverview(ctx context.Context, window Window) (HealthOve
 		return HealthOverview{}, err
 	}
 	view := HealthOverview{Window: window, Probes: probes, Hourly: []HealthHour{}, Incidents: []HealthIncident{}, Gaps: []HealthGap{}}
+	view.Link, err = readLink(ctx, tx, window)
+	if err != nil {
+		return HealthOverview{}, err
+	}
 	if err := view.readHours(ctx, tx); err != nil {
 		return HealthOverview{}, err
 	}

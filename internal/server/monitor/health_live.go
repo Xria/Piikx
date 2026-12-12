@@ -50,8 +50,14 @@ func (r *Recorder) updateLive(tx *sql.Tx, probe Probe, p *probeProgress, sample 
 		name := definition.name
 		check := sample.checks[name]
 		before := states[name]
+		if name == "stun_public" && sample.hasPorts() {
+			states[name] = checkState{}
+			continue
+		}
 		after := before.advance(probe, check.Status, sample.collectedAt, minute == p.liveMinute+minuteMS)
-		if notify && before.level != after.level {
+		// Link quality is evaluated last. A confirmed outage already has
+		// its own notification, including HTTPS handled by Tokyo.
+		if notify && before.level != after.level && !(name == "link" && hasOutage(states)) {
 			if alert, send := liveNotification(probe, definition.label, check, before, &after, now); send {
 				alerts = append(alerts, alert)
 			}
@@ -66,6 +72,15 @@ func (r *Recorder) updateLive(tx *sql.Tx, probe Probe, p *probeProgress, sample 
 	return alerts, writeCheckStates(tx, probe, true, states)
 }
 
+func hasOutage(states map[string]checkState) bool {
+	for _, state := range states {
+		if state.level == "fail" {
+			return true
+		}
+	}
+	return false
+}
+
 func healthDuration(ms int64) string {
 	return fmt.Sprintf("%d 分 %d 秒", ms/minuteMS, ms/1000%60)
 }
@@ -77,6 +92,9 @@ func liveNotification(probe Probe, name string, c healthCheck, before checkState
 		day := time.UnixMilli(now).In(diagnostics.UTC8()).Format("2006-01-02")
 		if after.warnDay != day {
 			after.warnDay = day
+			if c.Name == "link" {
+				return notification{"health_warn", "东京跨境线路质量下降", body + "\n连续多轮出现慢响应、超时、重试或上报未确认。可在监控页查看各端口和 HTTPS 的首试失败率。", "active", "warning"}, true
+			}
 			return notification{"health_warn", name + "警告", body + "\n原因：" + *c.Reason.ptr, "timeSensitive", "warning"}, true
 		}
 	case "fail":

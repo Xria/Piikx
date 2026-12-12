@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseAppRoute } from "../src/client/lib/session";
 import { authenticate, loadMonitor, MonitorError, type Health, type Series } from "../src/client/pages/monitor/api";
 import { span, stamp } from "../src/client/pages/monitor/format";
-import { availabilitySamples, gapMinutes, healthCharts, historyThrough } from "../src/client/pages/monitor/health";
+import { availabilitySamples, gapMinutes, healthCharts, historyThrough, linkRates } from "../src/client/pages/monitor/health";
 import { niceCeil } from "../src/client/pages/monitor/plot";
 import { parseRemainingMinutes, shareCharts } from "../src/client/pages/monitor/sharing";
 import { overallStatus } from "../src/client/pages/monitor/status";
@@ -19,7 +19,7 @@ function health(overrides: Partial<Health> = {}): Health {
   return {
     startMs: T0 - 24 * HOUR, endMs: T0,
     probes: { external: probe(), host: probe() },
-    hourly: [], gaps: [], incidents: [], ...overrides,
+    link: [], hourly: [], gaps: [], incidents: [], ...overrides,
   };
 }
 
@@ -57,6 +57,18 @@ describe("monitor page", () => {
     expect(rate!.rows.map(row => row.values[0])).toEqual([null, 80]);
     expect(rate!.rows[1]!.samples).toBe(5);
     expect(frame!.rows.every(row => row.values.every(value => value === null))).toBe(true);
+  });
+
+  it("distinguishes a poor link from an outage and counts retries by check", () => {
+    const row = { check: "stun_3478", samples: 10, firstFailed: 4, retried: 4, recovered: 3, retries: 9 } as const;
+    expect(linkRates(row)).toEqual({ firstFailure: 0.4, retrySuccess: 0.75 });
+    expect(linkRates({ ...row, retried: 0, recovered: 0 })).toMatchObject({ retrySuccess: null });
+    const external = probe({ checks: [{ name: "link", status: "warn", waiting: false }] });
+    const data = health({ probes: { external, host: probe() } });
+    expect(overallStatus(data, quiet)).toEqual({ state: "warn", causes: ["monitor.check.link"] });
+    data.incidents.push({ id: 1, probe: "external", check: "stun_3478", level: "fail",
+      reason: "no_response", startMs: T0, endMs: null });
+    expect(overallStatus(data, quiet)).toEqual({ state: "fail", causes: ["monitor.check.stun_3478"] });
   });
 
   it("buckets health rows like the share series", () => {

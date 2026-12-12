@@ -29,7 +29,9 @@ var probeChecks = map[Probe][]checkDefinition{
 		{"stun_local", "本机 STUN"}, {"stun_third_party", "第三方 STUN"},
 		{"cert_file", "证书文件"}, {"cert_renewal", "证书续期"}, {"disk", "磁盘"}, {"memory", "内存"},
 	},
-	ExternalProbe: {{"https", "外部 HTTPS"}, {"cert_external", "外部证书"}, {"stun_public", "公网 STUN"}},
+	ExternalProbe: {{"https", "外部 HTTPS"}, {"cert_external", "外部证书"}, {"stun_public", "公网 STUN"},
+		{"stun_3478", "公网 STUN 3478"}, {"stun_3479", "公网 STUN 3479"}, {"stun_3480", "公网 STUN 3480"},
+		{"link", "东京跨境线路"}},
 }
 
 var (
@@ -45,9 +47,10 @@ type healthBatch struct {
 }
 
 type healthSample struct {
-	collectedAt int64
-	image       string
-	checks      map[string]healthCheck
+	collectedAt      int64
+	image            string
+	checks           map[string]healthCheck
+	previousReportOK *bool
 }
 
 // Optional measurements distinguish zero from omission. Explicit null is not
@@ -64,6 +67,7 @@ func (f *probeField[T]) UnmarshalJSON(data []byte) error {
 type healthCheck struct {
 	Name       string            `json:"name"`
 	Status     string            `json:"status"`
+	Attempts   probeField[int]   `json:"attempts"`
 	DurationMS probeField[int64] `json:"durationMs"`
 	// Probes supply restart counts, remaining certificate days, disk used %,
 	// memory available % or the number of failed STUN endpoints.
@@ -73,6 +77,18 @@ type healthCheck struct {
 }
 
 func (c healthCheck) valid() bool {
+	if n := c.Attempts.ptr; n != nil {
+		limit := attemptLimit(c.Name)
+		if *n < 1 || *n > limit {
+			return false
+		}
+		if limit == 5 && (c.Status == "warn" || (c.Status == "fail" && *n != limit)) {
+			return false
+		}
+		if c.Status == "warn" && (c.Reason.ptr == nil || (*c.Reason.ptr != "slow" && *c.Reason.ptr != "retry_ok")) {
+			return false
+		}
+	}
 	if d := c.DurationMS.ptr; d != nil && (*d < 0 || *d > 60_000) {
 		return false
 	}
@@ -124,9 +140,10 @@ func parseHealthBatch(probe Probe, body []byte, now int64) (healthBatch, error) 
 func parseHealthSample(probe Probe, raw []byte) (healthSample, error) {
 	var compact bytes.Buffer
 	var wire struct {
-		CollectedAt *int64             `json:"collectedAt"`
-		Image       probeField[string] `json:"image"`
-		Checks      []healthCheck      `json:"checks"`
+		CollectedAt      *int64             `json:"collectedAt"`
+		Image            probeField[string] `json:"image"`
+		PreviousReportOK probeField[bool]   `json:"previousReportOK"`
+		Checks           []healthCheck      `json:"checks"`
 	}
 	if json.Compact(&compact, raw) != nil || compact.Len() > 3072 ||
 		jsonv2.Unmarshal(raw, &wire, jsonv2.RejectUnknownMembers(true)) != nil ||
@@ -142,10 +159,18 @@ func parseHealthSample(probe Probe, raw []byte) (healthSample, error) {
 	}
 	for _, check := range wire.Checks {
 		known := slices.ContainsFunc(probeChecks[probe], func(d checkDefinition) bool { return d.name == check.Name })
-		if _, exists := sample.checks[check.Name]; exists || !known || !check.valid() {
+		if _, exists := sample.checks[check.Name]; exists || !known || check.Name == "link" || !check.valid() {
 			return healthSample{}, ErrHealthBatch
 		}
 		sample.checks[check.Name] = check
+	}
+	sample.previousReportOK = wire.PreviousReportOK.ptr
+	if probe == ExternalProbe {
+		if err := sample.classifyLink(); err != nil {
+			return healthSample{}, err
+		}
+	} else if sample.previousReportOK != nil {
+		return healthSample{}, ErrHealthBatch
 	}
 	return sample, nil
 }

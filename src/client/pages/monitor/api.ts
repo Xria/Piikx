@@ -48,6 +48,7 @@ const probe = z.enum(probeNames);
 const check = z.enum([
   "container", "server", "apache", "stun_local", "stun_third_party", "cert_file",
   "cert_renewal", "disk", "memory", "https", "cert_external", "stun_public",
+  "stun_3478", "stun_3479", "stun_3480", "link",
 ]);
 const latest = z.object({
   name: check, waiting: z.boolean(), status: z.enum(["ok", "warn", "fail"]).optional(),
@@ -59,6 +60,10 @@ const health = z.object({
   probes: z.record(probe, z.object({
     enabled: z.boolean(), stale: z.boolean(), lastLiveAt: measurement, acceptedThrough: measurement,
     image: z.string().optional(), checks: z.array(latest), availability: measurement,
+  })),
+  link: z.array(z.object({
+    check: z.enum(["https", "stun_3478", "stun_3479", "stun_3480", "report"]),
+    samples: number, firstFailed: number, retried: number, recovered: number, retries: number,
   })),
   hourly: z.array(z.object({
     hourMs: number, probe, check, ok: number, warn: number, fail: number,

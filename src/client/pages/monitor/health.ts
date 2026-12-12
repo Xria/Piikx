@@ -11,7 +11,7 @@ const HOUR = 60 * MINUTE;
 
 // Fixed by the Server's allowlist and shown in this order.
 export const probeChecks: Record<Probe, readonly Check[]> = {
-  external: ["https", "cert_external", "stun_public"],
+  external: ["https", "cert_external", "stun_public", "stun_3478", "stun_3479", "stun_3480", "link"],
   host: ["container", "server", "apache", "stun_local", "stun_third_party", "cert_file", "cert_renewal", "disk", "memory"],
 };
 
@@ -32,6 +32,13 @@ export const availabilityCheck: Record<Probe, Check> = { external: "https", host
 
 export function enabledProbes(health: Pick<Health, "probes">): Probe[] {
   return probeNames.filter(name => health.probes[name].enabled);
+}
+
+export function linkRates(row: Health["link"][number]) {
+  return {
+    firstFailure: row.samples ? row.firstFailed / row.samples : null,
+    retrySuccess: row.retried ? row.recovered / row.retried : null,
+  };
 }
 
 export function availabilitySamples(hourly: Row[], probe: Probe): number {

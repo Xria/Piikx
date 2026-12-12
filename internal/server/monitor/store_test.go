@@ -71,7 +71,7 @@ func TestStoreSchemaAndVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"monitor_alert_deliveries", "monitor_events", "monitor_first_frame_buckets",
-		"monitor_health_gaps", "monitor_health_hourly", "monitor_health_incidents", "monitor_health_probes",
+		"monitor_health_gaps", "monitor_health_hourly", "monitor_health_incidents", "monitor_health_link_hourly", "monitor_health_probes",
 		"monitor_health_state", "monitor_hourly_stats", "monitor_quota_state", "monitor_write_state"}
 	if !reflect.DeepEqual(tables, want) {
 		t.Fatalf("monitor tables = %v, want %v", tables, want)

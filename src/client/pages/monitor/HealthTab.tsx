@@ -6,7 +6,7 @@ import { Status } from "./StatusMark";
 import { checkStatus } from "./status";
 import { decimal, milliseconds, percent, span, stamp } from "./format";
 import {
-  availabilitySamples, checkValueKinds, enabledProbes, gapMinutes, healthCharts, historyThrough, probeChecks,
+  availabilitySamples, checkValueKinds, enabledProbes, gapMinutes, healthCharts, historyThrough, linkRates, probeChecks,
 } from "./health";
 
 function why(code: string, t: Copy["t"]) {
@@ -54,6 +54,7 @@ function ProbePanel({ name, health }: { name: Probe; health: Health }) {
           </tr></thead>
           <tbody>{probeChecks[name].map(checkName => {
             const check = checks.get(checkName);
+            if (checkName === "link" || (name === "external" && checkName.startsWith("stun_") && !check)) return null;
             const state = check ? checkStatus(probe.stale, check) : "waiting";
             const live = state !== "waiting" && check;
             return <tr key={checkName}>
@@ -67,6 +68,45 @@ function ProbePanel({ name, health }: { name: Probe; health: Health }) {
         </table>
       </div>
     </>}
+  </section>;
+}
+
+function LinkQuality({ health }: { health: Health }) {
+  const { t } = useCopy();
+  const probe = health.probes.external;
+  if (!probe.enabled) return null;
+  const latest = probe.checks.find(check => check.name === "link");
+  const state = latest ? checkStatus(probe.stale, latest) : "waiting";
+  const report = health.link.find(row => row.check === "report");
+  return <section className="mon-panel mon-stack">
+    <div className="mon-row">
+      <h2>{t("monitor.check.link")}</h2>
+      <Status state={state} label={state === "warn" && latest?.reason ? why(latest.reason, t) : undefined} />
+    </div>
+    <div className="mon-scroll" tabIndex={0}>
+      <table aria-label={t("monitor.check.link")}>
+        <thead><tr>
+          {(["check", "firstFailure", "retrySuccess", "retries"] as const).map(key =>
+            <th key={key}>{t(`monitor.${key}`)}</th>)}
+        </tr></thead>
+        <tbody>{health.link.map(row => {
+          if (row.check === "report") return null;
+          const rates = linkRates(row);
+          return <tr key={row.check}>
+            <th scope="row">{t(`monitor.check.${row.check}`)}</th>
+            <td>{percent(rates.firstFailure)} <span className="mon-meta">({row.firstFailed}/{row.samples})</span></td>
+            <td>{percent(rates.retrySuccess)} {row.retried > 0 &&
+              <span className="mon-meta">({row.recovered}/{row.retried})</span>}</td>
+            <td>{row.retries}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>
+    <p className="mon-row mon-meta">
+      {report && <span>{t("monitor.reportMiss", { rate: percent(linkRates(report).firstFailure),
+        failed: String(report.firstFailed), total: String(report.samples) })}</span>}
+      <span>{t("monitor.retryNote")}</span>
+    </p>
   </section>;
 }
 
@@ -136,6 +176,7 @@ export function HealthTab({ health, series }: Pick<Snapshot, "health" | "series"
     <div className="mon-grid">
       {probeNames.map(name => <ProbePanel key={name} name={name} health={health} />)}
     </div>
+    <LinkQuality health={health} />
     <div className="mon-grid">
       {healthCharts(health, series.buckets.map(bucket => bucket.startMs), series.bucketHours)
         .map(chart => <Chart key={chart.title} data={chart} hours={series.bucketHours} />)}

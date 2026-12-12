@@ -146,6 +146,10 @@ func openStore(ctx context.Context, path string) (_ *store, err error) {
 			return nil, fmt.Errorf("incomplete monitor database schema version %d", version)
 		}
 	}
+	// Additive counters keep deployed version-1 history usable on rollback.
+	if _, err := db.ExecContext(ctx, linkSchema); err != nil {
+		return nil, err
+	}
 	read, err := sql.Open("sqlite", "file:"+filename+"?mode=ro&_pragma=busy_timeout(3000)")
 	if err != nil {
 		return nil, err
@@ -348,6 +352,7 @@ func (s *store) prune(nowMS int64, retentionDays int) error {
 		{"DELETE FROM monitor_hourly_stats WHERE hour_ts_ms < ?", hourCutoff},
 		{"DELETE FROM monitor_first_frame_buckets WHERE hour_ts_ms < ?", hourCutoff},
 		{"DELETE FROM monitor_health_hourly WHERE hour_ts_ms < ?", hourCutoff},
+		{"DELETE FROM monitor_health_link_hourly WHERE hour_ts_ms < ?", hourCutoff},
 		{"DELETE FROM monitor_health_incidents WHERE end_ms < ?", nowMS - 366*dayMS},
 		{"DELETE FROM monitor_health_gaps WHERE end_ms < ?", nowMS - 366*dayMS},
 		{"DELETE FROM monitor_alert_deliveries WHERE ts_ms < ?", nowMS - 30*dayMS},

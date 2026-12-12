@@ -81,6 +81,13 @@ FROM hours WHERE check_name = ?`,
 			fmt.Fprintf(&body, " · 磁盘 %.1f%%", *disk)
 		}
 		writeCoverage(&body, full, p, samples)
+		if probe == ExternalProbe {
+			rows, err := readLink(ctx, tx, full)
+			if err != nil {
+				return "", err
+			}
+			writeLinkDigest(&body, rows)
+		}
 	}
 	if body.Len() == 0 {
 		return "", nil

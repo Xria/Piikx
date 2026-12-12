@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppHeader } from "../components/living/Header";
 import { Comic } from "../components/living/Comic";
 import { LoadingStatus } from "../components/living/WaitingStatus";
@@ -20,6 +20,10 @@ function Login({ error, pending, onSubmit }: {
 }) {
   const { t } = useCopy();
   const [wait, setWait] = useState(0);
+  const password = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (error && !pending) password.current?.focus();
+  }, [error, pending]);
   useEffect(() => {
     if (error?.kind !== "wait") return;
     const until = Date.now() + error.seconds * 1000;
@@ -35,6 +39,7 @@ function Login({ error, pending, onSubmit }: {
   return <main className="lr-join">
     <form className="lr-join-panel" onSubmit={event => {
       event.preventDefault();
+      if (pending || wait > 0) return;
       const form = event.currentTarget;
       onSubmit(String(new FormData(form).get("password")));
       form.reset();
@@ -43,7 +48,13 @@ function Login({ error, pending, onSubmit }: {
       <div className="lr-access-text"><h1>{t("monitor.title")}</h1></div>
       <label className="lr-input">
         <Glyph name="key" size={17} />
-        <input name="password" type="password" autoComplete="current-password" autoFocus required
+        <input ref={password} name="password" type="password" autoComplete="current-password" autoFocus required
+          enterKeyHint="go" onKeyDown={event => {
+            if (event.key !== "Enter" || event.defaultPrevented || event.nativeEvent.isComposing ||
+              event.nativeEvent.keyCode === 229) return;
+            event.preventDefault();
+            if (!event.repeat && !pending && !wait) event.currentTarget.form?.requestSubmit();
+          }}
           disabled={pending} aria-label={t("monitor.password")} placeholder={t("monitor.password")} />
       </label>
       {wait > 0 ? <Status state="warn" label={t("monitor.wait", { seconds: String(wait) })} />
