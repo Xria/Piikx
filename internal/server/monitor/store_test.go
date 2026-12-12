@@ -70,7 +70,9 @@ func TestStoreSchemaAndVersion(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"monitor_alert_deliveries", "monitor_events", "monitor_first_frame_buckets", "monitor_hourly_stats", "monitor_quota_state", "monitor_write_state"}
+	want := []string{"monitor_alert_deliveries", "monitor_events", "monitor_first_frame_buckets",
+		"monitor_health_gaps", "monitor_health_hourly", "monitor_health_incidents", "monitor_health_probes",
+		"monitor_health_state", "monitor_hourly_stats", "monitor_quota_state", "monitor_write_state"}
 	if !reflect.DeepEqual(tables, want) {
 		t.Fatalf("monitor tables = %v, want %v", tables, want)
 	}
@@ -79,7 +81,7 @@ func TestStoreSchemaAndVersion(t *testing.T) {
 	}
 	incompletePath := filepath.Join(t.TempDir(), "monitor.sqlite")
 	incomplete := testStore(t, incompletePath)
-	dbExec(t, incomplete.db, "DROP TABLE monitor_alert_deliveries")
+	dbExec(t, incomplete.db, "DROP TABLE monitor_health_state")
 	if _, err := openStore(t.Context(), incompletePath); err == nil || !strings.Contains(err.Error(), "incomplete monitor database schema") {
 		t.Fatalf("opened an incomplete version 1 schema: %v", err)
 	}

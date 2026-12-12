@@ -1,6 +1,8 @@
 package app
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"sync"
@@ -11,21 +13,93 @@ import (
 )
 
 const (
-	monitorAuthPath      = "/api/monitor/auth"
-	monitorOverviewPath  = "/api/monitor/overview"
-	monitorSeriesPath    = "/api/monitor/series"
-	monitorFailuresPath  = "/api/monitor/failures"
-	monitorTestAlertPath = "/api/monitor/test-alert"
-	monitorLoginWindow   = 15 * time.Minute
-	monitorLoginLimit    = 5
+	monitorAuthPath           = "/api/monitor/auth"
+	monitorOverviewPath       = "/api/monitor/overview"
+	monitorSeriesPath         = "/api/monitor/series"
+	monitorFailuresPath       = "/api/monitor/failures"
+	monitorTestAlertPath      = "/api/monitor/test-alert"
+	monitorHealthPath         = "/api/monitor/health"
+	monitorHealthOverviewPath = "/api/monitor/health/overview"
+	monitorLoginWindow        = 15 * time.Minute
+	monitorLoginLimit         = 5
 )
 
 func isMonitorPath(path string) bool {
 	switch path {
-	case monitorAuthPath, monitorOverviewPath, monitorSeriesPath, monitorFailuresPath, monitorTestAlertPath:
+	case monitorAuthPath, monitorOverviewPath, monitorSeriesPath, monitorFailuresPath, monitorTestAlertPath,
+		monitorHealthPath, monitorHealthOverviewPath:
 		return true
 	default:
 		return false
+	}
+}
+
+type monitorProbeLimits struct {
+	mu   sync.Mutex
+	next map[monitor.Probe]int64
+}
+
+func (limits *monitorProbeLimits) retryAfter(probe monitor.Probe, now int64) int64 {
+	limits.mu.Lock()
+	defer limits.mu.Unlock()
+	if limits.next == nil {
+		limits.next = make(map[monitor.Probe]int64)
+	}
+	if remaining := limits.next[probe] - now; remaining > 0 {
+		return (remaining + 999) / 1000
+	}
+	limits.next[probe] = now + (10 * time.Second).Milliseconds()
+	return 0
+}
+
+func (s *Server) handleMonitorHealth(writer http.ResponseWriter, request *http.Request) {
+	if !allowMethod(writer, request, http.MethodPost) {
+		return
+	}
+	token := bearerToken(request)
+	host := secretMatches(token, s.config.Monitor.ProbeTokenHost)
+	external := secretMatches(token, s.config.Monitor.ProbeTokenExternal)
+	if token == "" || host == external || len(request.Header.Values("Authorization")) != 1 {
+		writer.Header().Set("WWW-Authenticate", "Bearer")
+		sendJSON(writer, http.StatusUnauthorized, errorBody{"Unauthorized"})
+		return
+	}
+	probe := monitor.HostProbe
+	if external {
+		probe = monitor.ExternalProbe
+	}
+	if retry := s.monitorProbeLimits.retryAfter(probe, s.monitorAccess.now()); retry > 0 {
+		writer.Header().Set("Retry-After", strconv.FormatInt(retry, 10))
+		sendJSON(writer, http.StatusTooManyRequests, errorBody{"Too many probe requests"})
+		return
+	}
+	recorder := s.monitor.Load()
+	if recorder == nil {
+		sendJSON(writer, http.StatusServiceUnavailable, errorBody{"Monitor data unavailable"})
+		return
+	}
+	const maxBody = 16 << 10
+	body, err := io.ReadAll(io.LimitReader(request.Body, maxBody+1))
+	if len(body) > maxBody {
+		sendJSON(writer, http.StatusRequestEntityTooLarge, errorBody{"Request body is too large"})
+		return
+	}
+	if err != nil {
+		sendJSON(writer, http.StatusBadRequest, errorBody{"Invalid health request"})
+		return
+	}
+	accepted, err := recorder.IngestHealth(request.Context(), probe, body)
+	switch {
+	case errors.Is(err, monitor.ErrHealthBatch):
+		sendJSON(writer, http.StatusBadRequest, errorBody{err.Error()})
+	case errors.Is(err, monitor.ErrHealthTime):
+		sendJSON(writer, http.StatusUnprocessableEntity, errorBody{err.Error()})
+	case err != nil:
+		sendJSON(writer, http.StatusServiceUnavailable, errorBody{"Monitor data unavailable"})
+	default:
+		sendJSON(writer, http.StatusOK, struct {
+			AcceptedThrough int64 `json:"acceptedThrough"`
+		}{accepted})
 	}
 }
 
@@ -112,12 +186,16 @@ type monitorTestAlertBody struct {
 }
 
 func (s *Server) handleMonitor(writer http.ResponseWriter, request *http.Request) {
+	path := requestPath(request)
+	if path == monitorHealthPath {
+		s.handleMonitorHealth(writer, request)
+		return
+	}
 	recorder := s.monitor.Load()
 	if recorder == nil {
 		notFoundJSON(writer, request)
 		return
 	}
-	path := requestPath(request)
 	access := s.accessForRequest(s.monitorAccess, request)
 	if path == monitorAuthPath {
 		s.handleMonitorAuth(writer, request, access)
@@ -173,6 +251,8 @@ func (s *Server) handleMonitor(writer http.ResponseWriter, request *http.Request
 		}
 	case monitorSeriesPath:
 		body, err = recorder.Series(ctx, window)
+	case monitorHealthOverviewPath:
+		body, err = recorder.HealthOverview(ctx, window)
 	case monitorFailuresPath:
 		limit := 50
 		if value := query.Get("limit"); value != "" {

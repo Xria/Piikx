@@ -26,20 +26,25 @@ type Options struct {
 	AlertRelayToken string
 	AlertCooldown   time.Duration
 	DigestTime      *time.Duration
-	// Now returns Unix milliseconds. Only the writer calls it.
+	HostProbe       bool
+	ExternalProbe   bool
+	// Now returns Unix milliseconds at startup and in the writer.
 	Now    func() int64
 	Logger *slog.Logger
 }
 
 // Recorder owns the queue and its single SQLite writer.
 type Recorder struct {
-	store   *store
-	alerts  *alertService
-	flushes chan chan error
-	queue   chan Event
-	dropped atomic.Int64
-	invalid atomic.Int64
-	logger  *slog.Logger
+	store          *store
+	alerts         *alertService
+	healthRequests chan healthRequest
+	latestMu       sync.RWMutex
+	latest         map[Probe]healthSample
+	flushes        chan chan error
+	queue          chan Event
+	dropped        atomic.Int64
+	invalid        atomic.Int64
+	logger         *slog.Logger
 
 	// gate serializes closing the channel against producers. Close is its
 	// only writer, so a failed TryRLock means shutdown is in progress.
@@ -60,11 +65,16 @@ func Open(ctx context.Context, options Options) (*Recorder, error) {
 	if options.Logger == nil {
 		options.Logger = slog.Default()
 	}
+	if err := store.initHealth(ctx, options); err != nil {
+		return nil, errors.Join(err, store.read.Close(), store.db.Close())
+	}
 	r := &Recorder{
-		store:  store,
-		queue:  make(chan Event, queueCapacity),
-		done:   make(chan struct{}),
-		logger: options.Logger,
+		store:          store,
+		healthRequests: make(chan healthRequest),
+		latest:         make(map[Probe]healthSample),
+		queue:          make(chan Event, queueCapacity),
+		done:           make(chan struct{}),
+		logger:         options.Logger,
 	}
 	if len(options.AlertTargets) > 0 {
 		r.alerts = newAlertService(options)
@@ -74,7 +84,7 @@ func Open(ctx context.Context, options Options) (*Recorder, error) {
 			r.alerts.workers.Go(func() { r.runDigest(at) })
 		}
 	}
-	go r.run(options.Now, options.RetentionDays)
+	go r.run(options)
 	return r, nil
 }
 
@@ -98,15 +108,22 @@ func (r *Recorder) Record(event Event) {
 	}
 }
 
-func (r *Recorder) run(now func() int64, retentionDays int) {
+func (r *Recorder) run(options Options) {
 	defer close(r.done)
 	store := r.store
+	now := options.Now
+	var staleTicks <-chan time.Time
+	if r.alerts != nil && (options.HostProbe || options.ExternalProbe) {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		staleTicks = ticker.C
+	}
 	flushTicker := time.NewTicker(flushInterval)
 	defer flushTicker.Stop()
 	pruneTicker := time.NewTicker(pruneInterval)
 	defer pruneTicker.Stop()
 	prune := func() {
-		if err := store.prune(now(), retentionDays); err != nil {
+		if err := store.prune(now(), options.RetentionDays); err != nil {
 			r.logger.Warn("Monitor could not prune old data", diagnostics.Error(err))
 		}
 	}
@@ -155,6 +172,13 @@ func (r *Recorder) run(now func() int64, retentionDays int) {
 	}
 	for events != nil || deliveries != nil {
 		select {
+		case request := <-r.healthRequests:
+			accepted, err := r.writeHealth(request.ctx, request.probe, request.body, now())
+			request.done <- healthResult{accepted, err}
+		case <-staleTicks:
+			if err := r.checkStale(now()); err != nil {
+				r.logger.Warn("Monitor could not check probe heartbeats", diagnostics.Error(err))
+			}
 		case event, ok := <-events:
 			if !ok {
 				r.closeErr = flush()

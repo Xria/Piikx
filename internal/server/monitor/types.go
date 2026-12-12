@@ -1,4 +1,4 @@
-// Package monitor records bounded site share observations in a dedicated SQLite database.
+// Package monitor records site sharing and health observations in a dedicated SQLite database.
 package monitor
 
 import (

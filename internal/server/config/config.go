@@ -87,13 +87,15 @@ type AgoraConfig struct {
 
 // MonitorConfig enables Hosted site monitoring with its own database and password.
 type MonitorConfig struct {
-	DatabasePath    string
-	AccessPassword  string
-	RetentionDays   int
-	AlertTargets    []MonitorAlertTarget
-	AlertRelayToken string
-	AlertCooldown   time.Duration
-	DigestTime      *time.Duration // Time since midnight UTC+8. Nil disables the digest.
+	DatabasePath       string
+	AccessPassword     string
+	RetentionDays      int
+	AlertTargets       []MonitorAlertTarget
+	AlertRelayToken    string
+	ProbeTokenHost     string
+	ProbeTokenExternal string
+	AlertCooldown      time.Duration
+	DigestTime         *time.Duration // Time since midnight UTC+8. Nil disables the digest.
 }
 
 type MonitorAlertTarget struct {
@@ -441,6 +443,10 @@ func agoraKey(value string) bool {
 	return len(value) == 32 && err == nil
 }
 
+func validMonitorToken(token string) bool {
+	return token != "" && !strings.ContainsFunc(token, func(r rune) bool { return r < '!' || r > '~' })
+}
+
 func parseMonitor(env map[string]string) (*MonitorConfig, error) {
 	path := strings.TrimSpace(env["MONITOR_DATABASE_PATH"])
 	if path == "" {
@@ -465,6 +471,24 @@ func parseMonitor(env map[string]string) (*MonitorConfig, error) {
 		DatabasePath: path, AccessPassword: password, RetentionDays: int(days),
 		AlertCooldown: time.Duration(cooldown) * time.Second,
 	}
+	for _, probe := range []struct {
+		key   string
+		token *string
+	}{
+		{"MONITOR_PROBE_TOKEN_HOST", &configuration.ProbeTokenHost},
+		{"MONITOR_PROBE_TOKEN_EXTERNAL", &configuration.ProbeTokenExternal},
+	} {
+		if raw, present := env[probe.key]; present {
+			token := strings.TrimSpace(raw)
+			if len(token) < 32 || !validMonitorToken(token) {
+				return nil, fmt.Errorf("%s must be a valid Bearer token of at least 32 characters", probe.key)
+			}
+			*probe.token = token
+		}
+	}
+	if configuration.ProbeTokenHost != "" && configuration.ProbeTokenHost == configuration.ProbeTokenExternal {
+		return nil, errors.New("MONITOR_PROBE_TOKEN_HOST and MONITOR_PROBE_TOKEN_EXTERNAL must differ")
+	}
 	for _, entry := range strings.Fields(env["MONITOR_ALERT_TARGETS"]) {
 		format, address, ok := strings.Cut(entry, ":")
 		if !ok {
@@ -484,7 +508,7 @@ func parseMonitor(env map[string]string) (*MonitorConfig, error) {
 		}
 		if format == "relay" {
 			token := strings.TrimSpace(env["MONITOR_ALERT_RELAY_TOKEN"])
-			if token == "" || strings.ContainsFunc(token, func(r rune) bool { return r < '!' || r > '~' }) {
+			if !validMonitorToken(token) {
 				return nil, errors.New("MONITOR_ALERT_RELAY_TOKEN must be a valid non-empty Bearer token when a relay target is set")
 			}
 			configuration.AlertRelayToken = token

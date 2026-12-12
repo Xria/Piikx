@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// maxJSONRequestBytes bounds the body every JSON route accepts.
+// maxJSONRequestBytes bounds the small JSON requests read by readJSONBody.
 const maxJSONRequestBytes = 1024
 
 // errorBody is the { error } shape every failing route answers with.

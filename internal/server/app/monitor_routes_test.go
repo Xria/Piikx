@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -23,6 +24,7 @@ func TestDisabledMonitorRoutesReturnPrivateNotFound(t *testing.T) {
 	for _, route := range []struct{ method, path string }{
 		{http.MethodPost, monitorAuthPath}, {http.MethodDelete, monitorAuthPath}, {http.MethodGet, monitorOverviewPath},
 		{http.MethodGet, monitorSeriesPath}, {http.MethodGet, monitorFailuresPath}, {http.MethodPost, monitorTestAlertPath},
+		{http.MethodPost, monitorHealthPath}, {http.MethodGet, monitorHealthOverviewPath},
 	} {
 		h.do(route.method, "/piik"+route.path).expectStatus(http.StatusNotFound).
 			expectHeader("Cache-Control", "no-store").expectHeader("X-Content-Type-Options", "nosniff")
@@ -44,7 +46,7 @@ func TestMonitorAuthUsesIndependentSecureCookieAndGlobalLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{monitorOverviewPath, monitorSeriesPath, monitorFailuresPath} {
+	for _, path := range []string{monitorOverviewPath, monitorSeriesPath, monitorFailuresPath, monitorHealthOverviewPath} {
 		h.do(http.MethodGet, path).expectStatus(http.StatusUnauthorized).
 			expectHeader("Cache-Control", "no-store").expectHeader("X-Content-Type-Options", "nosniff")
 	}
@@ -239,4 +241,170 @@ func TestMonitorQueriesAndTestAlert(t *testing.T) {
 	}
 	h.do(http.MethodGet, monitorSeriesPath+"?range=1d", cookie).expectStatus(http.StatusBadRequest)
 	h.do(http.MethodGet, monitorFailuresPath+"?limit=51", cookie).expectStatus(http.StatusBadRequest)
+}
+
+func TestMonitorHealthProbeAuthenticationAndLimits(t *testing.T) {
+	var now atomic.Int64
+	started := time.Date(2026, 12, 12, 9, 5, 17, 0, time.UTC)
+	now.Store(started.UnixMilli())
+	configuration := testConfig(t)
+	configuration.PublicBaseURL.Path = "/piik/"
+	configuration.Monitor = &config.MonitorConfig{
+		DatabasePath: filepath.Join(t.TempDir(), "monitor.sqlite"), AccessPassword: "monitor-password", RetentionDays: 90,
+		ProbeTokenHost: strings.Repeat("fake-host", 4), ProbeTokenExternal: strings.Repeat("fake-external", 3),
+	}
+	h := start(t, Options{Config: configuration, Now: now.Load})
+	host := withBearer(configuration.Monitor.ProbeTokenHost)
+	external := withBearer(configuration.Monitor.ProbeTokenExternal)
+	h.do(http.MethodPost, monitorHealthPath, host).expectStatus(http.StatusNotFound)
+	h.baseURL += "/piik"
+	post := func(auth requestOption, body string) reply {
+		t.Helper()
+		return h.do(http.MethodPost, monitorHealthPath, auth, withJSON(body))
+	}
+	h.do(http.MethodGet, monitorHealthPath, host).expectStatus(http.StatusMethodNotAllowed).expectHeader("Allow", "POST")
+	h.do(http.MethodGet, monitorHealthOverviewPath, host).expectStatus(http.StatusUnauthorized)
+	h.do(http.MethodPost, monitorHealthPath, withCookie(h.cookie())).expectStatus(http.StatusUnauthorized)
+	login := h.do(http.MethodPost, monitorAuthPath, withOrigin(allowedOrigin), withJSON(`{"password":"monitor-password"}`)).expectStatus(http.StatusOK)
+	cookie := withCookie(cookiePair(t, login.header.Get("Set-Cookie")))
+	post(cookie, "{}").expectStatus(http.StatusUnauthorized)
+	post(withBearer("fake-wrong"), "{}").expectStatus(http.StatusUnauthorized)
+	post(host, `{"probe":"external"}`).expectStatus(http.StatusBadRequest)
+	post(host, "{}").expectStatus(http.StatusTooManyRequests).expectHeader("Retry-After", "10")
+	at := started.UnixMilli()
+	ack := fmt.Sprintf(`{"acceptedThrough":%d}`, started.Truncate(time.Minute).UnixMilli())
+	sample := fmt.Sprintf(`{"collectedAt":%d,"checks":[{"name":"https","status":"warn","reason":"slow"}]}`, at)
+	body := `{"live":true,"commitCount":1,"samples":[` + sample + `]}`
+	post(external, body).expect(http.StatusOK, ack).expectHeader("Cache-Control", "no-store").expectHeader("X-Content-Type-Options", "nosniff")
+	now.Add(9_999)
+	post(host, body).expectStatus(http.StatusTooManyRequests).expectHeader("Retry-After", "1")
+	now.Add(1)
+	post(host, body).expectStatus(http.StatusBadRequest) // host cannot report HTTPS
+	post(external, strings.Replace(body, `"checks"`, `"image":"test","checks"`, 1)).expectStatus(http.StatusBadRequest)
+	now.Add(10_000)
+	post(host, strings.Repeat(" ", 16*1024+1)).expectStatus(http.StatusRequestEntityTooLarge)
+	post(external, fmt.Sprintf(`{"live":true,"commitCount":2,"samples":[%s,%s]}`, sample, sample)).expectStatus(http.StatusUnprocessableEntity)
+	now.Add(10_000)
+	// Preserve the raw numeric representation when measuring compact bytes.
+	large := fmt.Sprintf(`{"collectedAt":%d,"checks":[{"name":"disk","status":"ok","value":0.0}]}`, at)
+	large = strings.Replace(large, "0.0", "0.0"+strings.Repeat("0", 3072-len(large)), 1)
+	post(host, strings.Replace(body, sample, strings.Replace(large, "0.0", "0.00", 1), 1)).expectStatus(http.StatusBadRequest)
+	now.Add(10_000)
+	padded := strings.Replace(body, sample, strings.Replace(large, "[", "["+strings.Repeat(" ", 5000), 1), 1)
+	padded += strings.Repeat(" ", 16*1024-len(padded))
+	h.do(http.MethodPost, monitorHealthPath, host, withOrigin("https://unrelated.test"), withJSON(padded)).expect(http.StatusOK, ack)
+	now.Add(10_000)
+	post(host, padded).expect(http.StatusOK, ack)
+	post(external, strings.Replace(body, `"live":true`, `"probe":"host","live":true`, 1)).expectStatus(http.StatusBadRequest)
+	res := h.do(http.MethodGet, monitorHealthOverviewPath+"?range=7d", cookie).expectStatus(http.StatusOK)
+	var view monitor.HealthOverview
+	if err := json.Unmarshal([]byte(res.body), &view); err != nil || view.Range != "7d" || len(view.Hourly) != 2 ||
+		view.Probes[monitor.ExternalProbe].Availability == nil || *view.Probes[monitor.ExternalProbe].Availability != 1 ||
+		view.Probes[monitor.HostProbe].Availability != nil {
+		t.Fatalf("invalid independent probe totals: %v", err)
+	}
+	for _, hour := range view.Hourly {
+		if hour.OK+hour.Warn+hour.Fail != 1 {
+			t.Fatal("duplicate or invalid batch counted")
+		}
+	}
+}
+
+func TestMonitorHealthOverviewAndRestart(t *testing.T) {
+	var now atomic.Int64
+	started := time.Date(2026, 12, 12, 8, 1, 0, 0, time.UTC).UnixMilli()
+	now.Store(started)
+	configuration := testConfig(t)
+	configuration.Monitor = &config.MonitorConfig{
+		DatabasePath: filepath.Join(t.TempDir(), "monitor.sqlite"), AccessPassword: "monitor-password", RetentionDays: 90,
+		ProbeTokenHost: strings.Repeat("fake-host", 4),
+	}
+	options := Options{Config: configuration, Now: now.Load}
+	h := start(t, options)
+	login := func() requestOption {
+		res := h.do(http.MethodPost, monitorAuthPath, withOrigin(allowedOrigin), withJSON(`{"password":"monitor-password"}`)).expectStatus(http.StatusOK)
+		return withCookie(cookiePair(t, res.header.Get("Set-Cookie")))
+	}
+	cookie := login()
+	h.do(http.MethodGet, monitorHealthOverviewPath+"?range=1d", cookie).expectStatus(http.StatusBadRequest)
+	h.do(http.MethodPost, monitorHealthPath, withBearer(strings.Repeat("fake-external", 3))).expectStatus(http.StatusUnauthorized)
+	overview := func() monitor.HealthOverview {
+		t.Helper()
+		res := h.do(http.MethodGet, monitorHealthOverviewPath, cookie).expectStatus(http.StatusOK)
+		var view monitor.HealthOverview
+		if err := json.Unmarshal([]byte(res.body), &view); err != nil || view.Range != "24h" || len(view.Probes) != 2 {
+			t.Fatalf("invalid health overview: %v", err)
+		}
+		external := view.Probes[monitor.ExternalProbe]
+		if external.Enabled || external.Stale || external.EnabledAt != nil || external.Availability != nil {
+			t.Fatal("disabled probe published active state")
+		}
+		return view
+	}
+	host := overview().Probes[monitor.HostProbe]
+	if !host.Enabled || *host.EnabledAt != started || host.LastLiveAt != nil || host.Stale ||
+		*host.AcceptedThrough != started-60_000 || host.Availability != nil || len(host.Checks) != 9 {
+		t.Fatal("unexpected newly enabled probe status")
+	}
+	checkWaiting := func(host *monitor.ProbeOverview) {
+		t.Helper()
+		for _, check := range host.Checks {
+			if !check.Waiting || check.Status != "" || check.CollectedAt != nil || check.Value != nil {
+				t.Fatalf("check %s retained an old result", check.Name)
+			}
+		}
+	}
+	checkWaiting(host)
+	at := now.Add(6*60_000 + 1500)
+	body := fmt.Sprintf(`{"live":true,"commitCount":4,"samples":[
+{"collectedAt":%d,"checks":[{"name":"server","status":"fail","reason":"down","value":-1.5,"durationMs":0}]},
+{"collectedAt":%d,"checks":[{"name":"server","status":"fail","reason":"down"}]},
+{"collectedAt":%d,"checks":[{"name":"server","status":"warn","reason":"slow","value":3,"durationMs":5}]},
+{"collectedAt":%d,"image":"test/image:v1.2+3","checks":[{"name":"server","status":"ok","value":0,"durationMs":2}]}
+]}`, at-180_000, at-120_000, at-60_000, at)
+	h.do(http.MethodPost, monitorHealthPath, withBearer(configuration.Monitor.ProbeTokenHost), withJSON(body)).expectStatus(http.StatusOK)
+	view := overview()
+	host = view.Probes[monitor.HostProbe]
+	if host.Stale || *host.LastLiveAt != at || *host.AcceptedThrough != at-1500 || host.Image != "test/image:v1.2+3" ||
+		*host.Availability != 0.5 || len(view.Gaps) != 1 || view.Gaps[0].StartMS != started || view.Gaps[0].EndMS != started+180_000 ||
+		len(view.Incidents) != 1 || view.Incidents[0].StartMS != at-180_000 || view.Incidents[0].EndMS != nil || len(view.Hourly) != 1 {
+		t.Fatal("wrong live state, availability, gap or open incident")
+	}
+	hour := view.Hourly[0]
+	if hour.OK != 1 || hour.Warn != 1 || hour.Fail != 2 || *hour.AvgDurationMS != 7.0/3 || *hour.ValueMin != -1.5 || *hour.ValueMax != 3 {
+		t.Fatal("missing or zero values contributed incorrectly to the hourly statistics")
+	}
+	for _, check := range host.Checks {
+		if check.Name == "server" {
+			if check.Waiting || check.Status != "ok" || *check.StatusSince != at || *check.CollectedAt != at || *check.DurationMS != 2 || *check.Value != 0 {
+				t.Fatal("wrong latest server result")
+			}
+		} else if !check.Waiting {
+			t.Fatal("missing check should wait for data")
+		}
+	}
+	now.Add(5*60_000 + 1)
+	host = overview().Probes[monitor.HostProbe]
+	if !host.Stale {
+		t.Fatal("stale probe still looks current")
+	}
+	checkWaiting(host)
+	if err := h.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h = start(t, options)
+	cookie = login()
+	host = overview().Probes[monitor.HostProbe]
+	if !host.Stale || *host.LastLiveAt != at || host.Image != "" || *host.Availability != 0.5 {
+		t.Fatal("restart lost progress or retained volatile results")
+	}
+	checkWaiting(host)
+}
+
+func TestMonitorHealthDatabaseUnavailable(t *testing.T) {
+	configuration := testConfig(t)
+	configuration.Monitor = &config.MonitorConfig{DatabasePath: t.TempDir(), AccessPassword: "test-only", ProbeTokenHost: strings.Repeat("fake-host", 4)}
+	h := start(t, Options{Config: configuration})
+	h.do(http.MethodPost, monitorHealthPath).expectStatus(http.StatusUnauthorized)
+	h.do(http.MethodPost, monitorHealthPath, withBearer(configuration.Monitor.ProbeTokenHost), withJSON("{}")).expectStatus(http.StatusServiceUnavailable)
 }

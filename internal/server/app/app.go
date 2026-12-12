@@ -94,6 +94,7 @@ type Server struct {
 	monitor                atomic.Pointer[monitor.Recorder]
 	monitorAccess          *siteAccessGate
 	monitorAuthFailures    monitorAuthFailures
+	monitorProbeLimits     monitorProbeLimits
 	stopMonitorNotice      func()
 	mediaMux               ice.UDPMux
 	sfuPublicIP            atomic.Pointer[string]
@@ -450,6 +451,8 @@ func (s *Server) reconcile(ctx context.Context) error {
 			AlertTargets:    configuration.AlertTargets,
 			AlertRelayToken: configuration.AlertRelayToken,
 			AlertCooldown:   configuration.AlertCooldown,
+			HostProbe:       configuration.ProbeTokenHost != "",
+			ExternalProbe:   configuration.ProbeTokenExternal != "",
 			DigestTime:      configuration.DigestTime,
 			Now:             s.signalOptions.Now,
 			Logger:          s.logger,

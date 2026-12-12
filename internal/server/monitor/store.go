@@ -85,7 +85,7 @@ CREATE TABLE monitor_write_state (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
   last_write_ms INTEGER NOT NULL
 ) STRICT;
-`
+` + healthSchema
 
 type store struct {
 	db   *sql.DB
@@ -137,10 +137,12 @@ func openStore(ctx context.Context, path string) (_ *store, err error) {
 		// rather than serve monitoring with missing tables.
 		var tables int
 		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN
-('monitor_events', 'monitor_hourly_stats', 'monitor_first_frame_buckets', 'monitor_alert_deliveries', 'monitor_write_state', 'monitor_quota_state')`).Scan(&tables); err != nil {
+('monitor_events', 'monitor_hourly_stats', 'monitor_first_frame_buckets', 'monitor_alert_deliveries',
+ 'monitor_write_state', 'monitor_quota_state', 'monitor_health_probes', 'monitor_health_state',
+ 'monitor_health_hourly', 'monitor_health_incidents', 'monitor_health_gaps')`).Scan(&tables); err != nil {
 			return nil, err
 		}
-		if tables != 6 {
+		if tables != 11 {
 			return nil, fmt.Errorf("incomplete monitor database schema version %d", version)
 		}
 	}
@@ -345,6 +347,9 @@ func (s *store) prune(nowMS int64, retentionDays int) error {
           )`, 200_000},
 		{"DELETE FROM monitor_hourly_stats WHERE hour_ts_ms < ?", hourCutoff},
 		{"DELETE FROM monitor_first_frame_buckets WHERE hour_ts_ms < ?", hourCutoff},
+		{"DELETE FROM monitor_health_hourly WHERE hour_ts_ms < ?", hourCutoff},
+		{"DELETE FROM monitor_health_incidents WHERE end_ms < ?", nowMS - 366*dayMS},
+		{"DELETE FROM monitor_health_gaps WHERE end_ms < ?", nowMS - 366*dayMS},
 		{"DELETE FROM monitor_alert_deliveries WHERE ts_ms < ?", nowMS - 30*dayMS},
 	} {
 		if _, err := tx.Exec(deletion.query, deletion.arg); err != nil {

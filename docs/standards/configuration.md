@@ -131,13 +131,19 @@ parent directory. The container path is `/home/nonroot/monitor.sqlite`.
 | `MONITOR_ALERT_RELAY_TOKEN` | Bearer token required when any `relay` target is set. Inject it through the deployment's secret environment. |
 | `MONITOR_ALERT_COOLDOWN_SECONDS` | Cooldown for the same room, event type and reason, integer `30..3600`, default `300`. |
 | `MONITOR_DIGEST_TIME` | Daily digest time in UTC+8, in `HH:MM` format, default `23:00`. Covers the previous 24 hours up to but excluding the scheduled time. Set to `off` to disable the digest. |
+| `MONITOR_PROBE_TOKEN_HOST` | Optional Bearer token for the host watchdog. Leave unset to disable it. |
+| `MONITOR_PROBE_TOKEN_EXTERNAL` | Optional Bearer token for the external probe. Leave unset to disable it. |
+
+Inject distinct probe tokens through the secret environment. Each must contain
+at least 32 printable ASCII characters without spaces. Health hourly totals,
+closed incidents and gaps retain 366 days independently of event retention.
 
 If the database cannot open, sharing continues with monitoring disabled.
 Configured targets receive an asynchronous warning on open failure and on
 the first failed event batch of each write outage. A subsequent successful
 write records how many events were lost. The count is volatile until then.
 
-Private ADR-P0006 in the private notes owns the monitoring design.
+Private ADR-P0006 covers share monitoring and ADR-P0007 covers site health.
 
 ## Piik App Configuration
 

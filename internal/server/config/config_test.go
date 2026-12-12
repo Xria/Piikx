@@ -110,6 +110,7 @@ func TestLoadMonitor(t *testing.T) {
 		"MONITOR_ALERT_TARGETS":          "ignored",
 		"MONITOR_DIGEST_TIME":            "ignored",
 		"MONITOR_ALERT_COOLDOWN_SECONDS": "ignored",
+		"MONITOR_PROBE_TOKEN_HOST":       "ignored while disabled",
 	}} {
 		if got := mustLoad(t, disabled).Monitor; got != nil {
 			t.Fatal("monitoring enabled without a database path")
@@ -119,10 +120,9 @@ func TestLoadMonitor(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "monitor.sqlite")
 	const password = " monitoring secret "
 	base := map[string]string{
-		"MONITOR_DATABASE_PATH":    path,
-		"MONITOR_ACCESS_PASSWORD":  password,
-		"MONITOR_ALERT_THRESHOLD":  "ignored in phase one",
-		"MONITOR_PROBE_TOKEN_HOST": "ignored in phase one",
+		"MONITOR_DATABASE_PATH":   path,
+		"MONITOR_ACCESS_PASSWORD": password,
+		"MONITOR_ALERT_THRESHOLD": "ignored in phase one",
 	}
 	for raw, days := range map[string]int{"": 90, "7": 7, "365": 365} {
 		got := mustLoad(t, env(base, map[string]string{"MONITOR_RETENTION_DAYS": raw})).Monitor
@@ -185,6 +185,39 @@ func TestLoadMonitor(t *testing.T) {
 	})).Monitor
 	if got.AlertCooldown != 30*time.Second || got.DigestTime == nil || *got.DigestTime != 5*time.Minute {
 		t.Fatal("monitor schedule settings not preserved")
+	}
+}
+
+func TestMonitorProbeTokens(t *testing.T) {
+	base := map[string]string{
+		"MONITOR_DATABASE_PATH":   filepath.Join(t.TempDir(), "monitor.sqlite"),
+		"MONITOR_ACCESS_PASSWORD": "test-only",
+	}
+	host, external := strings.Repeat("fake", 8), strings.Repeat("test!", 7)
+	for _, tc := range []struct{ host, external string }{{host, ""}, {"", external}, {host, external}} {
+		values := env(base)
+		if tc.host != "" {
+			values["MONITOR_PROBE_TOKEN_HOST"] = tc.host
+		}
+		if tc.external != "" {
+			values["MONITOR_PROBE_TOKEN_EXTERNAL"] = tc.external
+		}
+		got := mustLoad(t, values).Monitor
+		if got.ProbeTokenHost != tc.host || got.ProbeTokenExternal != tc.external {
+			t.Fatal("wrong probes enabled")
+		}
+	}
+	for _, invalid := range []map[string]string{
+		{"MONITOR_PROBE_TOKEN_HOST": ""},
+		{"MONITOR_PROBE_TOKEN_EXTERNAL": host[:31]},
+		{"MONITOR_PROBE_TOKEN_HOST": host + " bad"},
+		{"MONITOR_PROBE_TOKEN_EXTERNAL": host + "非"},
+		{"MONITOR_PROBE_TOKEN_HOST": host, "MONITOR_PROBE_TOKEN_EXTERNAL": " " + host},
+	} {
+		_, err := Load(env(base, invalid))
+		if err == nil || !strings.Contains(err.Error(), "MONITOR_PROBE_TOKEN_") || strings.Contains(err.Error(), "fake") {
+			t.Fatal("expected a probe configuration error without the token")
+		}
 	}
 }
 
