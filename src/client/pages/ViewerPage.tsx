@@ -268,6 +268,16 @@ export function ViewerPage({
     () => labelParticipantSnapshot(participantPresence ?? []),
     [participantPresence],
   );
+  // Presence owns every other participant's accent; the local choice covers the
+  // Viewer before its own presence entry arrives and while the room is offline.
+  const participantAccents = useMemo(() => {
+    const accents = new Map<string, number>();
+    for (const participant of participantPresence ?? []) {
+      if (participant.accent !== undefined) accents.set(participant.peerId, participant.accent);
+    }
+    if (accent !== null) accents.set(selfPeerId ?? viewerClientId, accent);
+    return accents;
+  }, [participantPresence, accent, selfPeerId, viewerClientId]);
   const currentHostDisplayName = labeledHostPresence?.label ?? null;
   const hostDisplayName = currentHostDisplayName ?? lastHostDisplayName;
 
@@ -2461,16 +2471,6 @@ export function ViewerPage({
     )
     .map((viewer) => viewer.peerId);
   const selectedRelayChild = viewers.find(viewer => viewer.peerId === selectedPawn && selectableRelayChildren.includes(viewer.peerId));
-  // Presence owns every other participant's accent; the local choice covers the
-  // Viewer before its own presence entry arrives and while the room is offline.
-  const participantAccents = useMemo(() => {
-    const accents = new Map<string, number>();
-    for (const participant of participantPresence ?? []) {
-      if (participant.accent !== undefined) accents.set(participant.peerId, participant.accent);
-    }
-    if (accent !== null) accents.set(selfPeerId ?? viewerClientId, accent);
-    return accents;
-  }, [participantPresence, accent, selfPeerId, viewerClientId]);
 
   const content = (
     <div className="lr-app">

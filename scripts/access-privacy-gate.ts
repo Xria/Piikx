@@ -59,7 +59,7 @@ const fragmentProbe = `(() => {
 })();`;
 interface GateReport {
   passed: boolean; serverReady: boolean; roomPrepared: boolean;
-  chromeConnected: boolean; pageLoaded: boolean; browserAudited: boolean;
+  chromeConnected: boolean; pageLoaded: boolean; viewerReady: boolean; browserAudited: boolean;
   fragmentSeenAtDocumentStart: boolean; fragmentReplaceObserved: boolean;
   fragmentClearedBeforeDomContentLoaded: boolean; fragmentCleared: boolean;
   canonicalRoomPath: boolean; roomSessionGrantMatches: number;
@@ -218,7 +218,7 @@ async function authenticateHost(
 async function main(): Promise<void> {
   const report: GateReport = {
     passed: false, serverReady: false, roomPrepared: false,
-    chromeConnected: false, pageLoaded: false, browserAudited: false,
+    chromeConnected: false, pageLoaded: false, viewerReady: false, browserAudited: false,
     fragmentSeenAtDocumentStart: false, fragmentReplaceObserved: false,
     fragmentClearedBeforeDomContentLoaded: false, fragmentCleared: false,
     canonicalRoomPath: false, roomSessionGrantMatches: 0,
@@ -343,6 +343,13 @@ async function main(): Promise<void> {
     );
     const page = await createPage(cdp, invite.toString(), fragmentProbe, true, context.browserContextId);
     report.pageLoaded = true;
+    // The document can finish loading before the invite authenticates and the Viewer renders.
+    await waitForSample(
+      (deadline) => evaluate<boolean>(cdp!, page, '!!document.querySelector("#viewer-stage video")', deadline),
+      Boolean,
+      signalDeadlineMs,
+    );
+    report.viewerReady = true;
     const expected = JSON.stringify({ roomId: room.roomId, grant });
     const audit = await evaluate<BrowserAudit>(cdp, page, `(() => {
         const expected = ${expected};
@@ -388,7 +395,7 @@ async function main(): Promise<void> {
     report.cleanupPassed = Object.values(cleanup).every(Boolean);
   }
 
-  report.passed = report.browserAudited && report.fragmentSeenAtDocumentStart &&
+  report.passed = report.viewerReady && report.browserAudited && report.fragmentSeenAtDocumentStart &&
     report.fragmentReplaceObserved && report.fragmentClearedBeforeDomContentLoaded &&
     report.fragmentCleared &&
     report.canonicalRoomPath && report.roomSessionGrantMatches === 1 &&
